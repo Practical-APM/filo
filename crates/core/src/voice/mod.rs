@@ -22,6 +22,7 @@ use realfft::RealFftPlanner;
 use ringbuf::traits::{Consumer, Producer, Split};
 use ringbuf::HeapRb;
 use rubato::{FftFixedIn, Resampler};
+use serde::{Deserialize, Serialize};
 use tokenizers::{DecodeOptions, Tokenizer};
 
 use crate::models::{models_status, moonshine_ready, parakeet_ready, PARAKEET_MODEL_DIR};
@@ -45,12 +46,14 @@ const RNN_FRAME_SIZE: usize = DenoiseState::FRAME_SIZE;
 const BOS_TOKEN_ID: i64 = 1;
 const EOS_TOKEN_ID: i64 = 2;
 
-/// Number of 16 ms frames (~48 ms) required to confirm near-field speech onset without clipping `/f/`/`/s/`.
-const MIN_VOICED_FRAMES: usize = 3;
-/// Number of consecutive non-foreground 16 ms frames (~640 ms) before auto-stopping.
-const SILENCE_HANGOVER_FRAMES: usize = 40;
-/// Minimum capture window (~704 ms) before VAD auto-stop can fire, preventing instant cutoff.
-const MIN_CAPTURE_BEFORE_AUTOSTOP_FRAMES: usize = 44;
+/// Number of dense 16 ms frames (~80 ms) required to confirm near-field speech onset without false-triggering on room air.
+const MIN_VOICED_FRAMES: usize = 5;
+/// Number of consecutive non-foreground 16 ms frames (~736 ms) before auto-stopping.
+const SILENCE_HANGOVER_FRAMES: usize = 46;
+/// Minimum capture window (~992 ms) before VAD auto-stop can fire, preventing instant cutoff.
+const MIN_CAPTURE_BEFORE_AUTOSTOP_FRAMES: usize = 62;
+/// Maximum idle wait (~6.4 s) if the user never speaks at all after waking the mic.
+const IDLE_NO_SPEECH_TIMEOUT_FRAMES: usize = 400;
 /// Maximum capture length (14 s = 875 × 16 ms frames).
 const MAX_UTTERANCE_FRAMES: usize = 875;
 
@@ -273,16 +276,35 @@ fn expand_frame_probs_to_samples(frame_probs: &[f32], num_samples: usize) -> Vec
     out
 }
 
-/// Apply Filo's full 80 Hz high-pass + RNNoise neural denoiser + percentile foreground gate
-/// to an existing 16 kHz mono buffer (for offline evaluation, WAV tests, and noisy recordings).
+/// Apply Filo's full 80 Hz high-pass + AGC-safe RNNoise neural denoiser + percentile
+/// foreground gate to an existing 16 kHz mono buffer (for offline evaluation, WAV tests, and
+/// noisy/crowded recordings).
 pub fn denoise_16k_audio(samples_16k: &[f32]) -> Vec<f32> {
     if samples_16k.is_empty() {
         return Vec::new();
     }
+    // Pre-gain quiet recordings before RNNoise so soft laptop speech stays in RNNoise's active band.
+    let mut win_rms: Vec<f32> = samples_16k
+        .chunks(160)
+        .map(|c| (c.iter().map(|&s| s * s).sum::<f32>() / c.len() as f32).sqrt())
+        .filter(|&r| r > 1e-5)
+        .collect();
+    let gain = if win_rms.is_empty() {
+        1.0
+    } else {
+        win_rms.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let p90 = win_rms[((win_rms.len() - 1) * 90) / 100];
+        (0.12 / p90.max(0.008)).clamp(1.0, 12.0)
+    };
     let mut frontend = RnnoiseFrontend::new(SAMPLE_RATE_16K);
     let mut denoised = Vec::with_capacity(samples_16k.len());
+    let mut scaled_chunk = Vec::with_capacity(1600);
     for chunk in samples_16k.chunks(1600) {
-        let (out, _) = frontend.push_mono(chunk);
+        scaled_chunk.clear();
+        for &s in chunk {
+            scaled_chunk.push((s * gain).clamp(-0.98, 0.98));
+        }
+        let (out, _) = frontend.push_mono(&scaled_chunk);
         denoised.extend_from_slice(&out);
     }
     let (tail, _) = frontend.flush();
@@ -502,14 +524,26 @@ impl StreamingResampler {
     }
 }
 
-/// Anti-aliased streaming RNNoise neural denoiser + near-field foreground VAD auto-stop endpointer.
+/// Clean 16 kHz wideband voice capture + side-chain AGC-normalized RNNoise neural detector
+/// + near-field foreground VAD auto-stop endpointer.
+///
+/// Crucially, `clean_hpf -> clean_despiker -> to_16k` emits unmangled 16 kHz speech directly
+/// to Parakeet/Apple ASR so soft consonants (`-ed`, `-s`, `/f/`) are never suppressed by
+/// aggressive RNNoise spectral gating, while an AGC-boosted `RnnoiseFrontend` side-chain
+/// provides noise-robust neural speech probability (`rnn_vad`) for the endpointer.
 pub struct VoiceEndpointer {
     detector: Detector,
+    clean_hpf: BiquadHighPass,
+    clean_despiker: TransientDeSpiker,
+    to_16k: StreamingResampler,
     frontend: RnnoiseFrontend,
     src_rate: u32,
     auto_stop: bool,
+    scratch_clean: Vec<f32>,
     pending_16k: Vec<f32>,
     pending_probs: Vec<f32>,
+    sidechain_agc_buf: Vec<f32>,
+    sidechain_env_rms: f32,
     voiced_frames: usize,
     silence_frames: usize,
     total_frames: usize,
@@ -531,18 +565,25 @@ impl VoiceEndpointer {
     }
 
     pub fn new_with_mode(src_rate: u32, auto_stop: bool) -> Self {
+        let rate = src_rate.max(8_000);
         Self {
             detector: Detector::default(),
-            frontend: RnnoiseFrontend::new(src_rate),
+            clean_hpf: BiquadHighPass::new(rate as f32, 80.0),
+            clean_despiker: TransientDeSpiker::new(rate),
+            to_16k: StreamingResampler::new(rate, SAMPLE_RATE_16K),
+            frontend: RnnoiseFrontend::new(SAMPLE_RATE_16K),
             src_rate,
             auto_stop,
+            scratch_clean: Vec::with_capacity(4096),
             pending_16k: Vec::with_capacity(FRAME_SIZE * 4),
             pending_probs: Vec::with_capacity(FRAME_SIZE * 4),
+            sidechain_agc_buf: Vec::with_capacity(2048),
+            sidechain_env_rms: 0.01,
             voiced_frames: 0,
             silence_frames: 0,
             total_frames: 0,
             speech_started: false,
-            ambient_floor_rms: 0.001,
+            ambient_floor_rms: 0.002,
             foreground_peak_rms: 0.0,
         }
     }
@@ -574,7 +615,8 @@ impl VoiceEndpointer {
         out
     }
 
-    /// Filter, neural-denoise via 48 kHz RNNoise, downsample to 16 kHz mono, and run near-field foreground VAD.
+    /// Filter (80 Hz HPF + key-click de-spiker), downsample to clean 16 kHz mono for ASR,
+    /// and run side-chain AGC-normalized RNNoise + `earshot` dual-consensus VAD.
     pub fn push_mono(&mut self, mono: &[f32]) -> (Vec<f32>, VadStep) {
         if mono.is_empty() || self.src_rate == 0 {
             return (
@@ -587,15 +629,56 @@ impl VoiceEndpointer {
             );
         }
 
-        let (samples_16k, sample_probs) = self.frontend.push_mono(mono);
-        let step = self.eval_16k(&samples_16k, &sample_probs);
-        (samples_16k, step)
+        self.scratch_clean.clear();
+        self.scratch_clean.reserve(mono.len());
+        for &s in mono {
+            let hp = self.clean_hpf.process(s);
+            let clean = self.clean_despiker.process(hp);
+            self.scratch_clean.push(clean);
+        }
+
+        let clean_16k = self.to_16k.push_mono(&self.scratch_clean);
+        if clean_16k.is_empty() {
+            return (
+                Vec::new(),
+                VadStep {
+                    level: 0.0,
+                    speech_detected: self.speech_started,
+                    end_of_utterance: false,
+                },
+            );
+        }
+
+        // Feed an AGC-boosted copy to side-chain RNNoise so soft laptop speech stays in RNNoise's
+        // optimal level range, while keeping `clean_16k` untouched for Parakeet / Apple Speech.
+        let chunk_rms =
+            (clean_16k.iter().map(|s| s * s).sum::<f32>() / clean_16k.len() as f32).sqrt();
+        self.sidechain_env_rms = if chunk_rms > self.sidechain_env_rms {
+            self.sidechain_env_rms * 0.70 + chunk_rms * 0.30
+        } else {
+            self.sidechain_env_rms * 0.96 + chunk_rms * 0.04
+        };
+        let sc_gain = (0.08 / self.sidechain_env_rms.max(0.002)).clamp(1.0, 10.0);
+        self.sidechain_agc_buf.clear();
+        self.sidechain_agc_buf.reserve(clean_16k.len());
+        for &s in &clean_16k {
+            self.sidechain_agc_buf
+                .push((s * sc_gain).clamp(-0.95, 0.95));
+        }
+
+        let (_denoised_sc, raw_probs) = self.frontend.push_mono(&self.sidechain_agc_buf);
+        let sample_probs = if raw_probs.is_empty() {
+            vec![0.0_f32; clean_16k.len()]
+        } else {
+            expand_frame_probs_to_samples(&raw_probs, clean_16k.len())
+        };
+        let step = self.eval_16k(&clean_16k, &sample_probs);
+        (clean_16k, step)
     }
 
-    /// Flush residual RNNoise + resampler samples at the end of a recording.
+    /// Flush residual clean 16 kHz resampler samples at the end of a recording.
     pub fn flush_16k(&mut self) -> Vec<f32> {
-        let (tail, _probs) = self.frontend.flush();
-        tail
+        self.to_16k.flush()
     }
 
     fn eval_16k(&mut self, samples_16k: &[f32], sample_probs: &[f32]) -> VadStep {
@@ -604,14 +687,14 @@ impl VoiceEndpointer {
         } else {
             (samples_16k.iter().map(|s| s * s).sum::<f32>() / samples_16k.len() as f32).sqrt()
         };
-        let level = (rms * 32.0).clamp(0.0, 1.0);
+        let level = (rms * 24.0).clamp(0.0, 1.0);
 
         self.pending_16k.extend_from_slice(samples_16k);
         if sample_probs.len() == samples_16k.len() {
             self.pending_probs.extend_from_slice(sample_probs);
         } else {
             self.pending_probs
-                .extend(std::iter::repeat_n(0.5, samples_16k.len()));
+                .extend(std::iter::repeat_n(0.0, samples_16k.len()));
         }
         let mut end_of_utterance = false;
 
@@ -630,34 +713,35 @@ impl VoiceEndpointer {
             let frame_rms = (frame.iter().map(|s| s * s).sum::<f32>() / FRAME_SIZE as f32).sqrt();
             let earshot_score = self.detector.predict(&frame[..]).as_f32();
 
-            // Skip frames 1..=4 (first ~64ms) when bootstrapping ambient noise floor so
-            // a Tab trigger click or mic-open thud never raises the speech gate threshold.
-            if self.total_frames >= 5 && self.total_frames <= 8 && !self.speech_started {
+            // Skip frames 1..=4 (first ~64ms) when calibrating ambient noise floor so a Tab key
+            // click or CoreAudio/Bluetooth wakeup click never poisons the baseline.
+            if self.total_frames >= 5 && self.total_frames <= 14 && !self.speech_started {
+                let weight = if self.total_frames == 5 { 0.70 } else { 0.25 };
                 self.ambient_floor_rms =
-                    self.ambient_floor_rms * 0.65 + frame_rms.min(0.010) * 0.35;
+                    self.ambient_floor_rms * (1.0 - weight) + frame_rms.min(0.025) * weight;
             }
-
-            let neural_voiced = rnn_vad >= 0.30;
-            let earshot_voiced = earshot_score >= 0.30;
-            let strong_duo = rnn_vad >= 0.60 && earshot_score >= 0.42;
 
             let fg_thresh = if self.speech_started {
                 (self.foreground_peak_rms * 0.25)
-                    .max(self.ambient_floor_rms * 1.70)
-                    .clamp(0.0010, 0.055)
-            } else if strong_duo {
-                (self.ambient_floor_rms * 1.40).clamp(0.0008, 0.012)
+                    .max(self.ambient_floor_rms * 1.85)
+                    .clamp(0.0007, 0.060)
             } else {
-                (self.ambient_floor_rms * 1.75).clamp(0.0011, 0.016)
+                (self.ambient_floor_rms * 1.95).clamp(0.0006, 0.045)
             };
 
-            let is_foreground_speech = (neural_voiced || earshot_voiced) && frame_rms >= fg_thresh;
+            let detector_ok = if self.speech_started {
+                earshot_score >= 0.35 || rnn_vad >= 0.45
+            } else {
+                // Before latching speech onset, require Earshot + RNNoise agreement or high-confidence
+                // Earshot so empty-room fan/air noise never triggers premature auto-stop.
+                (earshot_score >= 0.45 && rnn_vad >= 0.35) || earshot_score >= 0.80
+            };
+
+            let is_foreground_speech = detector_ok && frame_rms >= fg_thresh;
 
             if is_foreground_speech {
                 self.voiced_frames += 1;
                 self.silence_frames = 0;
-                // Track the near-field user's speech envelope so distant background speakers
-                // (< 25% of user RMS) cannot keep VAD open after the user finishes speaking.
                 if frame_rms > self.foreground_peak_rms {
                     self.foreground_peak_rms = self.foreground_peak_rms * 0.55 + frame_rms * 0.45;
                 } else {
@@ -667,16 +751,18 @@ impl VoiceEndpointer {
                     self.speech_started = true;
                 }
             } else {
-                // Non-foreground frame: gently track ambient floor without letting transient
-                // breaths or key clicks ratchet the threshold above quiet MacBook speech.
+                if !self.speech_started {
+                    // Decay transient count on non-speech frames so scattered room clicks never accumulate.
+                    self.voiced_frames = self.voiced_frames.saturating_sub(1);
+                }
                 if self.total_frames >= 5 {
                     if frame_rms < self.ambient_floor_rms {
-                        self.ambient_floor_rms = self.ambient_floor_rms * 0.75 + frame_rms * 0.25;
+                        self.ambient_floor_rms = self.ambient_floor_rms * 0.78 + frame_rms * 0.22;
                     } else {
                         let capped = frame_rms
                             .min(self.ambient_floor_rms * 1.8 + 0.004)
-                            .min(0.012);
-                        self.ambient_floor_rms = self.ambient_floor_rms * 0.985 + capped * 0.015;
+                            .min(0.025);
+                        self.ambient_floor_rms = self.ambient_floor_rms * 0.97 + capped * 0.03;
                     }
                 }
                 if self.speech_started {
@@ -688,6 +774,9 @@ impl VoiceEndpointer {
                     {
                         end_of_utterance = true;
                     }
+                } else if self.auto_stop && self.total_frames >= IDLE_NO_SPEECH_TIMEOUT_FRAMES {
+                    // Idle timeout if mic stayed completely silent for ~6.4s without user speaking.
+                    end_of_utterance = true;
                 }
             }
 
@@ -731,8 +820,8 @@ pub fn trim_and_normalize_speech(samples: &[f32]) -> Vec<f32> {
         return Vec::new();
     }
     const WIN: usize = 160; // 10 ms at 16 kHz
-    const MARGIN_START: usize = 2_880; // 180 ms preserves leading fricatives (/f/, /s/)
-    const MARGIN_END: usize = 3_200; // 200 ms preserves final consonants (-ed, -t)
+    const MARGIN_START: usize = 3_200; // 200 ms preserves leading fricatives (/f/, /s/)
+    const MARGIN_END: usize = 4_000; // 250 ms preserves final consonants (-ed, -t)
 
     let win_rms: Vec<f32> = samples
         .chunks(WIN)
@@ -762,13 +851,13 @@ pub fn trim_and_normalize_speech(samples: &[f32]) -> Vec<f32> {
             .min(speech_ref_rms * 0.42)
     };
 
-    // Hold short pauses (< 140ms) inside foreground speech so weak unstressed syllables stay intact
+    // Hold short pauses (~200ms) inside foreground speech so weak unstressed syllables stay intact
     let num_w = win_rms.len();
     let mut fg_mask = vec![false; num_w];
     for (i, &r) in win_rms.iter().enumerate() {
         if r >= fg_thresh {
-            let lo = i.saturating_sub(4);
-            let hi = (i + 7).min(num_w);
+            let lo = i.saturating_sub(8);
+            let hi = (i + 12).min(num_w);
             for slot in &mut fg_mask[lo..hi] {
                 *slot = true;
             }
@@ -1637,20 +1726,67 @@ impl LocalAsrEngine {
         audio_16k: &[f32],
         context_hints: &[String],
     ) -> Result<String> {
+        self.transcribe_with_hints_and_mode(audio_16k, context_hints, "auto")
+    }
+
+    /// Transcribe 16 kHz mono f32 audio with configurable noise cancellation mode:
+    /// `"auto"` (clean high-pass in quiet rooms, AGC-normalized RNNoise when background noise >= 0.0015),
+    /// `"always"` (always run RNNoise), or `"off"` (pure 80 Hz high-pass + trim only).
+    pub fn transcribe_with_hints_and_mode(
+        &self,
+        audio_16k: &[f32],
+        context_hints: &[String],
+        noise_mode: &str,
+    ) -> Result<String> {
         if audio_16k.len() < 2_000 {
             return Ok(String::new());
         }
-        // Check peak 20ms speech window instead of whole-buffer average RMS so short spoken words
-        // preceded by 2-3s of RNNoise-cleaned silence are never discarded as empty audio.
+        // Check peak 20ms speech window instead of whole-buffer average RMS so quiet laptop speech
+        // preceded by 2-3s of room silence is never discarded as empty audio.
         let max_win_rms = audio_16k
             .chunks(320)
             .map(|c| (c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt())
             .fold(0.0_f32, f32::max);
-        if max_win_rms < 0.0018 {
+        if max_win_rms < 0.0008 {
             return Ok(String::new());
         }
 
-        let conditioned = trim_and_normalize_speech(audio_16k);
+        let conditioned = {
+            let trimmed = trim_and_normalize_speech(audio_16k);
+            let mode = noise_mode.trim().to_ascii_lowercase();
+            let engage_denoise = if mode == "off" {
+                false
+            } else if mode == "always" {
+                true
+            } else {
+                // "auto": engage neural RNNoise only when genuine room/crowd noise floor exists
+                // so quiet clean rooms keep 100% unmodified crisp consonants (-ed, -s, /f/).
+                let mut win_rms: Vec<f32> = audio_16k
+                    .chunks(160)
+                    .map(|c| (c.iter().map(|&s| s * s).sum::<f32>() / c.len() as f32).sqrt())
+                    .filter(|&r| r > 1e-5)
+                    .collect();
+                let raw_p20 = if win_rms.is_empty() {
+                    0.0
+                } else {
+                    win_rms.sort_unstable_by(|a, b| {
+                        a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    win_rms[((win_rms.len() - 1) * 20) / 100]
+                };
+                raw_p20 >= 0.0015
+            };
+            if engage_denoise {
+                let denoised = denoise_16k_audio(audio_16k);
+                if denoised.len() >= 1_800 {
+                    denoised
+                } else {
+                    trimmed
+                }
+            } else {
+                trimmed
+            }
+        };
         if conditioned.len() < 1_800 {
             return Ok(String::new());
         }
@@ -1912,9 +2048,123 @@ impl LocalAsrEngine {
     }
 }
 
+/// Metadata describing a local audio capture device exposed via `cpal`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioInputDeviceInfo {
+    pub name: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub is_default: bool,
+    pub is_bluetooth_hfp: bool,
+}
+
+fn device_display_name(device: &cpal::Device) -> String {
+    device
+        .description()
+        .map(|d| d.name().to_string())
+        .unwrap_or_else(|_| "Unknown Microphone".to_string())
+}
+
+fn looks_like_builtin_wideband(name: &str, sample_rate: u32) -> bool {
+    let lower = name.to_ascii_lowercase();
+    sample_rate >= 44_100
+        && (lower.contains("macbook")
+            || lower.contains("built-in")
+            || lower.contains("internal")
+            || lower.contains("studio display"))
+}
+
+/// Enumerate available microphone input devices for Settings UI and diagnostics.
+pub fn list_audio_input_devices() -> Vec<AudioInputDeviceInfo> {
+    let host = cpal::default_host();
+    let default_name = host.default_input_device().map(|d| device_display_name(&d));
+    let Ok(devs) = host.input_devices() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for dev in devs {
+        let name = device_display_name(&dev);
+        let Ok(cfg) = dev.default_input_config() else {
+            continue;
+        };
+        let sample_rate = cfg.sample_rate();
+        let channels = cfg.channels();
+        let is_default = default_name.as_deref() == Some(name.as_str());
+        let is_bluetooth_hfp = sample_rate <= 16_000;
+        out.push(AudioInputDeviceInfo {
+            name,
+            sample_rate,
+            channels,
+            is_default,
+            is_bluetooth_hfp,
+        });
+    }
+    out
+}
+
+/// Resolve the active `cpal` input device.
+///
+/// In `"auto"` mode (default), wideband `>= 44.1 kHz` built-in MacBook microphones automatically
+/// take priority if macOS System Default is stuck on a narrowband `<= 16 kHz` Bluetooth HFP
+/// speaker/headset (e.g. `PartyPal 30`), preventing BT SCO wakeup silence and A2DP audio drops.
+pub fn resolve_input_device(preferred: Option<&str>) -> Result<(cpal::Device, String)> {
+    let host = cpal::default_host();
+    let pref = preferred.map(str::trim).filter(|s| !s.is_empty());
+
+    if let Some(target) = pref {
+        if !target.eq_ignore_ascii_case("auto") && !target.eq_ignore_ascii_case("system_default") {
+            if let Ok(devs) = host.input_devices() {
+                for dev in devs {
+                    let name = device_display_name(&dev);
+                    if name.eq_ignore_ascii_case(target)
+                        || name
+                            .to_ascii_lowercase()
+                            .contains(&target.to_ascii_lowercase())
+                    {
+                        return Ok((dev, name));
+                    }
+                }
+            }
+        }
+    }
+
+    let default_dev = host
+        .default_input_device()
+        .ok_or_else(|| FiloError::Audio("no microphone input device found".to_string()))?;
+    let default_name = device_display_name(&default_dev);
+
+    if pref.is_some_and(|p| p.eq_ignore_ascii_case("system_default")) {
+        return Ok((default_dev, default_name));
+    }
+
+    // In "auto" mode, prefer wideband built-in mic if macOS default is a <=16 kHz BT HFP device.
+    let default_rate = default_dev
+        .default_input_config()
+        .map(|c| c.sample_rate())
+        .unwrap_or(48_000);
+    if default_rate <= 16_000 {
+        if let Ok(devs) = host.input_devices() {
+            for dev in devs {
+                let name = device_display_name(&dev);
+                let rate = dev
+                    .default_input_config()
+                    .map(|c| c.sample_rate())
+                    .unwrap_or(0);
+                if looks_like_builtin_wideband(&name, rate) {
+                    return Ok((dev, name));
+                }
+            }
+        }
+    }
+
+    Ok((default_dev, default_name))
+}
+
 /// Lock-free `cpal` CoreAudio capture decoupled via SPSC `ringbuf` onto a dedicated worker
 /// thread running `rubato` FFT resampling and `earshot` VAD (zero mutexes/allocs in RT callback).
 pub struct AudioCaptureStream {
+    device_name: String,
     stop_flag: Arc<AtomicBool>,
     auto_stop_flag: Arc<AtomicBool>,
     stream: Option<cpal::Stream>,
@@ -1943,14 +2193,23 @@ impl AudioCaptureStream {
 
     /// Capture microphone audio emitting BOTH native-rate mono (`src_rate`) and continuous
     /// FFT-resampled 16 kHz mono (`mono_16k`) with `earshot` VAD status.
-    pub fn start_dual_with_mode<F>(auto_stop: bool, mut on_chunk: F) -> Result<Self>
+    pub fn start_dual_with_mode<F>(auto_stop: bool, on_chunk: F) -> Result<Self>
     where
         F: FnMut(&[f32], u32, &[f32], VadStep) + Send + 'static,
     {
-        let host = cpal::default_host();
-        let device = host
-            .default_input_device()
-            .ok_or_else(|| FiloError::Audio("no microphone input device found".to_string()))?;
+        Self::start_dual_for_device(None, auto_stop, on_chunk)
+    }
+
+    /// Capture from a resolved preferred microphone (`None` or `"auto"` selects smart wideband mic).
+    pub fn start_dual_for_device<F>(
+        preferred_mic: Option<&str>,
+        auto_stop: bool,
+        mut on_chunk: F,
+    ) -> Result<Self>
+    where
+        F: FnMut(&[f32], u32, &[f32], VadStep) + Send + 'static,
+    {
+        let (device, device_name) = resolve_input_device(preferred_mic)?;
         let config = device
             .default_input_config()
             .map_err(|e| FiloError::Audio(format!("failed to read input config: {e}")))?;
@@ -2068,11 +2327,16 @@ impl AudioCaptureStream {
         }
 
         Ok(Self {
+            device_name,
             stop_flag,
             auto_stop_flag,
             stream: Some(stream),
             worker,
         })
+    }
+
+    pub fn device_name(&self) -> &str {
+        &self.device_name
     }
 
     pub fn set_auto_stop(&self, auto_stop: bool) {
@@ -2114,6 +2378,19 @@ impl FallbackCaptureSession {
         L: FnMut(f32) + Send + 'static,
         A: FnMut(Vec<f32>) + Send + 'static,
     {
+        Self::start_for_device(None, auto_stop, on_level, on_auto_stop)
+    }
+
+    pub fn start_for_device<L, A>(
+        preferred_mic: Option<&str>,
+        auto_stop: bool,
+        on_level: L,
+        on_auto_stop: A,
+    ) -> Result<Self>
+    where
+        L: FnMut(f32) + Send + 'static,
+        A: FnMut(Vec<f32>) + Send + 'static,
+    {
         let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(
             SAMPLE_RATE_16K as usize * 10,
         )));
@@ -2122,25 +2399,33 @@ impl FallbackCaptureSession {
         let on_auto_stop = Arc::new(Mutex::new(on_auto_stop));
         let buf_ref = Arc::clone(&buffer);
 
-        let capture = AudioCaptureStream::start_with_mode(auto_stop, move |mono_16k, vad_step| {
-            if !mono_16k.is_empty() {
-                if let Ok(mut buf) = buf_ref.lock() {
-                    buf.extend_from_slice(mono_16k);
-                }
-            }
-            on_level(vad_step.level);
-            if vad_step.end_of_utterance && !auto_stopped.swap(true, Ordering::SeqCst) {
-                let audio = buf_ref.lock().map(|g| g.clone()).unwrap_or_default();
-                let cb_arc = Arc::clone(&on_auto_stop);
-                std::thread::spawn(move || {
-                    if let Ok(mut cb) = cb_arc.lock() {
-                        cb(audio);
+        let capture = AudioCaptureStream::start_dual_for_device(
+            preferred_mic,
+            auto_stop,
+            move |_native, _rate, mono_16k, vad_step| {
+                if !mono_16k.is_empty() {
+                    if let Ok(mut buf) = buf_ref.lock() {
+                        buf.extend_from_slice(mono_16k);
                     }
-                });
-            }
-        })?;
+                }
+                on_level(vad_step.level);
+                if vad_step.end_of_utterance && !auto_stopped.swap(true, Ordering::SeqCst) {
+                    let audio = buf_ref.lock().map(|g| g.clone()).unwrap_or_default();
+                    let cb_arc = Arc::clone(&on_auto_stop);
+                    std::thread::spawn(move || {
+                        if let Ok(mut cb) = cb_arc.lock() {
+                            cb(audio);
+                        }
+                    });
+                }
+            },
+        )?;
 
         Ok(Self { buffer, capture })
+    }
+
+    pub fn device_name(&self) -> &str {
+        self.capture.device_name()
     }
 
     pub fn set_auto_stop(&self, auto_stop: bool) {
@@ -2987,6 +3272,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn empty_noisy_room_does_not_false_trigger_or_cut_off_speech() {
+        let mut ep = VoiceEndpointer::new(48_000);
+        // Simulate 2.2 seconds of realistic laptop room ambience (~0.006 RMS fan + HVAC gusts)
+        let mut seed: u32 = 0x517cc1b7;
+        let mut room_only = vec![0.0_f32; 48_000 * 2 + 9_600];
+        for (i, s) in room_only.iter_mut().enumerate() {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let white = ((seed >> 9) as f32 / ((1u32 << 23) as f32)) * 2.0 - 1.0;
+            let hum = (2.0 * std::f32::consts::PI * 115.0 * (i as f32 / 48_000.0)).sin() * 0.003;
+            *s = white * 0.0055 + hum;
+        }
+        for ch in room_only.chunks(512) {
+            let (_m16, st) = ep.push_mono(ch);
+            assert!(
+                !st.speech_detected,
+                "steady ambient room noise must not false-trigger speech_detected"
+            );
+            assert!(
+                !st.end_of_utterance,
+                "ambient room noise must not prematurely auto-stop mic before user speaks"
+            );
+        }
+        let devices = list_audio_input_devices();
+        assert!(devices.iter().all(|d| !d.name.is_empty()));
+    }
+
     fn current_rss_mb_for_test() -> f64 {
         let pid = std::process::id().to_string();
         if let Ok(out) = std::process::Command::new("ps")
@@ -3000,5 +3312,241 @@ mod tests {
             }
         }
         0.0
+    }
+
+    #[test]
+    #[ignore = "probes live cpal audio devices and compares inline RNNoise vs clean dual-path ASR"]
+    fn live_voice_pipeline_diagnostic() {
+        let host = cpal::default_host();
+        let def_name = host
+            .default_input_device()
+            .and_then(|d| d.description().ok().map(|desc| desc.name().to_string()))
+            .unwrap_or_else(|| "<none>".to_string());
+        eprintln!("=== CPAL INPUT DEVICES (default={def_name}) ===");
+        if let Ok(devs) = host.input_devices() {
+            for d in devs {
+                let name = d
+                    .description()
+                    .map(|desc| desc.name().to_string())
+                    .unwrap_or_else(|_| "?".to_string());
+                let cfg = d.default_input_config();
+                eprintln!("  device='{name}' cfg={cfg:?}");
+                if let Ok(c) = cfg {
+                    let ch = c.channels() as usize;
+                    let rate = c.sample_rate();
+                    let buf = Arc::new(Mutex::new(Vec::<f32>::new()));
+                    let buf_c = Arc::clone(&buf);
+                    let err_name1 = name.clone();
+                    let err_name2 = name.clone();
+                    let stream = match c.sample_format() {
+                        cpal::SampleFormat::F32 => d.build_input_stream(
+                            c.into(),
+                            move |data: &[f32], _| {
+                                if let Ok(mut g) = buf_c.lock() {
+                                    for f in data.chunks_exact(ch) {
+                                        g.push(f.iter().copied().sum::<f32>() / ch as f32);
+                                    }
+                                }
+                            },
+                            move |e| eprintln!("  cpal err on '{err_name1}': {e}"),
+                            None,
+                        ),
+                        cpal::SampleFormat::I16 => d.build_input_stream(
+                            c.into(),
+                            move |data: &[i16], _| {
+                                if let Ok(mut g) = buf_c.lock() {
+                                    for f in data.chunks_exact(ch) {
+                                        g.push(
+                                            f.iter().map(|&x| x as f32 / 32768.0).sum::<f32>()
+                                                / ch as f32,
+                                        );
+                                    }
+                                }
+                            },
+                            move |e| eprintln!("  cpal err on '{err_name2}': {e}"),
+                            None,
+                        ),
+                        fmt => {
+                            eprintln!("  unsupported format {fmt:?} for '{name}'");
+                            continue;
+                        }
+                    };
+                    if let Ok(st) = stream {
+                        let _ = st.play();
+                        std::thread::sleep(Duration::from_millis(800));
+                        drop(st);
+                        let samples = buf.lock().map(|g| g.clone()).unwrap_or_default();
+                        let nonzero = samples.iter().filter(|&&s| s.abs() > 1e-6).count();
+                        let rms = if samples.is_empty() {
+                            0.0
+                        } else {
+                            (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32)
+                                .sqrt()
+                        };
+                        let peak = samples.iter().map(|s| s.abs()).fold(0.0_f32, f32::max);
+                        eprintln!(
+                            "  captured 800ms @ {rate}Hz {ch}ch -> samples={} nonzero={} rms={:.6} peak={:.6}",
+                            samples.len(),
+                            nonzero,
+                            rms,
+                            peak
+                        );
+                    }
+                }
+            }
+        }
+
+        // Compare RNNoise inline vs clean high-pass across realistic mic amplitudes & 16kHz BT HFP
+        let Some(home) = dirs::home_dir() else {
+            return;
+        };
+        let models_dir = home.join("Library/Application Support/com.filo.app/models");
+        let engine = LocalAsrEngine::new(models_dir);
+        if !engine.is_available() {
+            return;
+        }
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let say_48k = synth_say_48k(
+            tmp.path(),
+            "diag",
+            None,
+            "Can you find the last excel file I edited",
+        );
+
+        // Capture 2.5s of REAL MacBook Air Microphone ambient room audio to test real-world VAD & RNNoise behavior
+        let mut real_room_48k = Vec::<f32>::new();
+        if let Ok(devs) = host.input_devices() {
+            if let Some(mb_mic) = devs.into_iter().find(|d| {
+                d.description()
+                    .map(|desc| desc.name().contains("MacBook"))
+                    .unwrap_or(false)
+            }) {
+                if let Ok(cfg) = mb_mic.default_input_config() {
+                    let ch = cfg.channels() as usize;
+                    let buf = Arc::new(Mutex::new(Vec::<f32>::new()));
+                    let buf_c = Arc::clone(&buf);
+                    if let Ok(st) = mb_mic.build_input_stream(
+                        cfg.into(),
+                        move |data: &[f32], _| {
+                            if let Ok(mut g) = buf_c.lock() {
+                                for f in data.chunks_exact(ch) {
+                                    g.push(f.iter().copied().sum::<f32>() / ch as f32);
+                                }
+                            }
+                        },
+                        |_| {},
+                        None,
+                    ) {
+                        let _ = st.play();
+                        std::thread::sleep(Duration::from_millis(2500));
+                        drop(st);
+                        real_room_48k = buf.lock().map(|g| g.clone()).unwrap_or_default();
+                    }
+                }
+            }
+        }
+        if !real_room_48k.is_empty() {
+            let mut ep_noise = VoiceEndpointer::new(48_000);
+            let mut false_onsets = 0usize;
+            let mut premature_stop_ms = None;
+            let mut max_raw_r = 0.0_f32;
+            let mut max_rnn_r = 0.0_f32;
+            let mut r_frontend = RnnoiseFrontend::new(48_000);
+            let mut r_det = Detector::default();
+            let mut high_ear = 0usize;
+            let mut high_rnn = 0usize;
+            for (ci, ch) in real_room_48k.chunks(512).enumerate() {
+                let raw_r = (ch.iter().map(|s| s * s).sum::<f32>() / ch.len() as f32).sqrt();
+                max_raw_r = max_raw_r.max(raw_r);
+                let (m16, probs) = r_frontend.push_mono(ch);
+                if !m16.is_empty() {
+                    let rnn_r = (m16.iter().map(|s| s * s).sum::<f32>() / m16.len() as f32).sqrt();
+                    max_rnn_r = max_rnn_r.max(rnn_r);
+                    let max_p = probs.iter().copied().fold(0.0_f32, f32::max);
+                    if max_p >= 0.50 {
+                        high_rnn += 1;
+                    }
+                    if m16.len() >= FRAME_SIZE {
+                        let es = r_det.predict(&m16[..FRAME_SIZE]).as_f32();
+                        if es >= 0.50 {
+                            high_ear += 1;
+                        }
+                    }
+                }
+                let (_m16, st) = ep_noise.push_mono(ch);
+                if st.speech_detected {
+                    false_onsets += 1;
+                }
+                if st.end_of_utterance && premature_stop_ms.is_none() {
+                    premature_stop_ms = Some((ci * 512) as f32 / 48.0);
+                }
+            }
+            eprintln!(
+                "[REAL_ROOM_ONLY 2.5s] false_onsets={false_onsets} stop_ms={premature_stop_ms:?} max_raw_r={max_raw_r:.5} max_rnn_r={max_rnn_r:.5} high_rnn_chunks={high_rnn} high_ear_chunks={high_ear}"
+            );
+
+            // Compare FULL utterance RNN vs CLEAN (high-passed) over REAL MacBook Air room noise
+            for &(scale, label) in &[
+                (0.025_f32, "real_room_quiet_0.025x"),
+                (0.060_f32, "real_room_normal_0.060x"),
+                (0.150_f32, "real_room_close_0.150x"),
+            ] {
+                let mut mix = Vec::with_capacity(48_000 * 5);
+                for k in 0..(48_000 * 5) {
+                    mix.push(real_room_48k[k % real_room_48k.len()]);
+                }
+                let start = 48_000 + 9_600; // 1.2s pause before talking
+                for (k, &s) in say_48k.iter().enumerate() {
+                    if start + k < mix.len() {
+                        mix[start + k] += s * scale;
+                    }
+                }
+                let mut hp = BiquadHighPass::new(48_000.0, 80.0);
+                let mix_hp: Vec<f32> = mix.iter().map(|&s| hp.process(s)).collect();
+                let clean_hp_16k = resample_to_16k_mono(&mix_hp, 1, 48_000);
+                let mut fe = RnnoiseFrontend::new(48_000);
+                let mut rnn_full_16k = Vec::new();
+                for ch in mix.chunks(512) {
+                    let (m16, _) = fe.push_mono(ch);
+                    rnn_full_16k.extend_from_slice(&m16);
+                }
+                rnn_full_16k.extend_from_slice(&fe.flush().0);
+
+                let tx_rnn = engine.transcribe(&rnn_full_16k).unwrap_or_default();
+                let tx_clean = engine.transcribe(&clean_hp_16k).unwrap_or_default();
+                eprintln!("[{label}] FULL_RNN->'{tx_rnn}' | FULL_CLEAN_HP->'{tx_clean}'");
+            }
+        }
+        for &(scale, label) in &[
+            (0.008_f32, "very_quiet_laptop_0.008x"),
+            (0.020_f32, "quiet_laptop_0.020x"),
+            (0.050_f32, "normal_laptop_0.050x"),
+            (0.150_f32, "close_mic_0.150x"),
+        ] {
+            let mut pad = vec![0.0_f32; 24_000];
+            pad.extend(say_48k.iter().map(|&x| x * scale));
+            pad.extend(std::iter::repeat_n(0.0_f32, 24_000));
+
+            let raw_16k = resample_to_16k_mono(&pad, 1, 48_000);
+            let mut ep = VoiceEndpointer::new(48_000);
+            let mut rnn_16k = Vec::new();
+            let mut vad_started = false;
+            for ch in pad.chunks(512) {
+                let (m16, st) = ep.push_mono(ch);
+                rnn_16k.extend_from_slice(&m16);
+                vad_started |= st.speech_detected;
+            }
+            rnn_16k.extend_from_slice(&ep.flush_16k());
+
+            let raw_rms =
+                (raw_16k.iter().map(|s| s * s).sum::<f32>() / raw_16k.len() as f32).sqrt();
+            let rnn_rms =
+                (rnn_16k.iter().map(|s| s * s).sum::<f32>() / rnn_16k.len().max(1) as f32).sqrt();
+            let tx_rnn = engine.transcribe(&rnn_16k).unwrap_or_default();
+            let tx_raw = engine.transcribe(&raw_16k).unwrap_or_default();
+            eprintln!(
+                "[{label}] vad_started={vad_started} raw_rms={raw_rms:.5} rnn_rms={rnn_rms:.5} | RNN->'{tx_rnn}' | CLEAN->'{tx_raw}'"
+            );
+        }
     }
 }

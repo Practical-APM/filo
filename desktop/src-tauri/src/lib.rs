@@ -17,7 +17,10 @@ use filo_core::indexer::{resolve_watch_roots, IndexStatus, IndexerHandle, Indexe
 use filo_core::mcp::McpHttpHandle;
 use filo_core::models::{download_missing_models, models_status, ModelsStatus};
 use filo_core::search::{search_fts, search_hybrid, SearchMode, SearchResult};
-use filo_core::voice::{FallbackCaptureSession, MoonshineAsrEngine};
+use filo_core::voice::{
+    list_audio_input_devices as list_core_audio_devices, AudioInputDeviceInfo,
+    FallbackCaptureSession, MoonshineAsrEngine,
+};
 use filo_core::DB_FILENAME;
 use macos_native::PermissionStatus;
 use serde::Serialize;
@@ -411,18 +414,28 @@ fn start_voice_capture(
         return Ok(());
     }
 
-    let (voice_enabled, use_auto_stop, use_system_dictation, folders_ok) = state
-        .settings
-        .lock()
-        .map(|s| {
-            (
-                s.voice_enabled,
-                auto_stop.unwrap_or(s.voice_auto_stop),
-                s.use_system_dictation,
-                s.folders_authorized || !s.needs_onboarding(),
-            )
-        })
-        .unwrap_or((true, auto_stop.unwrap_or(true), false, false));
+    let (voice_enabled, use_auto_stop, use_system_dictation, folders_ok, preferred_mic, noise_mode) =
+        state
+            .settings
+            .lock()
+            .map(|s| {
+                (
+                    s.voice_enabled,
+                    auto_stop.unwrap_or(s.voice_auto_stop),
+                    s.use_system_dictation,
+                    s.folders_authorized || !s.needs_onboarding(),
+                    s.preferred_mic.clone(),
+                    s.noise_cancellation_mode.clone(),
+                )
+            })
+            .unwrap_or((
+                true,
+                auto_stop.unwrap_or(true),
+                false,
+                false,
+                "auto".to_string(),
+                "auto".to_string(),
+            ));
 
     if !voice_enabled {
         return Err("Voice dictation is disabled in Command Center → Voice & AI".to_string());
@@ -529,7 +542,9 @@ fn start_voice_capture(
         .map(|db| filo_core::search::top_voice_context_hints(db.conn(), 80))
         .unwrap_or_default();
     let auto_hints = voice_hints.clone();
-    let session = FallbackCaptureSession::start_with_mode(
+    let auto_noise_mode = noise_mode.clone();
+    let session = FallbackCaptureSession::start_for_device(
+        Some(&preferred_mic),
         use_auto_stop,
         make_level_emitter(),
         move |audio| {
@@ -539,7 +554,7 @@ fn start_voice_capture(
                     *vs = None;
                 }
             }
-            match asr.transcribe_with_hints(&audio, &auto_hints) {
+            match asr.transcribe_with_hints_and_mode(&audio, &auto_hints, &auto_noise_mode) {
                 Ok(t) if !t.trim().is_empty() => {
                     let _ = auto_app.emit("voice:final", VoiceFinalPayload { transcript: t });
                 }
@@ -596,10 +611,15 @@ fn finish_active_voice(app: &AppHandle) {
                 .lock()
                 .map(|db| filo_core::search::top_voice_context_hints(db.conn(), 80))
                 .unwrap_or_default();
+            let noise_mode = state
+                .settings
+                .lock()
+                .map(|s| s.noise_cancellation_mode.clone())
+                .unwrap_or_else(|_| "auto".to_string());
             let emit_app = app.clone();
             tauri::async_runtime::spawn(async move {
                 let res = tauri::async_runtime::spawn_blocking(move || {
-                    asr.transcribe_with_hints(&audio, &voice_hints)
+                    asr.transcribe_with_hints_and_mode(&audio, &voice_hints, &noise_mode)
                 })
                 .await;
                 match res {
@@ -656,6 +676,11 @@ pub(crate) fn abort_active_voice(app: &AppHandle) {
 async fn stop_voice_capture(app: AppHandle) -> Result<(), String> {
     finish_active_voice(&app);
     Ok(())
+}
+
+#[tauri::command]
+fn list_audio_input_devices() -> Vec<AudioInputDeviceInfo> {
+    list_core_audio_devices()
 }
 
 #[tauri::command]
@@ -1953,6 +1978,7 @@ pub fn run() {
             set_dragging,
             start_voice_capture,
             stop_voice_capture,
+            list_audio_input_devices,
             start_drag_out,
             finish_drag_out,
             copy_file_to_clipboard,

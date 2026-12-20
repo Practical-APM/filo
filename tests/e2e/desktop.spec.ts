@@ -123,6 +123,23 @@ async function installFiloBridge(page: Page) {
             return null
           case 'check_permissions':
             return state.perms
+          case 'list_audio_input_devices':
+            return [
+              {
+                name: 'MacBook Air Microphone',
+                sampleRate: 48000,
+                channels: 1,
+                isDefault: false,
+                isBluetoothHfp: false,
+              },
+              {
+                name: 'PartyPal 30',
+                sampleRate: 16000,
+                channels: 1,
+                isDefault: true,
+                isBluetoothHfp: true,
+              },
+            ]
           case 'get_models_status':
             return { embeddingsReady: true, asrReady: true, modelsDir: '/tmp/models' }
           case 'get_settings':

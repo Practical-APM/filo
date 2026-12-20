@@ -31,6 +31,10 @@ fn default_mcp_port() -> u16 {
     3791
 }
 
+fn default_auto() -> String {
+    "auto".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -52,6 +56,10 @@ pub struct AppSettings {
     pub use_system_dictation: bool,
     #[serde(default)]
     pub parakeet_default_applied: bool,
+    #[serde(default = "default_auto")]
+    pub preferred_mic: String,
+    #[serde(default = "default_auto")]
+    pub noise_cancellation_mode: String,
     #[serde(default)]
     pub folders_authorized: bool,
     #[serde(default)]
@@ -83,6 +91,8 @@ impl Default for AppSettings {
             ocr_enabled: true,
             use_system_dictation: false,
             parakeet_default_applied: true,
+            preferred_mic: default_auto(),
+            noise_cancellation_mode: default_auto(),
             folders_authorized: false,
             watched_folders: Vec::new(),
             mcp_localhost_enabled: false,

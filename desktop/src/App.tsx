@@ -216,8 +216,8 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [query, runSearch])
 
-  const startVoice = useCallback(async (autoStop?: boolean) => {
-    if (voiceStateRef.current !== 'idle') return
+  const startVoice = useCallback(async (autoStop?: boolean, forceReset = false) => {
+    if (!forceReset && voiceStateRef.current !== 'idle') return
     setVoiceNotice(null)
     setVoiceState('starting')
     setVoiceLevel(0.18)
@@ -258,7 +258,7 @@ export function App() {
       setVoiceNotice(null)
       inputRef.current?.focus()
       if (event.payload?.mode === 'voice') {
-        void startVoice()
+        void startVoice(undefined, true)
       } else {
         setVoiceState('idle')
         inputRef.current?.select()
@@ -386,13 +386,50 @@ export function App() {
       dragDispatchedRef.current = false
     }
 
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.target === inputRef.current) return
+      if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault()
+        if (e.repeat) return
+        inputRef.current?.focus()
+        tabDownAtRef.current = performance.now()
+        if (voiceStateRef.current === 'idle') {
+          void startVoice()
+        } else if (voiceStateRef.current === 'listening') {
+          tabDownAtRef.current = null
+          void stopVoice()
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault()
+        if (voiceStateRef.current === 'listening') {
+          void stopVoice()
+        }
+        void invokeIpc('dismiss_overlay')
+      }
+    }
+
+    const onWindowKeyUp = (e: KeyboardEvent) => {
+      if (e.target === inputRef.current) return
+      if (e.key === 'Tab' && tabDownAtRef.current !== null) {
+        const heldMs = performance.now() - tabDownAtRef.current
+        tabDownAtRef.current = null
+        if (heldMs >= 420 && voiceStateRef.current === 'listening') {
+          void stopVoice()
+        }
+      }
+    }
+
     window.addEventListener('mousemove', onMouseMove)
     window.addEventListener('mouseup', onMouseUp)
+    window.addEventListener('keydown', onWindowKeyDown)
+    window.addEventListener('keyup', onWindowKeyUp)
     return () => {
       window.removeEventListener('mousemove', onMouseMove)
       window.removeEventListener('mouseup', onMouseUp)
+      window.removeEventListener('keydown', onWindowKeyDown)
+      window.removeEventListener('keyup', onWindowKeyUp)
     }
-  }, [launchNativeDragSync])
+  }, [launchNativeDragSync, startVoice, stopVoice])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Tab') {

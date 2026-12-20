@@ -22,6 +22,7 @@ import { SliderToggle } from './components/SliderToggle'
 import { invokeIpc, listenIpc } from './ipcClient'
 import type {
   AppSettings,
+  AudioInputDeviceInfo,
   IndexStatus,
   McpClientStatus,
   ModelsStatus,
@@ -83,6 +84,7 @@ export function Preferences() {
   const [updateCheck, setUpdateCheck] = useState<UpdateCheckPayload | null>(null)
   const [checkingUpdates, setCheckingUpdates] = useState(false)
   const [installingUpdate, setInstallingUpdate] = useState(false)
+  const [audioDevices, setAudioDevices] = useState<AudioInputDeviceInfo[]>([])
 
   useEffect(() => {
     const load = () => {
@@ -94,6 +96,11 @@ export function Preferences() {
       void invokeIpc<McpClientStatus[]>('get_mcp_clients_status').then((list) => {
         if (Array.isArray(list)) setMcpClients(list)
       })
+      void invokeIpc<AudioInputDeviceInfo[]>('list_audio_input_devices')
+        .then((devs) => {
+          if (Array.isArray(devs)) setAudioDevices(devs)
+        })
+        .catch(() => {})
     }
     load()
     void invokeIpc<string>('get_mcp_config_snippet').then(setMcpSnippet)
@@ -531,6 +538,58 @@ export function Preferences() {
                   checked={settings.ocrEnabled}
                   onChange={(ocrEnabled) => void saveSettings({ ocrEnabled })}
                 />
+              </div>
+
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div>
+                  <div className="text-[13.5px] font-medium">
+                    Microphone Input
+                  </div>
+                  <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                    Auto skips narrowband 16 kHz Bluetooth speakers when your built-in Mac mic is ready
+                  </div>
+                </div>
+                <select
+                  aria-label="Microphone Input"
+                  data-testid="cc-mic-select"
+                  value={settings.preferredMic ?? 'auto'}
+                  onChange={(e) => void saveSettings({ preferredMic: e.target.value })}
+                  className="max-w-[230px] rounded-[10px] border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-2.5 py-1.5 text-[12px] text-[#141413] outline-none"
+                >
+                  <option value="auto">Auto (Wideband Mic Priority)</option>
+                  <option value="system_default">macOS System Default</option>
+                  {audioDevices.map((dev) => (
+                    <option key={dev.name} value={dev.name}>
+                      {dev.name} ({Math.round(dev.sampleRate / 1000)} kHz{dev.isBluetoothHfp ? ' · BT' : ''})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div>
+                  <div className="text-[13.5px] font-medium">
+                    Noise Cancellation
+                  </div>
+                  <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                    Auto keeps quiet rooms crisp and only enables neural cleanup when background noise is loud
+                  </div>
+                </div>
+                <select
+                  aria-label="Noise Cancellation"
+                  data-testid="cc-noise-select"
+                  value={settings.noiseCancellationMode ?? 'auto'}
+                  onChange={(e) =>
+                    void saveSettings({
+                      noiseCancellationMode: e.target.value as 'auto' | 'always' | 'off',
+                    })
+                  }
+                  className="rounded-[10px] border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-2.5 py-1.5 text-[12px] text-[#141413] outline-none"
+                >
+                  <option value="auto">Auto (Adaptive)</option>
+                  <option value="always">Always Clean (Noisy Room)</option>
+                  <option value="off">Off (Pure High-Pass)</option>
+                </select>
               </div>
 
               <div className="flex items-center justify-between gap-4 px-4 py-3.5">

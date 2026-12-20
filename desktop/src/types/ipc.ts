@@ -39,6 +39,8 @@ export interface AppSettings {
   deepDocReading: boolean
   ocrEnabled: boolean
   useSystemDictation: boolean
+  preferredMic?: string
+  noiseCancellationMode?: 'auto' | 'always' | 'off' | string
   foldersAuthorized: boolean
   watchedFolders: string[]
   mcpLocalhostEnabled: boolean
@@ -88,6 +90,14 @@ export interface McpClientStatus {
   installed: boolean
   detected: boolean
   configPath: string
+}
+
+export interface AudioInputDeviceInfo {
+  name: string
+  sampleRate: number
+  channels: number
+  isDefault: boolean
+  isBluetoothHfp: boolean
 }
 
 export interface McpTestResult {
