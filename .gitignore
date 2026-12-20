@@ -1,0 +1,14 @@
+node_modules/
+desktop/node_modules/
+dist/
+desktop/dist/
+target/
+.DS_Store
+.vercel/
+playwright-report/
+test-results/
+*.log
+*.tmp
+*.bak
+desktop/src-tauri/gen/schemas/
+*.tsbuildinfo

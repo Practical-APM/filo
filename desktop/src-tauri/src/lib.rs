@@ -1,0 +1,2006 @@
+//! Thin Tauri v2 shell bridging `filo-core` to the React/TS overlay.
+
+mod auth;
+mod macos_native;
+mod settings;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use auth::{open_external_url, OAuthCapabilities};
+use filo_core::db::Database;
+use filo_core::embeddings::EmbeddingEngine;
+use filo_core::entitlements::{Entitlements, LocalReflexStats};
+use filo_core::indexer::{resolve_watch_roots, IndexStatus, IndexerHandle, IndexerOptions};
+use filo_core::mcp::McpHttpHandle;
+use filo_core::models::{download_missing_models, models_status, ModelsStatus};
+use filo_core::search::{search_fts, search_hybrid, SearchMode, SearchResult};
+use filo_core::voice::{FallbackCaptureSession, MoonshineAsrEngine};
+use filo_core::DB_FILENAME;
+use macos_native::PermissionStatus;
+use serde::Serialize;
+use settings::{
+    parse_hotkey_shortcut, to_accelerator, AppSettings, UserIdentity, CURRENT_ONBOARDING_VERSION,
+};
+use tauri::image::Image;
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_updater::UpdaterExt;
+
+pub enum ActiveVoiceSession {
+    #[cfg(target_os = "macos")]
+    Apple(macos_native::apple_speech::AppleVoiceSession),
+    Moonshine(FallbackCaptureSession),
+}
+
+pub struct SearchRequest {
+    seq: u64,
+    query: String,
+    mode: SearchMode,
+    limit: usize,
+    fts_ids: Vec<String>,
+}
+
+pub struct DesktopState {
+    pub settings: Mutex<AppSettings>,
+    pub read_db: Mutex<Database>,
+    pub embedder: Arc<EmbeddingEngine>,
+    pub asr: Arc<MoonshineAsrEngine>,
+    pub voice_session: Mutex<Option<ActiveVoiceSession>>,
+    pub mcp_listener: Mutex<Option<McpHttpHandle>>,
+    pub mcp_menu_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    pub indexer: IndexerHandle,
+    pub fda_scan_started: AtomicBool,
+    pub is_dragging: Arc<AtomicBool>,
+    pub search_seq: Arc<AtomicU64>,
+    pub search_tx: mpsc::Sender<SearchRequest>,
+    pub search_shortcut: Mutex<Shortcut>,
+    pub voice_shortcut: Mutex<Shortcut>,
+    pub voice_hotkey_down_at: Mutex<Option<Instant>>,
+    pub last_wake_us: AtomicU64,
+    pub wake_started: Mutex<Option<Instant>>,
+    pub reflex_stats: Mutex<LocalReflexStats>,
+    pub drag_icon_path: PathBuf,
+    pub db_path: PathBuf,
+    pub models_dir: PathBuf,
+    pub shortcut_items: Mutex<Vec<(String, CheckMenuItem<tauri::Wry>)>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceFinalPayload {
+    pub transcript: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceErrorPayload {
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayWokePayload {
+    pub mode: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchedFoldersPayload {
+    pub default_roots: Vec<String>,
+    pub custom_roots: Vec<String>,
+    pub active_roots: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckPayload {
+    pub available: bool,
+    pub current_version: String,
+    pub version: Option<String>,
+    pub notes: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefinedSearchPayload {
+    pub query: String,
+    pub results: Vec<SearchResult>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DragPayload {
+    pub uri: String,
+    pub icon_path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReflexMetrics {
+    pub last_wake_us: u64,
+    pub hotkey: String,
+    pub voice_hotkey: String,
+    pub voice_trigger: String,
+}
+
+fn ensure_drag_icon_path() -> PathBuf {
+    let icon_path = AppSettings::app_support_dir().join("drag-icon-32.png");
+    if let Some(parent) = icon_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&icon_path, include_bytes!("../icons/32x32.png"));
+    icon_path
+}
+
+fn resolve_pdfium_dir(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let nested = res_dir.join("resources");
+        if nested.join("libpdfium.dylib").exists() {
+            return Some(nested);
+        }
+        if res_dir.join("libpdfium.dylib").exists() {
+            return Some(res_dir);
+        }
+    }
+    let dev_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+    if dev_dir.join("libpdfium.dylib").exists() {
+        return Some(dev_dir);
+    }
+    None
+}
+
+fn center_on_active_monitor(app: &AppHandle, window: &tauri::WebviewWindow) {
+    let Ok(monitors) = window.available_monitors() else {
+        let _ = window.center();
+        return;
+    };
+    if monitors.is_empty() {
+        let _ = window.center();
+        return;
+    }
+
+    let cursor = app.cursor_position().ok();
+    let active_monitor = cursor
+        .and_then(|pos| {
+            monitors.iter().find(|m| {
+                let m_pos = m.position();
+                let m_size = m.size();
+                let x0 = m_pos.x as f64;
+                let y0 = m_pos.y as f64;
+                let x1 = x0 + m_size.width as f64;
+                let y1 = y0 + m_size.height as f64;
+                pos.x >= x0 && pos.x <= x1 && pos.y >= y0 && pos.y <= y1
+            })
+        })
+        .unwrap_or(&monitors[0]);
+
+    let scale = active_monitor.scale_factor();
+    let m_pos = active_monitor.position();
+    let m_size = active_monitor.size();
+
+    let logical_w = m_size.width as f64 / scale;
+    let logical_h = m_size.height as f64 / scale;
+    let origin_x = m_pos.x as f64 / scale;
+    let origin_y = m_pos.y as f64 / scale;
+
+    let target_x = origin_x + ((logical_w - 640.0) / 2.0).max(0.0);
+    let target_y = origin_y + (logical_h * 0.22).max(48.0);
+
+    let _ = window.set_position(LogicalPosition::new(target_x, target_y));
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FolderAccessPayload {
+    blocked: bool,
+}
+
+pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
+    let Some(window) = app.get_webview_window("overlay") else {
+        return;
+    };
+
+    if toggle_if_visible && macos_native::is_overlay_visible(app, &window) {
+        macos_native::hide_overlay(app, &window);
+        return;
+    }
+
+    let started = Instant::now();
+    center_on_active_monitor(app, &window);
+    macos_native::show_overlay(app, &window);
+    let _ = app.emit(
+        "overlay:woke",
+        OverlayWokePayload {
+            mode: mode.to_string(),
+        },
+    );
+
+    let elapsed_us = started.elapsed().as_micros() as u64;
+    if let Some(state) = app.try_state::<DesktopState>() {
+        state.last_wake_us.store(elapsed_us, Ordering::Relaxed);
+        let (semantic_on, voice_on, use_system_dictation) = state
+            .settings
+            .lock()
+            .map(|s| (s.semantic_enabled, s.voice_enabled, s.use_system_dictation))
+            .unwrap_or((true, true, false));
+        if semantic_on {
+            state.embedder.warm_async();
+        }
+        if voice_on && (!use_system_dictation || mode == "voice") {
+            state.asr.warm_async();
+        }
+        if let Ok(mut w) = state.wake_started.lock() {
+            *w = Some(started);
+        }
+        let telemetry_on = state
+            .settings
+            .lock()
+            .map(|s| s.telemetry_opt_in)
+            .unwrap_or(false);
+        if telemetry_on {
+            if let Ok(mut stats) = state.reflex_stats.lock() {
+                stats.enabled = true;
+                stats.hotkey_wake_count += 1;
+                stats.last_wake_us = elapsed_us;
+                let n = stats.hotkey_wake_count;
+                stats.avg_wake_us = ((stats.avg_wake_us * (n - 1)) + elapsed_us) / n;
+            }
+        }
+        let check_app = app.clone();
+        std::thread::spawn(move || {
+            let perms = macos_native::check_permissions(true);
+            let blocked = !perms.full_disk_access && !perms.folders_granted;
+            let _ = check_app.emit("overlay:folder-access", FolderAccessPayload { blocked });
+            if let Some(st) = check_app.try_state::<DesktopState>() {
+                if blocked {
+                    st.fda_scan_started.store(false, Ordering::Relaxed);
+                } else if !st.fda_scan_started.swap(true, Ordering::Relaxed) {
+                    let watched = st
+                        .settings
+                        .lock()
+                        .map(|s| s.watched_folders.clone())
+                        .unwrap_or_default();
+                    st.indexer
+                        .update_roots(resolve_watch_roots(perms.full_disk_access, &watched));
+                    st.indexer.trigger_rescan();
+                }
+            }
+        });
+    }
+}
+
+pub fn toggle_overlay(app: &AppHandle) {
+    wake_overlay(app, "search", true);
+}
+
+fn open_window_by_label(app: &AppHandle, label: &str) {
+    if let Some(win) = app.get_webview_window(label) {
+        let _ = win.center();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+fn resolve_file_path(state: &DesktopState, file_id: &str) -> Option<PathBuf> {
+    let db = state.read_db.lock().ok()?;
+    let record = db.get_file_by_id(file_id).ok().flatten()?;
+    Some(PathBuf::from(record.local_cache_path.unwrap_or(record.uri)))
+}
+
+fn record_drop_metric(state: &DesktopState) {
+    let telemetry_on = state
+        .settings
+        .lock()
+        .map(|s| s.telemetry_opt_in)
+        .unwrap_or(false);
+    if !telemetry_on {
+        return;
+    }
+    let elapsed_ms = state
+        .wake_started
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+        .map_or(0, |t| t.elapsed().as_millis() as u64);
+    if let Ok(mut stats) = state.reflex_stats.lock() {
+        stats.enabled = true;
+        stats.drop_count += 1;
+        stats.last_search_to_drop_ms = elapsed_ms;
+    }
+}
+
+fn current_watch_roots(custom: &[String]) -> Vec<PathBuf> {
+    resolve_watch_roots(macos_native::has_full_disk_access(), custom)
+}
+
+#[tauri::command]
+fn search_files(
+    state: State<'_, DesktopState>,
+    query: String,
+    mode: Option<SearchMode>,
+    limit: Option<usize>,
+) -> Vec<SearchResult> {
+    let max_results = limit.unwrap_or(6).clamp(1, 20);
+    let seq = state.search_seq.fetch_add(1, Ordering::Relaxed) + 1;
+    let search_mode = mode.unwrap_or_default();
+
+    // Always return `< 2ms` FTS5 hits immediately so typing never blocks on cold ONNX loads.
+    let fts_hits = {
+        let Ok(db) = state.read_db.lock() else {
+            return Vec::new();
+        };
+        search_fts(db.conn(), &query, max_results).unwrap_or_default()
+    };
+
+    let semantic_enabled = state
+        .settings
+        .lock()
+        .map(|s| s.semantic_enabled)
+        .unwrap_or(true);
+
+    let trimmed = query.trim();
+    let looks_like_ext = trimmed.contains('.')
+        && !trimmed.contains(' ')
+        && trimmed
+            .rsplit('.')
+            .next()
+            .is_some_and(|e| (1..=6).contains(&e.len()));
+    let should_refine = semantic_enabled
+        && search_mode != SearchMode::Exact
+        && trimmed.chars().count() >= 3
+        && (!looks_like_ext || fts_hits.is_empty())
+        && state.embedder.is_available();
+
+    if should_refine {
+        state.embedder.set_search_active(true);
+        let fts_ids: Vec<String> = fts_hits.iter().map(|r| r.file_id.clone()).collect();
+        let _ = state.search_tx.send(SearchRequest {
+            seq,
+            query,
+            mode: search_mode,
+            limit: max_results,
+            fts_ids,
+        });
+    }
+
+    fts_hits
+}
+
+#[tauri::command]
+fn resize_overlay(window: tauri::Window, height: f64) -> Result<(), String> {
+    let clamped = height.clamp(68.0, 500.0);
+    window
+        .set_size(LogicalSize::new(640.0, clamped))
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn get_drag_icon_path(state: State<'_, DesktopState>) -> String {
+    state.drag_icon_path.to_string_lossy().to_string()
+}
+
+#[tauri::command]
+fn set_dragging(app: AppHandle, state: State<'_, DesktopState>, dragging: bool, dismiss: bool) {
+    state.is_dragging.store(dragging, Ordering::Relaxed);
+    if !dragging && dismiss {
+        record_drop_metric(&state);
+        if let Some(window) = app.get_webview_window("overlay") {
+            macos_native::hide_overlay(&app, &window);
+        }
+    }
+}
+
+#[tauri::command]
+fn start_voice_capture(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    auto_stop: Option<bool>,
+) -> Result<(), String> {
+    let mut guard = state
+        .voice_session
+        .lock()
+        .map_err(|_| "voice mutex poisoned".to_string())?;
+    if guard.is_some() {
+        return Ok(());
+    }
+
+    let (voice_enabled, use_auto_stop, use_system_dictation, folders_ok) = state
+        .settings
+        .lock()
+        .map(|s| {
+            (
+                s.voice_enabled,
+                auto_stop.unwrap_or(s.voice_auto_stop),
+                s.use_system_dictation,
+                s.folders_authorized || !s.needs_onboarding(),
+            )
+        })
+        .unwrap_or((true, auto_stop.unwrap_or(true), false, false));
+
+    if !voice_enabled {
+        return Err("Voice dictation is disabled in Command Center → Voice & AI".to_string());
+    }
+
+    let mut perms = macos_native::check_permissions(folders_ok);
+    if perms.microphone_status == "not_determined" {
+        perms = macos_native::request_microphone_permission(folders_ok);
+    }
+    if perms.microphone_status != "granted" {
+        if perms.microphone_status == "denied" || perms.microphone_status == "restricted" {
+            return Err("Microphone access is off — allow Fi/o in System Settings".to_string());
+        }
+        return Err("Allow microphone access in the macOS prompt, then click Retry".to_string());
+    }
+
+    let make_level_emitter = || {
+        let level_gate = Mutex::new(Instant::now() - Duration::from_millis(50));
+        let level_app = app.clone();
+        move |lvl: f32| {
+            if let Ok(mut last) = level_gate.lock() {
+                if last.elapsed() >= Duration::from_millis(33) {
+                    *last = Instant::now();
+                    let _ = level_app.emit("voice:level", lvl);
+                }
+            }
+        }
+    };
+
+    #[cfg(target_os = "macos")]
+    if use_system_dictation && macos_native::apple_speech::is_apple_speech_ready() {
+        let contextual_hints = state
+            .read_db
+            .lock()
+            .map(|db| filo_core::search::top_voice_context_hints(db.conn(), 100))
+            .unwrap_or_default();
+        let partial_app = app.clone();
+        let proc_app = app.clone();
+        let final_app = app.clone();
+        let err_app = app.clone();
+        match macos_native::apple_speech::AppleVoiceSession::start_with_mode(
+            use_auto_stop,
+            contextual_hints,
+            make_level_emitter(),
+            move |partial| {
+                let _ = partial_app.emit(
+                    "voice:partial",
+                    VoiceFinalPayload {
+                        transcript: partial,
+                    },
+                );
+            },
+            move || {
+                let _ = proc_app.emit("voice:processing", ());
+            },
+            move |transcript| {
+                if let Some(st) = final_app.try_state::<DesktopState>() {
+                    if let Ok(mut vs) = st.voice_session.lock() {
+                        *vs = None;
+                    }
+                }
+                if transcript.trim().is_empty() {
+                    let _ = final_app.emit(
+                        "voice:error",
+                        VoiceErrorPayload {
+                            message: "Didn't catch any words — try again or hold Tab".to_string(),
+                        },
+                    );
+                } else {
+                    let _ = final_app.emit("voice:final", VoiceFinalPayload { transcript });
+                }
+            },
+            move |err_msg| {
+                if let Some(st) = err_app.try_state::<DesktopState>() {
+                    if let Ok(mut vs) = st.voice_session.lock() {
+                        *vs = None;
+                    }
+                }
+                let _ = err_app.emit("voice:error", VoiceErrorPayload { message: err_msg });
+            },
+        ) {
+            Ok(apple) => {
+                *guard = Some(ActiveVoiceSession::Apple(apple));
+                return Ok(());
+            }
+            Err(err) => {
+                eprintln!("Fi/o: system dictation unavailable, falling back to local voice: {err}");
+            }
+        }
+    }
+    let _ = use_system_dictation;
+
+    if !state.asr.is_available() {
+        return Err(
+            "Offline voice pack isn't installed yet (see Setup Wizard / Voice tab)".to_string(),
+        );
+    }
+
+    let auto_app = app.clone();
+    let asr = Arc::clone(&state.asr);
+    let voice_hints: Vec<String> = state
+        .read_db
+        .lock()
+        .map(|db| filo_core::search::top_voice_context_hints(db.conn(), 80))
+        .unwrap_or_default();
+    let auto_hints = voice_hints.clone();
+    let session = FallbackCaptureSession::start_with_mode(
+        use_auto_stop,
+        make_level_emitter(),
+        move |audio| {
+            let _ = auto_app.emit("voice:processing", ());
+            if let Some(st) = auto_app.try_state::<DesktopState>() {
+                if let Ok(mut vs) = st.voice_session.lock() {
+                    *vs = None;
+                }
+            }
+            match asr.transcribe_with_hints(&audio, &auto_hints) {
+                Ok(t) if !t.trim().is_empty() => {
+                    let _ = auto_app.emit("voice:final", VoiceFinalPayload { transcript: t });
+                }
+                Ok(_) => {
+                    let _ = auto_app.emit(
+                        "voice:error",
+                        VoiceErrorPayload {
+                            message: "No speech heard — speak closer or click Retry".to_string(),
+                        },
+                    );
+                }
+                Err(e) => {
+                    let _ = auto_app.emit(
+                        "voice:error",
+                        VoiceErrorPayload {
+                            message: e.to_string(),
+                        },
+                    );
+                }
+            }
+        },
+    )
+    .map_err(|e| e.to_string())?;
+
+    *guard = Some(ActiveVoiceSession::Moonshine(session));
+    Ok(())
+}
+
+fn finish_active_voice(app: &AppHandle) {
+    let Some(state) = app.try_state::<DesktopState>() else {
+        return;
+    };
+    let existing = state
+        .voice_session
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+
+    let Some(session) = existing else {
+        return;
+    };
+
+    match session {
+        #[cfg(target_os = "macos")]
+        ActiveVoiceSession::Apple(apple) => {
+            apple.finish();
+        }
+        ActiveVoiceSession::Moonshine(fallback) => {
+            let audio = fallback.stop();
+            let _ = app.emit("voice:processing", ());
+            let asr = Arc::clone(&state.asr);
+            let voice_hints: Vec<String> = state
+                .read_db
+                .lock()
+                .map(|db| filo_core::search::top_voice_context_hints(db.conn(), 80))
+                .unwrap_or_default();
+            let emit_app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let res = tauri::async_runtime::spawn_blocking(move || {
+                    asr.transcribe_with_hints(&audio, &voice_hints)
+                })
+                .await;
+                match res {
+                    Ok(Ok(t)) if !t.trim().is_empty() => {
+                        let _ = emit_app.emit("voice:final", VoiceFinalPayload { transcript: t });
+                    }
+                    Ok(Ok(_)) => {
+                        let _ = emit_app.emit(
+                            "voice:error",
+                            VoiceErrorPayload {
+                                message: "No speech heard — hold key while speaking or retry"
+                                    .to_string(),
+                            },
+                        );
+                    }
+                    Ok(Err(e)) => {
+                        let _ = emit_app.emit(
+                            "voice:error",
+                            VoiceErrorPayload {
+                                message: e.to_string(),
+                            },
+                        );
+                    }
+                    Err(e) => {
+                        let _ = emit_app.emit(
+                            "voice:error",
+                            VoiceErrorPayload {
+                                message: e.to_string(),
+                            },
+                        );
+                    }
+                }
+            });
+        }
+    }
+}
+
+pub(crate) fn is_voice_active(app: &AppHandle) -> bool {
+    app.try_state::<DesktopState>()
+        .and_then(|st| st.voice_session.lock().ok().map(|g| g.is_some()))
+        .unwrap_or(false)
+}
+
+pub(crate) fn abort_active_voice(app: &AppHandle) {
+    if let Some(state) = app.try_state::<DesktopState>() {
+        if let Ok(mut guard) = state.voice_session.lock() {
+            drop(guard.take());
+        }
+    }
+    let _ = app.emit("overlay:hidden", ());
+}
+
+#[tauri::command]
+async fn stop_voice_capture(app: AppHandle) -> Result<(), String> {
+    finish_active_voice(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn start_drag_out(state: State<'_, DesktopState>, file_id: String) -> Result<DragPayload, String> {
+    let path =
+        resolve_file_path(&state, &file_id).ok_or_else(|| format!("unknown file id: {file_id}"))?;
+    if !filo_core::platform::verify_readable(&path) {
+        return Err(format!("file is no longer readable: {}", path.display()));
+    }
+    state.is_dragging.store(true, Ordering::Relaxed);
+    Ok(DragPayload {
+        uri: path.to_string_lossy().to_string(),
+        icon_path: state.drag_icon_path.to_string_lossy().to_string(),
+    })
+}
+
+#[tauri::command]
+fn finish_drag_out(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    dismiss: bool,
+) -> Result<(), String> {
+    state.is_dragging.store(false, Ordering::Relaxed);
+    if dismiss {
+        record_drop_metric(&state);
+        if let Some(window) = app.get_webview_window("overlay") {
+            macos_native::hide_overlay(&app, &window);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn copy_file_to_clipboard(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    file_id: String,
+) -> Result<(), String> {
+    let path =
+        resolve_file_path(&state, &file_id).ok_or_else(|| format!("unknown file id: {file_id}"))?;
+    macos_native::copy_file_to_pasteboard(&path)?;
+    record_drop_metric(&state);
+    if let Some(window) = app.get_webview_window("overlay") {
+        macos_native::hide_overlay(&app, &window);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_index_status(state: State<'_, DesktopState>) -> IndexStatus {
+    state.indexer.status()
+}
+
+#[tauri::command]
+fn trigger_reindex(state: State<'_, DesktopState>) {
+    state.indexer.trigger_rescan();
+}
+
+#[tauri::command]
+fn get_models_status(state: State<'_, DesktopState>) -> ModelsStatus {
+    models_status(&state.models_dir)
+}
+
+#[tauri::command]
+fn check_permissions(state: State<'_, DesktopState>) -> PermissionStatus {
+    let (probe_folders, custom) = state
+        .settings
+        .lock()
+        .map(|s| {
+            (
+                s.folders_authorized || !s.needs_onboarding(),
+                s.watched_folders.clone(),
+            )
+        })
+        .unwrap_or((false, Vec::new()));
+    let perms = macos_native::check_permissions(probe_folders);
+    if perms.full_disk_access && !state.fda_scan_started.swap(true, Ordering::Relaxed) {
+        if let Ok(mut guard) = state.settings.lock() {
+            if !guard.folders_authorized {
+                guard.folders_authorized = true;
+                let _ = guard.save();
+            }
+        }
+        state
+            .indexer
+            .update_roots(resolve_watch_roots(true, &custom));
+    }
+    perms
+}
+
+#[tauri::command]
+fn request_full_disk_access(state: State<'_, DesktopState>) -> Result<PermissionStatus, String> {
+    let custom = {
+        let mut settings = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        settings.folders_authorized = true;
+        settings.save()?;
+        settings.watched_folders.clone()
+    };
+
+    if macos_native::has_full_disk_access() {
+        state.fda_scan_started.store(true, Ordering::Relaxed);
+        state
+            .indexer
+            .update_roots(resolve_watch_roots(true, &custom));
+        return Ok(macos_native::check_permissions(true));
+    }
+
+    macos_native::open_privacy_settings("full_disk_access")?;
+    Ok(macos_native::check_permissions(false))
+}
+
+#[tauri::command]
+fn allow_and_scan_folders(state: State<'_, DesktopState>) -> Result<PermissionStatus, String> {
+    let custom = {
+        let mut settings = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        settings.folders_authorized = true;
+        settings.save()?;
+        settings.watched_folders.clone()
+    };
+    let perms = macos_native::check_permissions(true);
+    state.indexer.update_roots(current_watch_roots(&custom));
+    Ok(perms)
+}
+
+#[tauri::command]
+fn relaunch_app(app: AppHandle) {
+    app.restart();
+}
+
+#[tauri::command]
+async fn request_microphone_permission(
+    state: State<'_, DesktopState>,
+) -> Result<PermissionStatus, String> {
+    let probe = state
+        .settings
+        .lock()
+        .map(|s| s.folders_authorized || !s.needs_onboarding())
+        .unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || macos_native::request_microphone_permission(probe))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn request_speech_permission(
+    state: State<'_, DesktopState>,
+) -> Result<PermissionStatus, String> {
+    let probe = state
+        .settings
+        .lock()
+        .map(|s| s.folders_authorized || !s.needs_onboarding())
+        .unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || macos_native::request_speech_permission(probe))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn suspend_hotkeys(app: AppHandle) {
+    let _ = app.global_shortcut().unregister_all();
+}
+
+#[tauri::command]
+fn resume_hotkeys(app: AppHandle, state: State<'_, DesktopState>) {
+    let (search_accel, voice_accel, same) = state
+        .settings
+        .lock()
+        .map(|s| {
+            let sa = to_accelerator(&s.hotkey);
+            let va = to_accelerator(&s.voice_hotkey);
+            let eq = sa == va;
+            (sa, va, eq)
+        })
+        .unwrap_or_else(|_| {
+            (
+                "Alt+Space".to_string(),
+                "Alt+Shift+Space".to_string(),
+                false,
+            )
+        });
+    let gs = app.global_shortcut();
+    let _ = gs.register(search_accel.as_str());
+    if !same {
+        let _ = gs.register(voice_accel.as_str());
+    }
+}
+
+#[tauri::command]
+fn open_privacy_settings(pane: String) -> Result<(), String> {
+    macos_native::open_privacy_settings(&pane)
+}
+
+#[tauri::command]
+fn download_offline_models(app: AppHandle, state: State<'_, DesktopState>) -> Result<(), String> {
+    let models_dir = state.models_dir.clone();
+    std::thread::Builder::new()
+        .name("filo-model-download".to_string())
+        .spawn(move || {
+            let emit_app = app.clone();
+            let result = download_missing_models(&models_dir, |progress| {
+                let _ = emit_app.emit("onboarding:download-progress", progress);
+            });
+            match result {
+                Ok(status) => {
+                    if let Some(st) = app.try_state::<DesktopState>() {
+                        st.indexer.wake_embedder();
+                        st.asr.warm_async();
+                    }
+                    let _ = app.emit("onboarding:download-complete", status);
+                }
+                Err(err) => {
+                    let _ = app.emit("onboarding:download-error", err.to_string());
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, DesktopState>) -> AppSettings {
+    state.settings.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn update_settings(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    next: AppSettings,
+) -> Result<AppSettings, String> {
+    let prev = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+
+    let (search_accel, search_sc) = parse_hotkey_shortcut(&next.hotkey)?;
+    let (voice_accel, voice_sc) = parse_hotkey_shortcut(&next.voice_hotkey)?;
+    if search_sc == voice_sc {
+        return Err("Search and Voice global hotkeys must be different".to_string());
+    }
+
+    if prev.hotkey != next.hotkey {
+        let gs = app.global_shortcut();
+        let old_accel = to_accelerator(&prev.hotkey);
+        let _ = gs.unregister(old_accel.as_str());
+        gs.register(search_accel.as_str())
+            .map_err(|e| format!("Failed to register search hotkey '{}': {e}", next.hotkey))?;
+        if let Ok(mut guard) = state.search_shortcut.lock() {
+            *guard = search_sc;
+        }
+        if let Ok(items) = state.shortcut_items.lock() {
+            for (label, item) in items.iter() {
+                let _ = item.set_checked(label == &next.hotkey);
+            }
+        }
+    }
+
+    if prev.voice_hotkey != next.voice_hotkey {
+        let gs = app.global_shortcut();
+        let old_voice = to_accelerator(&prev.voice_hotkey);
+        let _ = gs.unregister(old_voice.as_str());
+        gs.register(voice_accel.as_str()).map_err(|e| {
+            format!(
+                "Failed to register voice hotkey '{}': {e}",
+                next.voice_hotkey
+            )
+        })?;
+        if let Ok(mut guard) = state.voice_shortcut.lock() {
+            *guard = voice_sc;
+        }
+    }
+
+    if prev.watched_folders != next.watched_folders {
+        state
+            .indexer
+            .update_roots(current_watch_roots(&next.watched_folders));
+    }
+
+    if prev.deep_doc_reading != next.deep_doc_reading {
+        state.indexer.set_deep_parse(next.deep_doc_reading);
+        if next.deep_doc_reading {
+            state.indexer.trigger_rescan();
+        }
+    }
+
+    if prev.ocr_enabled != next.ocr_enabled {
+        state.indexer.set_ocr_enabled(next.ocr_enabled);
+    }
+
+    if prev.semantic_enabled != next.semantic_enabled {
+        state.indexer.set_semantic_enabled(next.semantic_enabled);
+        if !next.semantic_enabled {
+            state.embedder.unload();
+        }
+    }
+
+    if prev.voice_enabled != next.voice_enabled && !next.voice_enabled {
+        state.asr.unload();
+    }
+
+    if prev.mcp_localhost_enabled != next.mcp_localhost_enabled {
+        apply_mcp_listener(&app, next.mcp_localhost_enabled, next.mcp_localhost_port)?;
+    }
+
+    {
+        let mut guard = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        *guard = next.clone();
+        guard.save()?;
+    }
+
+    Ok(next)
+}
+
+#[tauri::command]
+fn complete_onboarding(app: AppHandle, state: State<'_, DesktopState>) -> Result<(), String> {
+    if let Ok(mut guard) = state.settings.lock() {
+        guard.onboarding_completed = true;
+        guard.onboarding_version = CURRENT_ONBOARDING_VERSION;
+        guard.save()?;
+    }
+    if let Some(win) = app.get_webview_window("onboarding") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_watched_folders(state: State<'_, DesktopState>) -> WatchedFoldersPayload {
+    let custom = state
+        .settings
+        .lock()
+        .map(|s| s.watched_folders.clone())
+        .unwrap_or_default();
+    let has_fda = macos_native::has_full_disk_access();
+    let default_roots: Vec<String> = resolve_watch_roots(has_fda, &[])
+        .into_iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    let active_roots: Vec<String> = resolve_watch_roots(has_fda, &custom)
+        .into_iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    WatchedFoldersPayload {
+        default_roots,
+        custom_roots: custom,
+        active_roots,
+    }
+}
+
+#[tauri::command]
+async fn pick_watched_folder(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<WatchedFoldersPayload, String> {
+    let app_clone = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app_clone.dialog().file().blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if let Some(folder) = picked {
+        let path_str = folder
+            .into_path()
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .to_string();
+        let mut settings = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        if !settings.watched_folders.contains(&path_str) {
+            settings.watched_folders.push(path_str);
+            settings.save()?;
+            state
+                .indexer
+                .update_roots(current_watch_roots(&settings.watched_folders));
+        }
+    }
+    Ok(get_watched_folders(state))
+}
+
+#[tauri::command]
+fn remove_watched_folder(
+    state: State<'_, DesktopState>,
+    path: String,
+) -> Result<WatchedFoldersPayload, String> {
+    {
+        let mut settings = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        settings.watched_folders.retain(|p| p != &path);
+        settings.save()?;
+        state
+            .indexer
+            .update_roots(current_watch_roots(&settings.watched_folders));
+    }
+    Ok(get_watched_folders(state))
+}
+
+#[tauri::command]
+fn get_oauth_capabilities() -> OAuthCapabilities {
+    auth::oauth_capabilities()
+}
+
+#[tauri::command]
+fn sign_in_local_profile(
+    state: State<'_, DesktopState>,
+    name: String,
+    email: Option<String>,
+) -> Result<UserIdentity, String> {
+    let identity = auth::sign_in_local_profile(&name, email.as_deref())?;
+    let mut guard = state
+        .settings
+        .lock()
+        .map_err(|_| "settings lock poisoned".to_string())?;
+    guard.account = Some(identity.clone());
+    guard.save()?;
+    Ok(identity)
+}
+
+#[tauri::command]
+fn start_oauth_login(app: AppHandle, provider: String) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name(format!("filo-oauth-{provider}"))
+        .spawn(move || match auth::run_oauth_flow(&app, &provider) {
+            Ok(identity) => {
+                if let Some(st) = app.try_state::<DesktopState>() {
+                    if let Ok(mut guard) = st.settings.lock() {
+                        guard.account = Some(identity.clone());
+                        let _ = guard.save();
+                    }
+                }
+                let _ = app.emit("auth:complete", identity);
+            }
+            Err(err) => {
+                let _ = app.emit("auth:error", err);
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn sign_out_account(state: State<'_, DesktopState>) -> Result<(), String> {
+    let mut settings = state
+        .settings
+        .lock()
+        .map_err(|_| "settings lock poisoned".to_string())?;
+    settings.account = None;
+    settings.save()?;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_preferences_window(app: AppHandle) {
+    open_window_by_label(&app, "preferences");
+}
+
+#[tauri::command]
+fn open_onboarding_window(app: AppHandle) {
+    open_window_by_label(&app, "onboarding");
+}
+
+#[tauri::command]
+fn get_app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> UpdateCheckPayload {
+    let current = app.package_info().version.to_string();
+    let updater = match app.updater() {
+        Ok(u) => u,
+        Err(err) => {
+            return UpdateCheckPayload {
+                available: false,
+                current_version: current,
+                version: None,
+                notes: None,
+                error: Some(err.to_string()),
+            };
+        }
+    };
+
+    match updater.check().await {
+        Ok(Some(update)) => UpdateCheckPayload {
+            available: true,
+            current_version: current,
+            version: Some(update.version),
+            notes: update.body,
+            error: None,
+        },
+        Ok(None) => UpdateCheckPayload {
+            available: false,
+            current_version: current,
+            version: None,
+            notes: None,
+            error: None,
+        },
+        Err(err) => UpdateCheckPayload {
+            available: false,
+            current_version: current,
+            version: None,
+            notes: None,
+            error: Some(err.to_string()),
+        },
+    }
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Err("You are already on the latest version".to_string());
+    };
+    let progress_app = app.clone();
+    let mut downloaded = 0usize;
+    update
+        .download_and_install(
+            move |chunk_len, content_len| {
+                downloaded += chunk_len;
+                let _ = progress_app.emit(
+                    "updater:progress",
+                    serde_json::json!({ "downloaded": downloaded, "total": content_len }),
+                );
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
+}
+
+#[tauri::command]
+fn open_external_link(url: String) -> Result<(), String> {
+    open_external_url(&url)
+}
+
+#[tauri::command]
+fn get_entitlements() -> Entitlements {
+    Entitlements::default()
+}
+
+#[tauri::command]
+fn get_local_reflex_stats(state: State<'_, DesktopState>) -> LocalReflexStats {
+    state
+        .reflex_stats
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn get_reflex_metrics(state: State<'_, DesktopState>) -> ReflexMetrics {
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    ReflexMetrics {
+        last_wake_us: state.last_wake_us.load(Ordering::Relaxed),
+        hotkey: settings.hotkey,
+        voice_hotkey: settings.voice_hotkey,
+        voice_trigger: settings.voice_trigger,
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpClientStatus {
+    id: String,
+    name: String,
+    description: String,
+    installed: bool,
+    detected: bool,
+    config_path: String,
+}
+
+fn filo_mcp_executable() -> String {
+    let apps_bin = std::path::Path::new("/Applications/Filo.app/Contents/MacOS/filo");
+    if apps_bin.exists() {
+        return apps_bin.to_string_lossy().to_string();
+    }
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "/Applications/Filo.app/Contents/MacOS/filo".to_string())
+}
+
+fn mcp_client_targets() -> Vec<(&'static str, &'static str, &'static str, PathBuf)> {
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    #[cfg(target_os = "macos")]
+    let claude_path = home.join("Library/Application Support/Claude/claude_desktop_config.json");
+    #[cfg(not(target_os = "macos"))]
+    let claude_path = dirs::config_dir()
+        .unwrap_or_else(|| home.join(".config"))
+        .join("Claude/claude_desktop_config.json");
+
+    vec![
+        (
+            "claude",
+            "Claude Desktop",
+            "Let Claude query your indexed files & Excel cells over stdio",
+            claude_path,
+        ),
+        (
+            "claude_code",
+            "Claude Code",
+            "Plug Fi/o read-only file lookup directly into Claude Code CLI",
+            home.join(".claude.json"),
+        ),
+        (
+            "cursor",
+            "Cursor",
+            "Give Cursor instant local read-only file handles via MCP",
+            home.join(".cursor/mcp.json"),
+        ),
+        (
+            "windsurf",
+            "Windsurf",
+            "Register Fi/o as a local file tool inside Windsurf",
+            home.join(".codeium/windsurf/mcp_config.json"),
+        ),
+        (
+            "antigravity",
+            "Antigravity",
+            "Register Fi/o MCP server globally inside Antigravity",
+            home.join(".gemini/antigravity/mcp_config.json"),
+        ),
+    ]
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpTestResult {
+    ok: bool,
+    latency_ms: u64,
+    executable: String,
+    tools_count: usize,
+    sample_hits: usize,
+    message: String,
+}
+
+fn inspect_mcp_clients() -> Vec<McpClientStatus> {
+    mcp_client_targets()
+        .into_iter()
+        .map(|(id, name, desc, path)| {
+            let detected = path.parent().is_some_and(|p| p.exists());
+            let installed = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                .and_then(|v| v.get("mcpServers")?.get("filo").cloned())
+                .is_some();
+            McpClientStatus {
+                id: id.to_string(),
+                name: name.to_string(),
+                description: desc.to_string(),
+                installed,
+                detected,
+                config_path: path.to_string_lossy().to_string(),
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn get_mcp_clients_status() -> Vec<McpClientStatus> {
+    inspect_mcp_clients()
+}
+
+#[tauri::command]
+fn install_mcp_client(client_id: String) -> Result<Vec<McpClientStatus>, String> {
+    let (_, _, _, path) = mcp_client_targets()
+        .into_iter()
+        .find(|(id, _, _, _)| *id == client_id)
+        .ok_or_else(|| format!("Unknown MCP client: {client_id}"))?;
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    let mut root: serde_json::Value = if path.exists() {
+        let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        if raw.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(&raw)
+                .map_err(|e| format!("Existing config {} is invalid JSON: {e}", path.display()))?
+        }
+    } else {
+        serde_json::json!({})
+    };
+
+    let obj = root
+        .as_object_mut()
+        .ok_or_else(|| "MCP config root must be a JSON object".to_string())?;
+    let servers = obj
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or_else(|| "mcpServers must be a JSON object".to_string())?;
+
+    servers.insert(
+        "filo".to_string(),
+        serde_json::json!({
+            "command": filo_mcp_executable(),
+            "args": ["--mcp"]
+        }),
+    );
+
+    let formatted = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    std::fs::write(&path, format!("{formatted}\n")).map_err(|e| e.to_string())?;
+    Ok(inspect_mcp_clients())
+}
+
+#[tauri::command]
+fn get_mcp_config_snippet() -> String {
+    let exe = filo_mcp_executable();
+    serde_json::to_string_pretty(&serde_json::json!({
+        "mcpServers": {
+            "filo": {
+                "command": exe,
+                "args": ["--mcp"]
+            }
+        }
+    }))
+    .unwrap_or_default()
+}
+
+#[tauri::command]
+fn test_mcp_server() -> McpTestResult {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    let exe = filo_mcp_executable();
+    let started = Instant::now();
+    let mut child = match Command::new(&exe)
+        .arg("--mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return McpTestResult {
+                ok: false,
+                latency_ms: started.elapsed().as_millis() as u64,
+                executable: exe,
+                tools_count: 0,
+                sample_hits: 0,
+                message: format!("Failed to spawn filo --mcp: {e}"),
+            };
+        }
+    };
+
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        return McpTestResult {
+            ok: false,
+            latency_ms: started.elapsed().as_millis() as u64,
+            executable: exe,
+            tools_count: 0,
+            sample_hits: 0,
+            message: "MCP stdin unavailable".to_string(),
+        };
+    };
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        return McpTestResult {
+            ok: false,
+            latency_ms: started.elapsed().as_millis() as u64,
+            executable: exe,
+            tools_count: 0,
+            sample_hits: 0,
+            message: "MCP stdout unavailable".to_string(),
+        };
+    };
+
+    let write_res = writeln!(
+        stdin,
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{}}}}\n{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{{}}}}\n{{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{{\"name\":\"search_local_files\",\"arguments\":{{\"query\":\"md\",\"mode\":\"exact\",\"limit\":3}}}}}}"
+    )
+    .and_then(|()| stdin.flush());
+    drop(stdin);
+
+    let mut tools_count = 0usize;
+    let mut sample_hits = 0usize;
+    let mut init_ok = false;
+
+    if write_res.is_ok() {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
+                match v.get("id").and_then(serde_json::Value::as_i64) {
+                    Some(1) => {
+                        init_ok = v.get("result").is_some();
+                    }
+                    Some(2) => {
+                        tools_count = v
+                            .get("result")
+                            .and_then(|r| r.get("tools"))
+                            .and_then(serde_json::Value::as_array)
+                            .map_or(0, Vec::len);
+                    }
+                    Some(3) => {
+                        sample_hits = v
+                            .get("result")
+                            .and_then(|r| r.get("structuredContent"))
+                            .and_then(|s| s.get("results"))
+                            .and_then(serde_json::Value::as_array)
+                            .map_or(0, Vec::len);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let _ = child.wait();
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let ok = init_ok && tools_count >= 2;
+    let message = if ok {
+        format!("Verified live stdio MCP ({tools_count} tools ready, {sample_hits} sample results) in {latency_ms} ms")
+    } else {
+        "MCP handshake did not return tools/list cleanly".to_string()
+    };
+
+    McpTestResult {
+        ok,
+        latency_ms,
+        executable: exe,
+        tools_count,
+        sample_hits,
+        message,
+    }
+}
+
+#[tauri::command]
+fn dismiss_overlay(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    macos_native::hide_overlay(&app, &window);
+    Ok(())
+}
+
+fn apply_mcp_listener(app: &AppHandle, enabled: bool, port: u16) -> Result<(), String> {
+    let Some(state) = app.try_state::<DesktopState>() else {
+        return Ok(());
+    };
+    let mut guard = state
+        .mcp_listener
+        .lock()
+        .map_err(|_| "mcp listener mutex poisoned".to_string())?;
+    if enabled {
+        if guard.is_none() {
+            let handle =
+                McpHttpHandle::start(state.db_path.clone(), state.models_dir.clone(), port)
+                    .map_err(|e| e.to_string())?;
+            *guard = Some(handle);
+        }
+    } else {
+        *guard = None;
+    }
+
+    if let Ok(menu_guard) = state.mcp_menu_item.lock() {
+        if let Some(ref item) = *menu_guard {
+            let _ = item.set_checked(enabled);
+        }
+    }
+    Ok(())
+}
+
+fn apply_hotkey_change(app: &AppHandle, new_hotkey: &str) {
+    let Some(state) = app.try_state::<DesktopState>() else {
+        return;
+    };
+
+    let (old_accel, new_sc) = {
+        let mut settings = state.settings.lock().expect("settings lock");
+        let prev = to_accelerator(&settings.hotkey);
+        let Ok((_, parsed)) = parse_hotkey_shortcut(new_hotkey) else {
+            return;
+        };
+        settings.hotkey = new_hotkey.to_string();
+        let _ = settings.save();
+        (prev, parsed)
+    };
+
+    let gs = app.global_shortcut();
+    let _ = gs.unregister(old_accel.as_str());
+    let _ = gs.register(to_accelerator(new_hotkey).as_str());
+    if let Ok(mut sc_guard) = state.search_shortcut.lock() {
+        *sc_guard = new_sc;
+    }
+
+    if let Ok(items) = state.shortcut_items.lock() {
+        for (label, item) in items.iter() {
+            let _ = item.set_checked(label == new_hotkey);
+        }
+    };
+}
+
+fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show_overlay", "Show Fi/o", true, None::<&str>)?;
+    let prefs_item = MenuItem::with_id(app, "open_prefs", "Command Center...", true, None::<&str>)?;
+    let setup_item = MenuItem::with_id(app, "open_setup", "Setup Wizard...", true, None::<&str>)?;
+    let reindex_item = MenuItem::with_id(app, "reindex", "Re-index Folders", true, None::<&str>)?;
+
+    let shortcuts = [
+        "Option+Space",
+        "Option+Shift+Space",
+        "Command+Shift+Space",
+        "Control+Space",
+    ];
+    let mut shortcut_menu_items = Vec::new();
+    for s in shortcuts {
+        let item = CheckMenuItem::with_id(
+            app,
+            format!("hotkey:{s}"),
+            s,
+            true,
+            settings.hotkey == s,
+            None::<&str>,
+        )?;
+        shortcut_menu_items.push((s.to_string(), item));
+    }
+    let shortcut_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = shortcut_menu_items
+        .iter()
+        .map(|(_, item)| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
+        .collect();
+    let shortcut_submenu = Submenu::with_items(app, "Global Hotkey", true, &shortcut_refs)?;
+
+    let mcp_toggle = CheckMenuItem::with_id(
+        app,
+        "toggle_mcp",
+        "Enable Local MCP Listener (127.0.0.1)",
+        true,
+        settings.mcp_localhost_enabled,
+        None::<&str>,
+    )?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit Fi/o", true, None::<&str>)?;
+
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[
+            &show_item,
+            &prefs_item,
+            &setup_item,
+            &reindex_item,
+            &sep1,
+            &shortcut_submenu,
+            &mcp_toggle,
+            &sep2,
+            &quit_item,
+        ],
+    )?;
+
+    if let Some(state) = app.try_state::<DesktopState>() {
+        if let Ok(mut guard) = state.shortcut_items.lock() {
+            *guard = shortcut_menu_items;
+        }
+        if let Ok(mut guard) = state.mcp_menu_item.lock() {
+            *guard = Some(mcp_toggle);
+        }
+    }
+
+    let tray_icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+    #[cfg(target_os = "macos")]
+    let builder = TrayIconBuilder::new()
+        .icon_templated(tray_icon)
+        .menu(&menu)
+        .tooltip("Fi/o — Local File Search");
+
+    #[cfg(not(target_os = "macos"))]
+    let builder = TrayIconBuilder::new()
+        .icon(tray_icon)
+        .menu(&menu)
+        .tooltip("Fi/o — Local File Search");
+
+    builder
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            if id == "show_overlay" {
+                toggle_overlay(app);
+            } else if id == "open_prefs" {
+                open_window_by_label(app, "preferences");
+            } else if id == "open_setup" {
+                open_window_by_label(app, "onboarding");
+            } else if id == "reindex" {
+                if let Some(state) = app.try_state::<DesktopState>() {
+                    state.indexer.trigger_rescan();
+                }
+            } else if let Some(hotkey) = id.strip_prefix("hotkey:") {
+                apply_hotkey_change(app, hotkey);
+            } else if id == "toggle_mcp" {
+                if let Some(state) = app.try_state::<DesktopState>() {
+                    let (next_enabled, port) = {
+                        let mut settings = state.settings.lock().expect("settings lock");
+                        settings.mcp_localhost_enabled = !settings.mcp_localhost_enabled;
+                        let _ = settings.save();
+                        (settings.mcp_localhost_enabled, settings.mcp_localhost_port)
+                    };
+                    let _ = apply_mcp_listener(app, next_enabled, port);
+                }
+            } else if id == "quit" {
+                app.exit(0);
+            }
+        })
+        .build(app)?;
+
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let initial_settings = AppSettings::load();
+    let (initial_search_accel, initial_search_sc) = parse_hotkey_shortcut(&initial_settings.hotkey)
+        .unwrap_or_else(|_| {
+            parse_hotkey_shortcut("Option+Space").expect("default search shortcut")
+        });
+    let (initial_voice_accel, initial_voice_sc) =
+        parse_hotkey_shortcut(&initial_settings.voice_hotkey).unwrap_or_else(|_| {
+            parse_hotkey_shortcut("Option+Shift+Space").expect("default voice shortcut")
+        });
+    let drag_icon_path = ensure_drag_icon_path();
+    let app_dir = AppSettings::app_support_dir();
+    let db_path = app_dir.join(DB_FILENAME);
+    let models_dir = app_dir.join("models");
+
+    let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_drag::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    let Some(state) = app.try_state::<DesktopState>() else {
+                        return;
+                    };
+                    let is_search = state
+                        .search_shortcut
+                        .lock()
+                        .map(|s| *s == *shortcut)
+                        .unwrap_or(false);
+                    let is_voice = state
+                        .voice_shortcut
+                        .lock()
+                        .map(|s| *s == *shortcut)
+                        .unwrap_or(false);
+
+                    if is_search && event.state == ShortcutState::Pressed {
+                        toggle_overlay(app);
+                    } else if is_voice {
+                        match event.state {
+                            ShortcutState::Pressed => {
+                                let already_listening = is_voice_active(app);
+                                if already_listening {
+                                    if let Ok(mut ts) = state.voice_hotkey_down_at.lock() {
+                                        *ts = None;
+                                    }
+                                    finish_active_voice(app);
+                                } else {
+                                    if let Ok(mut ts) = state.voice_hotkey_down_at.lock() {
+                                        *ts = Some(Instant::now());
+                                    }
+                                    wake_overlay(app, "voice", false);
+                                }
+                            }
+                            ShortcutState::Released => {
+                                let held_ms = state
+                                    .voice_hotkey_down_at
+                                    .lock()
+                                    .ok()
+                                    .and_then(|mut g| g.take())
+                                    .map_or(0, |t| t.elapsed().as_millis());
+                                // True Push-to-Talk when holding the global voice hotkey >= 250ms.
+                                if held_ms >= 250 {
+                                    finish_active_voice(app);
+                                }
+                            }
+                        }
+                    }
+                })
+                .build(),
+        );
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.plugin(tauri_nspanel::init());
+    }
+
+    builder
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let is_dragging = Arc::new(AtomicBool::new(false));
+            if let Some(overlay_win) = app.get_webview_window("overlay") {
+                macos_native::configure_overlay_window(
+                    app.handle(),
+                    &overlay_win,
+                    Arc::clone(&is_dragging),
+                );
+            }
+
+            let show_onboarding = initial_settings.needs_onboarding();
+            let has_fda = macos_native::has_full_disk_access();
+            let start_scan_now =
+                has_fda || (!show_onboarding && initial_settings.folders_authorized);
+
+            let read_db =
+                Database::open(&db_path).map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+            let _ = read_db.configure_read_only();
+            let (embedder, asr) = match std::env::current_exe() {
+                Ok(exe) => (
+                    Arc::new(EmbeddingEngine::with_worker(&models_dir, &exe)),
+                    Arc::new(MoonshineAsrEngine::with_worker(&models_dir, &exe)),
+                ),
+                Err(_) => (
+                    Arc::new(EmbeddingEngine::new(&models_dir)),
+                    Arc::new(MoonshineAsrEngine::new(&models_dir)),
+                ),
+            };
+            let pdfium_dir = resolve_pdfium_dir(app.handle());
+            let status_app = app.handle().clone();
+            let indexer = IndexerHandle::start_with_options(
+                db_path.clone(),
+                resolve_watch_roots(has_fda, &initial_settings.watched_folders),
+                pdfium_dir,
+                Some(Arc::clone(&embedder)),
+                Some(Arc::new(move |st| {
+                    let _ = status_app.emit("index:status", st);
+                })),
+                IndexerOptions {
+                    initial_scan: start_scan_now,
+                    deep_parse: initial_settings.deep_doc_reading,
+                    semantic_enabled: initial_settings.semantic_enabled,
+                    ocr_enabled: initial_settings.ocr_enabled,
+                },
+            )
+            .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+
+            let search_seq = Arc::new(AtomicU64::new(0));
+            let (search_tx, search_rx) = mpsc::channel::<SearchRequest>();
+            {
+                let refiner_app = app.handle().clone();
+                let refiner_db_path = db_path.clone();
+                let refiner_embedder = Arc::clone(&embedder);
+                let refiner_seq = Arc::clone(&search_seq);
+                std::thread::Builder::new()
+                    .name("filo-search-refiner".to_string())
+                    .spawn(move || {
+                        let Ok(db) = Database::open(&refiner_db_path) else {
+                            return;
+                        };
+                        let _ = db.configure_read_only();
+                        while let Ok(mut req) = search_rx.recv() {
+                            // Brief debounce so fast typing coalesces while conceptual & voice queries refine briskly.
+                            let deadline = Instant::now() + Duration::from_millis(45);
+                            while let Some(rem) = deadline.checked_duration_since(Instant::now()) {
+                                match search_rx.recv_timeout(rem) {
+                                    Ok(newer) => req = newer,
+                                    Err(mpsc::RecvTimeoutError::Timeout) => break,
+                                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                                }
+                            }
+                            if refiner_seq.load(Ordering::Relaxed) != req.seq {
+                                refiner_embedder.set_search_active(false);
+                                continue;
+                            }
+                            let hybrid_res = search_hybrid(
+                                db.conn(),
+                                &req.query,
+                                req.mode,
+                                Some(&refiner_embedder),
+                                req.limit,
+                            );
+                            refiner_embedder.set_search_active(false);
+                            let Ok(hybrid) = hybrid_res else {
+                                continue;
+                            };
+                            if refiner_seq.load(Ordering::Relaxed) != req.seq {
+                                continue;
+                            }
+                            let hybrid_ids: Vec<String> =
+                                hybrid.iter().map(|r| r.file_id.clone()).collect();
+                            if hybrid_ids != req.fts_ids {
+                                let _ = refiner_app.emit(
+                                    "search:refined",
+                                    RefinedSearchPayload {
+                                        query: req.query,
+                                        results: hybrid,
+                                    },
+                                );
+                            }
+                        }
+                    })?;
+            }
+
+            let initial_mcp = if initial_settings.mcp_localhost_enabled {
+                McpHttpHandle::start(
+                    db_path.clone(),
+                    models_dir.clone(),
+                    initial_settings.mcp_localhost_port,
+                )
+                .ok()
+            } else {
+                None
+            };
+
+            let reaper_embedder = Arc::clone(&embedder);
+            let reaper_asr = Arc::clone(&asr);
+            std::thread::Builder::new()
+                .name("filo-onnx-reaper".to_string())
+                .spawn(move || loop {
+                    std::thread::sleep(Duration::from_secs(30));
+                    reaper_embedder.maybe_unload_idle();
+                    reaper_asr.maybe_unload_idle();
+                })?;
+
+            app.manage(DesktopState {
+                settings: Mutex::new(initial_settings.clone()),
+                read_db: Mutex::new(read_db),
+                embedder,
+                asr,
+                voice_session: Mutex::new(None),
+                mcp_listener: Mutex::new(initial_mcp),
+                mcp_menu_item: Mutex::new(None),
+                indexer,
+                fda_scan_started: AtomicBool::new(start_scan_now && has_fda),
+                is_dragging,
+                search_seq,
+                search_tx,
+                search_shortcut: Mutex::new(initial_search_sc),
+                voice_shortcut: Mutex::new(initial_voice_sc),
+                voice_hotkey_down_at: Mutex::new(None),
+                last_wake_us: AtomicU64::new(0),
+                wake_started: Mutex::new(None),
+                reflex_stats: Mutex::new(LocalReflexStats {
+                    enabled: initial_settings.telemetry_opt_in,
+                    ..Default::default()
+                }),
+                drag_icon_path,
+                db_path,
+                models_dir,
+                shortcut_items: Mutex::new(Vec::new()),
+            });
+
+            if let Err(err) = app
+                .global_shortcut()
+                .register(initial_search_accel.as_str())
+            {
+                eprintln!("Fi/o: failed to register search hotkey {initial_search_accel}: {err}");
+            }
+            if initial_voice_sc != initial_search_sc {
+                if let Err(err) = app.global_shortcut().register(initial_voice_accel.as_str()) {
+                    eprintln!("Fi/o: failed to register voice hotkey {initial_voice_accel}: {err}");
+                }
+            }
+
+            setup_tray(app.handle(), &initial_settings)?;
+
+            if show_onboarding {
+                open_window_by_label(app.handle(), "onboarding");
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| match (window.label(), event) {
+            ("overlay", WindowEvent::Focused(false)) => {
+                let is_dragging = window
+                    .app_handle()
+                    .try_state::<DesktopState>()
+                    .is_some_and(|s| s.is_dragging.load(Ordering::Relaxed));
+                if !is_dragging {
+                    if let Some(wv) = window.app_handle().get_webview_window("overlay") {
+                        macos_native::hide_overlay(window.app_handle(), &wv);
+                    }
+                }
+            }
+            ("onboarding" | "preferences", WindowEvent::CloseRequested { api, .. }) => {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            search_files,
+            resize_overlay,
+            get_drag_icon_path,
+            set_dragging,
+            start_voice_capture,
+            stop_voice_capture,
+            start_drag_out,
+            finish_drag_out,
+            copy_file_to_clipboard,
+            get_index_status,
+            trigger_reindex,
+            get_models_status,
+            check_permissions,
+            request_full_disk_access,
+            allow_and_scan_folders,
+            relaunch_app,
+            request_microphone_permission,
+            request_speech_permission,
+            suspend_hotkeys,
+            resume_hotkeys,
+            open_privacy_settings,
+            download_offline_models,
+            get_settings,
+            update_settings,
+            complete_onboarding,
+            get_watched_folders,
+            pick_watched_folder,
+            remove_watched_folder,
+            get_oauth_capabilities,
+            sign_in_local_profile,
+            start_oauth_login,
+            sign_out_account,
+            open_preferences_window,
+            open_onboarding_window,
+            get_app_version,
+            check_for_updates,
+            install_update,
+            open_external_link,
+            get_entitlements,
+            get_local_reflex_stats,
+            get_reflex_metrics,
+            get_mcp_clients_status,
+            install_mcp_client,
+            get_mcp_config_snippet,
+            test_mcp_server,
+            dismiss_overlay,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Fi/o desktop shell")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                toggle_overlay(app);
+            }
+            let _ = (app, event);
+        });
+}

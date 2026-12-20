@@ -1,0 +1,1014 @@
+//! SQLite storage layer (`filo.db`) with WAL mode, FTS5, and v2 cloud-ready schema.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Once;
+
+use rusqlite::{ffi::sqlite3_auto_extension, params, Connection, OptionalExtension};
+use sqlite_vec::sqlite3_vec_init;
+use uuid::Uuid;
+use zerocopy::IntoBytes;
+
+use crate::parsers::{ParsedDocument, TabularCell};
+use crate::search::{short_parent_hint, SourceType};
+use crate::Result;
+
+static SQLITE_VEC_INIT: Once = Once::new();
+
+#[allow(clippy::missing_transmute_annotations)]
+fn ensure_sqlite_vec_registered() {
+    SQLITE_VEC_INIT.call_once(|| unsafe {
+        sqlite3_auto_extension(Some(std::mem::transmute(sqlite3_vec_init as *const ())));
+    });
+}
+
+/// Generate a time-ordered UUIDv7 primary key for the `files` table (`docs/CONTRACTS.md`).
+pub fn new_file_id() -> String {
+    Uuid::now_v7().to_string()
+}
+
+/// Core relational + FTS5 schema matching `docs/CONTRACTS.md`.
+pub const CORE_SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS files (
+    id TEXT PRIMARY KEY,
+    source_type TEXT NOT NULL DEFAULT 'local',
+    external_id TEXT,
+    uri TEXT NOT NULL UNIQUE,
+    filename TEXT NOT NULL,
+    extension TEXT NOT NULL DEFAULT '',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    modified_at INTEGER NOT NULL,
+    content_hash TEXT,
+    local_cache_path TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_files_source ON files(source_type);
+CREATE INDEX IF NOT EXISTS idx_files_modified ON files(modified_at DESC);
+CREATE INDEX IF NOT EXISTS idx_files_extension ON files(extension, modified_at DESC);
+
+CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    semantic_skip INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS tabular_cells (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    sheet_name TEXT NOT NULL,
+    row_index INTEGER NOT NULL,
+    col_header TEXT NOT NULL,
+    cell_value TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS fts_index USING fts5(
+    file_id UNINDEXED,
+    entity_type UNINDEXED,
+    context_meta,
+    searchable_text,
+    tokenize = 'unicode61 remove_diacritics 2',
+    prefix = '2 3'
+);
+"#;
+
+/// Vector virtual table DDL (`sqlite-vec`, 384 dims for `bge-small-en-v1.5`), initialized in Phase 3.
+pub const VEC_SCHEMA_SQL: &str = r#"
+CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0(
+    chunk_id INTEGER PRIMARY KEY,
+    file_id TEXT,
+    embedding float[384]
+);
+"#;
+
+/// Metadata for an indexed file entry.
+#[derive(Debug, Clone)]
+pub struct FileMetadata {
+    pub source_type: SourceType,
+    pub external_id: Option<String>,
+    pub uri: String,
+    pub filename: String,
+    pub extension: String,
+    pub size_bytes: u64,
+    pub modified_at: i64,
+    pub content_hash: Option<String>,
+    pub local_cache_path: Option<String>,
+}
+
+/// Stored row returned for drag-out, clipboard copy, or MCP `get_file_handle`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRecord {
+    pub id: String,
+    pub source_type: SourceType,
+    pub external_id: Option<String>,
+    pub uri: String,
+    pub filename: String,
+    pub extension: String,
+    pub size_bytes: u64,
+    pub modified_at: i64,
+    pub content_hash: Option<String>,
+    pub local_cache_path: Option<String>,
+}
+
+fn source_type_str(st: SourceType) -> &'static str {
+    match st {
+        SourceType::Local => "local",
+        SourceType::Gdrive => "gdrive",
+        SourceType::Onedrive => "onedrive",
+    }
+}
+
+pub(crate) fn parse_source_type(raw: &str) -> SourceType {
+    match raw {
+        "gdrive" => SourceType::Gdrive,
+        "onedrive" => SourceType::Onedrive,
+        _ => SourceType::Local,
+    }
+}
+
+/// Wrapper around the local SQLite database connection.
+pub struct Database {
+    conn: Connection,
+}
+
+impl Database {
+    /// Open (or create) a file-backed database and apply WAL + core migrations.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        ensure_sqlite_vec_registered();
+        if let Some(parent) = path.as_ref().parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let conn = Connection::open(path)?;
+        Self::init(conn)
+    }
+
+    /// Open an in-memory SQLite database for tests and benchmarks.
+    pub fn open_in_memory() -> Result<Self> {
+        ensure_sqlite_vec_registered();
+        let conn = Connection::open_in_memory()?;
+        Self::init(conn)
+    }
+
+    fn init(conn: Connection) -> Result<Self> {
+        conn.busy_timeout(std::time::Duration::from_millis(2_000))?;
+        conn.execute_batch(
+            "
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA foreign_keys = ON;
+            ",
+        )?;
+        conn.execute_batch(CORE_SCHEMA_SQL)?;
+        conn.execute_batch(VEC_SCHEMA_SQL)?;
+        let has_skip_col: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('chunks') WHERE name = 'semantic_skip'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if has_skip_col == 0 {
+            let _ = conn.execute(
+                "ALTER TABLE chunks ADD COLUMN semantic_skip INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
+        }
+        let has_ocr_col: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('files') WHERE name = 'ocr_scanned'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if has_ocr_col == 0 {
+            let _ = conn.execute(
+                "ALTER TABLE files ADD COLUMN ocr_scanned INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
+        }
+        let _ = conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_files_extension ON files(extension, modified_at DESC)",
+            [],
+        );
+        Ok(Self { conn })
+    }
+
+    /// Configure a long-lived connection for fast non-blocking read/search queries.
+    pub fn configure_read_only(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "
+            PRAGMA query_only = ON;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -16000;
+            ",
+        )?;
+        Ok(())
+    }
+
+    /// Access the underlying `rusqlite::Connection`.
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// Check whether a file needs full content re-indexing (`modified_at`, `size_bytes`, or missing `content_hash`).
+    pub fn needs_reindex(&self, uri: &str, modified_at: i64, size_bytes: u64) -> Result<bool> {
+        self.needs_reindex_with_ocr(uri, modified_at, size_bytes, false)
+    }
+
+    /// Check whether a file needs re-extraction, including one-time OCR backfill when enabled.
+    pub fn needs_reindex_with_ocr(
+        &self,
+        uri: &str,
+        modified_at: i64,
+        size_bytes: u64,
+        ocr_pending_for_format: bool,
+    ) -> Result<bool> {
+        let existing: Option<(i64, i64, Option<String>, i64)> = self
+            .conn
+            .query_row(
+                "SELECT modified_at, size_bytes, content_hash, ocr_scanned FROM files WHERE uri = ?1",
+                params![uri],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+
+        Ok(match existing {
+            Some((prev_mod, prev_size, hash, ocr_scanned)) => {
+                hash.is_none()
+                    || prev_mod != modified_at
+                    || prev_size != size_bytes as i64
+                    || (ocr_pending_for_format && ocr_scanned == 0)
+            }
+            None => true,
+        })
+    }
+
+    /// Pass 1A fast batch upsert of filenames + metadata (leaves `content_hash = NULL` when new/modified).
+    pub fn upsert_filename_batch(&mut self, metas: &[FileMetadata]) -> Result<usize> {
+        if metas.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.transaction()?;
+        let mut inserted_or_updated = 0usize;
+
+        {
+            let mut stmt_check =
+                tx.prepare("SELECT id, modified_at, size_bytes FROM files WHERE uri = ?1")?;
+            let mut stmt_insert = tx.prepare(
+                "INSERT INTO files (id, source_type, external_id, uri, filename, extension, size_bytes, modified_at, content_hash, local_cache_path)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9)",
+            )?;
+            let mut stmt_update = tx.prepare(
+                "UPDATE files SET filename = ?2, extension = ?3, size_bytes = ?4, modified_at = ?5, content_hash = NULL WHERE id = ?1",
+            )?;
+            let mut stmt_del_fts = tx
+                .prepare("DELETE FROM fts_index WHERE file_id = ?1 AND entity_type = 'filename'")?;
+            let mut stmt_ins_fts = tx.prepare(
+                "INSERT INTO fts_index (file_id, entity_type, context_meta, searchable_text) VALUES (?1, 'filename', ?2, ?3)",
+            )?;
+
+            for meta in metas {
+                let existing: Option<(String, i64, i64)> = stmt_check
+                    .query_row(params![meta.uri], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })
+                    .optional()?;
+
+                let parent_hint = short_parent_hint(&meta.uri);
+
+                match existing {
+                    Some((id, prev_mod, prev_size))
+                        if prev_mod == meta.modified_at && prev_size == meta.size_bytes as i64 =>
+                    {
+                        let _ = id;
+                    }
+                    Some((id, _, _)) => {
+                        stmt_update.execute(params![
+                            id,
+                            meta.filename,
+                            meta.extension,
+                            meta.size_bytes as i64,
+                            meta.modified_at
+                        ])?;
+                        stmt_del_fts.execute(params![id])?;
+                        stmt_ins_fts.execute(params![id, parent_hint, meta.filename])?;
+                        inserted_or_updated += 1;
+                    }
+                    None => {
+                        let id = new_file_id();
+                        stmt_insert.execute(params![
+                            id,
+                            source_type_str(meta.source_type),
+                            meta.external_id,
+                            meta.uri,
+                            meta.filename,
+                            meta.extension,
+                            meta.size_bytes as i64,
+                            meta.modified_at,
+                            meta.local_cache_path
+                        ])?;
+                        stmt_ins_fts.execute(params![id, parent_hint, meta.filename])?;
+                        inserted_or_updated += 1;
+                    }
+                }
+            }
+        }
+
+        tx.commit()?;
+        Ok(inserted_or_updated)
+    }
+
+    /// Insert or replace a file along with its chunks, tabular cells, and row-grouped FTS5 entries.
+    pub fn upsert_indexed_file(
+        &mut self,
+        meta: &FileMetadata,
+        doc: &ParsedDocument,
+    ) -> Result<String> {
+        self.upsert_indexed_file_with_ocr(meta, doc, true)
+    }
+
+    /// Insert or replace a file while recording whether local OCR has processed it.
+    pub fn upsert_indexed_file_with_ocr(
+        &mut self,
+        meta: &FileMetadata,
+        doc: &ParsedDocument,
+        ocr_scanned: bool,
+    ) -> Result<String> {
+        let ocr_flag = i64::from(ocr_scanned);
+        let tx = self.conn.transaction()?;
+
+        let existing_id: Option<String> = tx
+            .query_row(
+                "SELECT id FROM files WHERE uri = ?1",
+                params![meta.uri],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        let file_id = existing_id.unwrap_or_else(new_file_id);
+
+        if tx
+            .query_row(
+                "SELECT 1 FROM files WHERE id = ?1",
+                params![file_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .is_some()
+        {
+            tx.execute(
+                "DELETE FROM vec_chunks WHERE file_id = ?1",
+                params![file_id],
+            )?;
+            tx.execute("DELETE FROM chunks WHERE file_id = ?1", params![file_id])?;
+            tx.execute(
+                "DELETE FROM tabular_cells WHERE file_id = ?1",
+                params![file_id],
+            )?;
+            tx.execute("DELETE FROM fts_index WHERE file_id = ?1", params![file_id])?;
+            tx.execute(
+                "UPDATE files SET source_type = ?2, external_id = ?3, filename = ?4, extension = ?5, size_bytes = ?6, modified_at = ?7, content_hash = ?8, local_cache_path = ?9, ocr_scanned = ?10 WHERE id = ?1",
+                params![
+                    file_id,
+                    source_type_str(meta.source_type),
+                    meta.external_id,
+                    meta.filename,
+                    meta.extension,
+                    meta.size_bytes as i64,
+                    meta.modified_at,
+                    meta.content_hash,
+                    meta.local_cache_path,
+                    ocr_flag,
+                ],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT INTO files (id, source_type, external_id, uri, filename, extension, size_bytes, modified_at, content_hash, local_cache_path, ocr_scanned) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    file_id,
+                    source_type_str(meta.source_type),
+                    meta.external_id,
+                    meta.uri,
+                    meta.filename,
+                    meta.extension,
+                    meta.size_bytes as i64,
+                    meta.modified_at,
+                    meta.content_hash,
+                    meta.local_cache_path,
+                    ocr_flag,
+                ],
+            )?;
+        }
+
+        let parent_hint = short_parent_hint(&meta.uri);
+
+        // Filename FTS entry
+        tx.execute(
+            "INSERT INTO fts_index (file_id, entity_type, context_meta, searchable_text) VALUES (?1, 'filename', ?2, ?3)",
+            params![file_id, parent_hint, meta.filename],
+        )?;
+
+        // Text chunks (plus clean 1-line title descriptor for non-binary docs/slides/images without extracted prose)
+        {
+            let mut stmt_chunk = tx.prepare(
+                "INSERT INTO chunks (file_id, chunk_index, content, semantic_skip) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            let mut stmt_fts = tx.prepare(
+                "INSERT INTO fts_index (file_id, entity_type, context_meta, searchable_text) VALUES (?1, 'chunk', ?2, ?3)",
+            )?;
+            if doc.chunks.is_empty() {
+                if let Some(title_summary) = semantic_title_summary(&meta.filename, &meta.extension)
+                {
+                    stmt_chunk.execute(params![file_id, 0_i64, title_summary, 0_i64])?;
+                }
+            } else {
+                for (idx, chunk) in doc.chunks.iter().enumerate() {
+                    let semantic_skip =
+                        i64::from(!is_semantic_worthy_chunk(&meta.extension, chunk));
+                    stmt_chunk.execute(params![file_id, idx as i64, chunk, semantic_skip])?;
+                    let preview = chunk
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(110)
+                        .collect::<String>();
+                    stmt_fts.execute(params![file_id, preview, chunk])?;
+                }
+            }
+        }
+
+        // Row-grouped FTS5 entries (`entity_type = 'cell'`) preserve full Sheet/Row/Col/Value lookup
+        // in `< 2ms` without writing millions of unqueried `tabular_cells` bloat rows.
+        if !doc.tabular_cells.is_empty() {
+            let mut stmt_fts = tx.prepare(
+                "INSERT INTO fts_index (file_id, entity_type, context_meta, searchable_text) VALUES (?1, 'cell', ?2, ?3)",
+            )?;
+
+            let mut cur_key: Option<(&str, usize)> = None;
+            let mut cur_pairs: Vec<String> = Vec::new();
+
+            let flush_row = |stmt_fts: &mut rusqlite::Statement<'_>,
+                             sheet: &str,
+                             row_idx: usize,
+                             pairs: &mut Vec<String>|
+             -> rusqlite::Result<()> {
+                if pairs.is_empty() {
+                    return Ok(());
+                }
+                let row_meta = format!("{sheet} · Row {row_idx}");
+                let row_text = pairs.join(" | ");
+                stmt_fts.execute(params![file_id, row_meta, row_text])?;
+                pairs.clear();
+                Ok(())
+            };
+
+            for cell in &doc.tabular_cells {
+                let key = (cell.sheet_name.as_str(), cell.row_index);
+                if let Some((prev_sheet, prev_row)) = cur_key {
+                    if (prev_sheet, prev_row) != key {
+                        flush_row(&mut stmt_fts, prev_sheet, prev_row, &mut cur_pairs)?;
+                    }
+                }
+                cur_key = Some(key);
+                cur_pairs.push(format!("{}: {}", cell.col_header, cell.cell_value));
+            }
+            if let Some((last_sheet, last_row)) = cur_key {
+                flush_row(&mut stmt_fts, last_sheet, last_row, &mut cur_pairs)?;
+            }
+        }
+
+        tx.commit()?;
+        Ok(file_id)
+    }
+
+    /// Prune local file rows that no longer exist on disk or fell outside active watched roots.
+    /// Preserves `gdrive`/`onedrive` rows for v2 cloud connectors.
+    pub fn prune_missing_local_files(&mut self, live_uris: &HashSet<String>) -> Result<usize> {
+        self.prune_missing_local_files_protected(live_uris, &[], &[])
+    }
+
+    /// Prune missing local file rows while protecting any paths inside macOS TCC
+    /// `PermissionDenied` directories (`protected_prefixes`) or files that still exist on disk.
+    pub fn prune_missing_local_files_protected(
+        &mut self,
+        live_uris: &HashSet<String>,
+        protected_prefixes: &[std::path::PathBuf],
+        active_roots: &[std::path::PathBuf],
+    ) -> Result<usize> {
+        let stale_ids: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id, uri FROM files WHERE source_type = 'local'")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut stale = Vec::new();
+            for row in rows {
+                let (id, uri) = row?;
+                if live_uris.contains(&uri) {
+                    continue;
+                }
+                let uri_path = Path::new(&uri);
+                if protected_prefixes
+                    .iter()
+                    .any(|prefix| uri_path == prefix || uri_path.starts_with(prefix))
+                {
+                    continue;
+                }
+                if !active_roots.is_empty() && active_roots.iter().any(|r| uri_path.starts_with(r))
+                {
+                    // Preserve file unless filesystem explicitly confirms NotFound (never delete on EPERM).
+                    if !matches!(
+                        std::fs::symlink_metadata(uri_path),
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound
+                    ) {
+                        continue;
+                    }
+                }
+                stale.push(id);
+            }
+            stale
+        };
+
+        if stale_ids.is_empty() {
+            return Ok(0);
+        }
+
+        let count = stale_ids.len();
+        let tx = self.conn.transaction()?;
+        {
+            let mut del_vec = tx.prepare("DELETE FROM vec_chunks WHERE file_id = ?1")?;
+            let mut del_fts = tx.prepare("DELETE FROM fts_index WHERE file_id = ?1")?;
+            let mut del_file = tx.prepare("DELETE FROM files WHERE id = ?1")?;
+            for id in &stale_ids {
+                del_vec.execute(params![id])?;
+                del_fts.execute(params![id])?;
+                del_file.execute(params![id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(count)
+    }
+
+    /// Remove a deleted/missing file by URI.
+    pub fn delete_by_uri(&mut self, uri: &str) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let existing_id: Option<String> = tx
+            .query_row("SELECT id FROM files WHERE uri = ?1", params![uri], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let Some(file_id) = existing_id else {
+            return Ok(false);
+        };
+        tx.execute(
+            "DELETE FROM vec_chunks WHERE file_id = ?1",
+            params![file_id],
+        )?;
+        tx.execute("DELETE FROM fts_index WHERE file_id = ?1", params![file_id])?;
+        tx.execute("DELETE FROM files WHERE id = ?1", params![file_id])?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Fetch full file metadata by ID (used by drag-out, clipboard, and MCP `get_file_handle`).
+    pub fn get_file_by_id(&self, file_id: &str) -> Result<Option<FileRecord>> {
+        let record = self
+            .conn
+            .query_row(
+                "SELECT id, source_type, external_id, uri, filename, extension, size_bytes, modified_at, content_hash, local_cache_path FROM files WHERE id = ?1",
+                params![file_id],
+                |row| {
+                    let st_raw: String = row.get(1)?;
+                    Ok(FileRecord {
+                        id: row.get(0)?,
+                        source_type: parse_source_type(&st_raw),
+                        external_id: row.get(2)?,
+                        uri: row.get(3)?,
+                        filename: row.get(4)?,
+                        extension: row.get(5)?,
+                        size_bytes: row.get::<_, i64>(6)?.max(0) as u64,
+                        modified_at: row.get(7)?,
+                        content_hash: row.get(8)?,
+                        local_cache_path: row.get(9)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(record)
+    }
+
+    /// Fetch chunks not yet embedded in `vec_chunks` for Stage 2 background indexing,
+    /// unifying file kind, parent folder, humanized filename, and extracted/OCR body text.
+    pub fn unembedded_chunks(&self, limit: usize) -> Result<Vec<(i64, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.file_id, f.uri, f.filename, f.extension, c.content
+             FROM chunks c
+             JOIN files f ON f.id = c.file_id
+             LEFT JOIN vec_chunks v ON v.chunk_id = c.id
+             WHERE v.chunk_id IS NULL AND c.semantic_skip = 0
+             ORDER BY c.id ASC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            let id: i64 = row.get(0)?;
+            let file_id: String = row.get(1)?;
+            let uri: String = row.get(2)?;
+            let filename: String = row.get(3)?;
+            let extension: String = row.get(4)?;
+            let content: String = row.get(5)?;
+            let kind = metadata_kind_label(&extension);
+            let grounded = format!(
+                "{kind} · Folder: {} | File: {} | {}",
+                short_parent_hint(&uri),
+                humanize_filename(&filename),
+                content
+            );
+            Ok((id, file_id, grounded))
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
+    /// Checkpoint WAL cleanly and release SQLite page memory to keep disk and idle RAM minimal.
+    pub fn compact_wal_and_shrink(&self) {
+        let _ = self
+            .conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;");
+    }
+
+    /// Remove redundant `tabular_cells`, ungrouped legacy per-cell `fts_index` rows,
+    /// and polluted non-prose JSON/lock `vec_chunks` from older indexes, vacuuming freed space.
+    pub fn cleanup_legacy_bloat(&mut self) -> Result<(usize, usize)> {
+        let purged_cells = self.conn.execute("DELETE FROM tabular_cells", [])?;
+
+        // Detect legacy ungrouped single-cell FTS rows (`Sheet · Row N · Col: Val`).
+        // Re-flag those spreadsheets (`content_hash = NULL`) so Pass 2 indexes them row-grouped (~25x smaller).
+        let legacy_single_cell_rows: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM fts_index WHERE entity_type = 'cell' AND context_meta LIKE '% · Row % · %'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+
+        let tx = self.conn.transaction()?;
+        let mut purged_fts_cells = 0usize;
+        if legacy_single_cell_rows > 0 {
+            tx.execute(
+                "UPDATE files SET content_hash = NULL
+                 WHERE id IN (
+                     SELECT DISTINCT file_id FROM fts_index
+                     WHERE entity_type = 'cell' AND context_meta LIKE '% · Row % · %'
+                 )",
+                [],
+            )?;
+            purged_fts_cells = tx.execute(
+                "DELETE FROM fts_index WHERE entity_type = 'cell' AND context_meta LIKE '% · Row % · %'",
+                [],
+            )?;
+        }
+
+        let purged_vecs = tx.execute(
+            "DELETE FROM vec_chunks
+             WHERE file_id IN (
+                 SELECT id FROM files
+                 WHERE LOWER(extension) IN ('json', 'yaml', 'yml', 'toml', 'log', 'lock', 'map', 'css', 'svg', 'xml', 'html')
+             )",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE chunks SET semantic_skip = 1
+             WHERE semantic_skip = 0
+               AND file_id IN (
+                 SELECT id FROM files
+                 WHERE LOWER(extension) IN ('json', 'yaml', 'yml', 'toml', 'log', 'lock', 'map', 'css', 'svg', 'xml', 'html')
+               )",
+            [],
+        )?;
+        tx.commit()?;
+
+        let freelist_pages: i64 = self
+            .conn
+            .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+            .unwrap_or(0);
+
+        if purged_fts_cells > 0 {
+            let _ = self
+                .conn
+                .execute("INSERT INTO fts_index(fts_index) VALUES('optimize')", []);
+        }
+        if purged_fts_cells >= 1_000 || purged_vecs >= 500 || freelist_pages >= 2_048 {
+            let _ = self
+                .conn
+                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
+        } else if purged_cells > 0 || purged_vecs > 0 {
+            self.compact_wal_and_shrink();
+        }
+        Ok((purged_cells + purged_fts_cells, purged_vecs))
+    }
+
+    /// Mark an already-stored chunk as non-prose so Stage 2 never re-queues it.
+    pub fn mark_chunk_semantic_skip(&self, chunk_id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chunks SET semantic_skip = 1 WHERE id = ?1",
+            params![chunk_id],
+        )?;
+        Ok(())
+    }
+
+    /// Store a 384-dimensional normalized embedding inside `vec_chunks`.
+    pub fn insert_chunk_embedding(
+        &self,
+        chunk_id: i64,
+        file_id: &str,
+        embedding: &[f32],
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO vec_chunks (chunk_id, file_id, embedding) VALUES (?1, ?2, ?3)",
+            params![chunk_id, file_id, embedding.as_bytes()],
+        )?;
+        Ok(())
+    }
+
+    /// Count indexed files and most recent modified timestamp.
+    pub fn stats(&self) -> Result<(u64, i64)> {
+        let (count, latest): (i64, Option<i64>) =
+            self.conn
+                .query_row("SELECT COUNT(*), MAX(modified_at) FROM files", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?;
+        Ok((count.max(0) as u64, latest.unwrap_or(0)))
+    }
+}
+
+pub fn metadata_kind_label(extension: &str) -> &'static str {
+    let ext = extension.trim_start_matches('.').to_ascii_lowercase();
+    match ext.as_str() {
+        "pdf" => "PDF document",
+        "xlsx" | "xls" | "csv" => "Spreadsheet",
+        "docx" | "doc" => "Word document",
+        "md" | "markdown" | "txt" => "Notes text",
+        _ if crate::ocr::is_image_extension(&ext) => "Image screenshot OCR",
+        _ => "Document",
+    }
+}
+
+pub fn humanize_filename(filename: &str) -> String {
+    filename
+        .replace(['_', '-'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn semantic_title_summary(filename: &str, extension: &str) -> Option<String> {
+    let ext = extension.trim_start_matches('.').to_ascii_lowercase();
+    if matches!(
+        ext.as_str(),
+        "" | "woff2"
+            | "woff"
+            | "ttf"
+            | "otf"
+            | "dmg"
+            | "pkg"
+            | "iso"
+            | "zip"
+            | "tar"
+            | "gz"
+            | "dylib"
+            | "so"
+            | "wasm"
+            | "onnx"
+            | "sqlite"
+            | "db"
+            | "lock"
+            | "log"
+            | "json"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "map"
+            | "ico"
+            | "icns"
+            | "o"
+            | "a"
+            | "pyc"
+            | "class"
+    ) || crate::ocr::is_image_extension(&ext)
+    {
+        return None;
+    }
+    let clean = humanize_filename(filename);
+    if clean.chars().filter(|c| c.is_alphabetic()).count() < 4 {
+        return None;
+    }
+    Some(format!("Document title: {clean}"))
+}
+
+/// Returns `true` when a chunk contains meaningful natural-language prose or headers
+/// suitable for semantic vector search (filtering out raw JSON, config, lockfiles, and logs
+/// while keeping them 100% searchable via FTS5).
+pub fn is_semantic_worthy_chunk(extension: &str, content: &str) -> bool {
+    let ext = extension.trim_start_matches('.').to_ascii_lowercase();
+    if matches!(
+        ext.as_str(),
+        "json" | "yaml" | "yml" | "toml" | "log" | "lock" | "map" | "css" | "svg" | "xml" | "html"
+    ) {
+        return false;
+    }
+
+    let trimmed = content.trim();
+    if trimmed.chars().count() < 16 {
+        return false;
+    }
+
+    let mut alpha_chars = 0usize;
+    let mut struct_punct = 0usize;
+    for ch in trimmed.chars() {
+        if ch.is_alphabetic() {
+            alpha_chars += 1;
+        } else if matches!(ch, '{' | '}' | '[' | ']' | ';' | '=' | '"') {
+            struct_punct += 1;
+        }
+    }
+    if alpha_chars < 10 {
+        return false;
+    }
+    if (trimmed.starts_with('{') || trimmed.starts_with('[')) && struct_punct * 3 > alpha_chars {
+        return false;
+    }
+
+    let prose_words = trimmed
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|tok| {
+            let alphas = tok.chars().filter(|c| c.is_alphabetic()).count();
+            alphas >= 3
+        })
+        .count();
+    prose_words >= 2
+}
+
+/// Helper used for tests and row formatting.
+pub fn format_cell_badge(cell: &TabularCell) -> String {
+    format!(
+        "{} · Row {} · {}: {}",
+        cell.sheet_name, cell.row_index, cell.col_header, cell.cell_value
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parsers::TabularCell;
+
+    #[test]
+    fn initializes_core_schema_and_fts5() {
+        let db = Database::open_in_memory().expect("open in-memory db");
+        let tables: Vec<String> = {
+            let mut stmt = db
+                .conn()
+                .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+                .expect("prepare table query");
+            stmt.query_map([], |row| row.get(0))
+                .expect("query tables")
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .expect("collect tables")
+        };
+
+        assert!(tables.contains(&"files".to_string()));
+        assert!(tables.contains(&"chunks".to_string()));
+        assert!(tables.contains(&"tabular_cells".to_string()));
+        assert!(tables.contains(&"fts_index".to_string()));
+        assert!(tables.contains(&"vec_chunks".to_string()));
+    }
+
+    #[test]
+    fn upserts_and_deletes_file_and_cells() {
+        let mut db = Database::open_in_memory().expect("open db");
+        let meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/tmp/ledger.xlsx".to_string(),
+            filename: "ledger.xlsx".to_string(),
+            extension: "xlsx".to_string(),
+            size_bytes: 1024,
+            modified_at: 1_700_000_000,
+            content_hash: Some("abc".to_string()),
+            local_cache_path: None,
+        };
+        let doc = ParsedDocument {
+            chunks: vec!["Sheet1 columns: Invoice_ID".to_string()],
+            tabular_cells: vec![TabularCell {
+                sheet_name: "Sheet1".to_string(),
+                row_index: 412,
+                col_header: "Invoice_ID".to_string(),
+                cell_value: "8849".to_string(),
+            }],
+            warnings: vec![],
+        };
+
+        let id = db.upsert_indexed_file(&meta, &doc).expect("upsert");
+        assert!(!db
+            .needs_reindex(&meta.uri, meta.modified_at, meta.size_bytes)
+            .expect("needs reindex"));
+        assert!(db.get_file_by_id(&id).expect("get file").is_some());
+        assert!(db.delete_by_uri(&meta.uri).expect("delete"));
+        assert!(db.get_file_by_id(&id).expect("get deleted").is_none());
+    }
+
+    #[test]
+    fn stores_and_queries_384d_vectors_in_sqlite_vec() {
+        let mut db = Database::open_in_memory().expect("open db");
+        let meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/tmp/vendor_agreement.pdf".to_string(),
+            filename: "vendor_agreement.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 512,
+            modified_at: 1_700_000_000,
+            content_hash: None,
+            local_cache_path: None,
+        };
+        let doc = ParsedDocument {
+            chunks: vec!["Master services agreement with Northwind".to_string()],
+            tabular_cells: vec![],
+            warnings: vec![],
+        };
+        db.upsert_indexed_file(&meta, &doc).expect("upsert");
+
+        let pending = db.unembedded_chunks(10).expect("unembedded");
+        assert_eq!(pending.len(), 1);
+        let (chunk_id, file_id, _) = &pending[0];
+
+        let mut emb = vec![0.0_f32; 384];
+        emb[0] = 1.0;
+        db.insert_chunk_embedding(*chunk_id, file_id, &emb)
+            .expect("insert embedding");
+
+        let matched_file: String = db
+            .conn()
+            .query_row(
+                "SELECT file_id FROM vec_chunks WHERE embedding MATCH ?1 AND k = 1",
+                [emb.as_bytes()],
+                |row| row.get(0),
+            )
+            .expect("query vec_chunks");
+        assert_eq!(&matched_file, file_id);
+        assert!(db.unembedded_chunks(10).expect("none left").is_empty());
+    }
+
+    #[test]
+    fn cleanup_legacy_bloat_removes_json_vectors_and_tabular_cells() {
+        let mut db = Database::open_in_memory().expect("open db");
+        let meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/tmp/response.json".to_string(),
+            filename: "response.json".to_string(),
+            extension: "json".to_string(),
+            size_bytes: 512,
+            modified_at: 1_700_000_000,
+            content_hash: None,
+            local_cache_path: None,
+        };
+        let doc = ParsedDocument {
+            chunks: vec![r#"{"status":"ok","items":["alpha","beta"]}"#.to_string()],
+            tabular_cells: vec![],
+            warnings: vec![],
+        };
+        let fid = db.upsert_indexed_file(&meta, &doc).expect("upsert");
+        assert!(db.unembedded_chunks(10).expect("skipped").is_empty());
+
+        // Simulate legacy polluted vec_chunks + tabular_cells rows from prior indexers
+        let chunk_id: i64 = db
+            .conn()
+            .query_row("SELECT id FROM chunks WHERE file_id = ?1", [&fid], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let emb = vec![0.1_f32; 384];
+        db.insert_chunk_embedding(chunk_id, &fid, &emb).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO tabular_cells (file_id, sheet_name, row_index, col_header, cell_value) VALUES (?1, 'S1', 1, 'C1', 'V1')",
+                [&fid],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO fts_index (file_id, entity_type, context_meta, searchable_text) VALUES (?1, 'cell', 'S1 · Row 1 · C1: V1', 'V1')",
+                [&fid],
+            )
+            .unwrap();
+
+        let (purged_cells, purged_vecs) = db.cleanup_legacy_bloat().expect("cleanup");
+        assert_eq!(purged_cells, 2);
+        assert_eq!(purged_vecs, 1);
+    }
+}

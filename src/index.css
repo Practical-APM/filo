@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Calligraffitti";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/calligraffitti-400-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Fraunces";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("/fonts/fraunces-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Fraunces";
+  font-style: italic;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("/fonts/fraunces-italic-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("/fonts/plus-jakarta-sans-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+}
+
+:root {
+  --bg-canvas: #FAF8F5;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F2EFE9;
+  --border-hairline: rgba(20, 20, 19, 0.08);
+  --border-focus: rgba(20, 20, 19, 0.22);
+  --ink-primary: #141413;
+  --ink-secondary: #57534E;
+  --ink-muted: #8C877E;
+  --accent-brand: #1D4ED8;
+  --accent-tint: #EFF6FF;
+  --accent-success: #15803D;
+}
+
+@layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    scroll-behavior: smooth;
+  }
+
+  ::selection {
+    background: rgba(29, 78, 216, 0.16);
+    color: #141413;
+  }
+
+  code, pre, kbd, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .font-editorial {
+    font-family: 'Fraunces', Georgia, serif;
+  }
+
+  .font-narrative {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .font-logo {
+    font-family: 'Calligraffitti', Georgia, cursive;
+  }
+}
+
+@keyframes filo-wave {
+  0%, 100% {
+    transform: scaleY(0.35);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.filo-wave-bar {
+  animation: filo-wave 0.78s ease-in-out infinite;
+  transform-origin: center;
+}

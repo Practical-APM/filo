@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/core",
+  "desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+strip = "symbols"

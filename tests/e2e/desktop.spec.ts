@@ -1,0 +1,383 @@
+import { expect, Page, test } from '@playwright/test'
+
+const DESKTOP_URL = 'http://localhost:1420'
+
+async function installFiloBridge(page: Page) {
+  await page.addInitScript(() => {
+    const listeners = new Map<string, Array<(ev: { payload: unknown }) => void>>()
+    const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = []
+    const drags: Array<{ item: string[]; icon: string }> = []
+
+    const state = {
+      settings: {
+        hotkey: 'Option+Space',
+        voiceHotkey: 'Option+Shift+Space',
+        voiceTrigger: 'Tab',
+        voiceAutoStop: true,
+        voiceEnabled: true,
+        semanticEnabled: true,
+        deepDocReading: true,
+        useSystemDictation: false,
+        foldersAuthorized: false,
+        watchedFolders: ['/Users/sakar/Filo'],
+        mcpLocalhostEnabled: false,
+        mcpLocalhostPort: 3791,
+        onboardingCompleted: false,
+        onboardingVersion: 2,
+        telemetryOptIn: false,
+        account: null as null | {
+          provider: string
+          name: string
+          email?: string | null
+          handle?: string | null
+          signedInAt: number
+        },
+      },
+      perms: {
+        fullDiskAccess: false,
+        foldersGranted: false,
+        microphoneStatus: 'not_determined',
+        speechStatus: 'not_determined',
+      },
+      resizedHeights: [] as number[],
+    }
+
+    const emit = (event: string, payload: unknown) => {
+      for (const cb of listeners.get(event) ?? []) {
+        cb({ payload })
+      }
+    }
+
+    ;(window as unknown as Record<string, unknown>).__FILO_TEST_STATE__ = { state, calls, drags, emit }
+
+    ;(window as unknown as Record<string, unknown>).__FILO_TEST_BRIDGE__ = {
+      async invoke(cmd: string, args?: Record<string, unknown>) {
+        calls.push({ cmd, args })
+        switch (cmd) {
+          case 'get_drag_icon_path':
+            return '/tmp/drag-icon-32.png'
+          case 'get_index_status':
+            return { totalFiles: 315, indexedFiles: 315, isIndexing: true, lastUpdated: 1700000000 }
+          case 'search_files': {
+            const q = String(args?.query ?? '').toLowerCase()
+            if (q.includes('design_fundamentals')) {
+              return [
+                {
+                  fileId: 'df-1',
+                  filename: 'design_fundamentals.md',
+                  extension: 'md',
+                  uri: '/Users/sakar/Filo/design_fundamentals.md',
+                  sourceType: 'local',
+                  matchType: 'filename',
+                  snippet: 'sakar/Filo',
+                  modifiedAt: 1700000500,
+                  score: 0.99,
+                },
+              ]
+            }
+            return [0, 1, 2, 3, 4].map((i) => ({
+              fileId: `file-${i}`,
+              filename: i === 0 ? 'design_fundamentals.md' : `document_${i}.pdf`,
+              extension: i === 0 ? 'md' : 'pdf',
+              uri: `/Users/sakar/Filo/doc_${i}`,
+              sourceType: 'local',
+              matchType: 'filename',
+              snippet: `sakar/Filo/sub_${i}`,
+              modifiedAt: 1700000000 - i,
+              score: 0.9 - i * 0.1,
+            }))
+          }
+          case 'resize_overlay':
+            state.resizedHeights.push(Number(args?.height ?? 68))
+            return null
+          case 'start_voice_capture':
+            return null
+          case 'stop_voice_capture':
+            return null
+          case 'set_dragging':
+          case 'dismiss_overlay':
+          case 'complete_onboarding':
+          case 'open_preferences_window':
+          case 'trigger_reindex':
+          case 'open_privacy_settings':
+            return null
+          case 'request_microphone_permission':
+            state.perms.microphoneStatus = 'granted'
+            return state.perms
+          case 'request_full_disk_access':
+            state.settings.foldersAuthorized = true
+            state.perms.fullDiskAccess = true
+            state.perms.foldersGranted = true
+            return state.perms
+          case 'allow_and_scan_folders':
+            state.settings.foldersAuthorized = true
+            state.perms.foldersGranted = true
+            return state.perms
+          case 'relaunch_app':
+            return null
+          case 'request_speech_permission':
+            state.perms.speechStatus = 'granted'
+            return state.perms
+          case 'suspend_hotkeys':
+          case 'resume_hotkeys':
+            return null
+          case 'check_permissions':
+            return state.perms
+          case 'get_models_status':
+            return { embeddingsReady: true, asrReady: true, modelsDir: '/tmp/models' }
+          case 'get_settings':
+            return state.settings
+          case 'update_settings':
+            state.settings = args?.next as typeof state.settings
+            return state.settings
+          case 'get_watched_folders':
+            return {
+              defaultRoots: ['/Users/sakar/Desktop', '/Users/sakar/Documents', '/Users/sakar/Downloads'],
+              customRoots: state.settings.watchedFolders,
+              activeRoots: ['/Users/sakar/Desktop', '/Users/sakar/Documents', '/Users/sakar/Downloads', ...state.settings.watchedFolders],
+            }
+          case 'pick_watched_folder':
+            if (!state.settings.watchedFolders.includes('/Users/sakar/Projects')) {
+              state.settings.watchedFolders.push('/Users/sakar/Projects')
+            }
+            return {
+              defaultRoots: ['/Users/sakar/Desktop', '/Users/sakar/Documents', '/Users/sakar/Downloads'],
+              customRoots: state.settings.watchedFolders,
+              activeRoots: ['/Users/sakar/Desktop', '/Users/sakar/Documents', '/Users/sakar/Downloads', ...state.settings.watchedFolders],
+            }
+          case 'get_oauth_capabilities':
+            return { githubConfigured: false, googleConfigured: false }
+          case 'sign_in_local_profile':
+            state.settings.account = {
+              provider: 'local',
+              name: String(args?.name ?? 'Sakar'),
+              email: args?.email ? String(args.email) : null,
+              handle: 'sakar',
+              signedInAt: 1700000000,
+            }
+            return state.settings.account
+          case 'sign_out_account':
+            state.settings.account = null
+            return null
+          case 'get_mcp_clients_status':
+            return [
+              {
+                id: 'claude',
+                name: 'Claude Desktop',
+                description: 'Let Claude query your indexed files & Excel cells over stdio',
+                installed: Boolean((state as unknown as Record<string, boolean>).mcpClaudeInstalled),
+                detected: true,
+                configPath: '/Users/sakar/Library/Application Support/Claude/claude_desktop_config.json',
+              },
+              {
+                id: 'cursor',
+                name: 'Cursor',
+                description: 'Give Cursor instant local read-only file handles via MCP',
+                installed: false,
+                detected: true,
+                configPath: '/Users/sakar/.cursor/mcp.json',
+              },
+            ]
+          case 'install_mcp_client':
+            if (args?.clientId === 'claude') {
+              ;(state as unknown as Record<string, boolean>).mcpClaudeInstalled = true
+            }
+            return [
+              {
+                id: 'claude',
+                name: 'Claude Desktop',
+                description: 'Let Claude query your indexed files & Excel cells over stdio',
+                installed: true,
+                detected: true,
+                configPath: '/Users/sakar/Library/Application Support/Claude/claude_desktop_config.json',
+              },
+              {
+                id: 'cursor',
+                name: 'Cursor',
+                description: 'Give Cursor instant local read-only file handles via MCP',
+                installed: false,
+                detected: true,
+                configPath: '/Users/sakar/.cursor/mcp.json',
+              },
+            ]
+          case 'get_mcp_config_snippet':
+            return '{"mcpServers":{"filo":{"command":"filo","args":["--mcp"]}}}'
+          case 'test_mcp_server':
+            return {
+              ok: true,
+              latencyMs: 14,
+              executable: '/Applications/Filo.app/Contents/MacOS/filo',
+              toolsCount: 2,
+              sampleHits: 2,
+              message:
+                'Verified live stdio MCP (/Applications/Filo.app/Contents/MacOS/filo) — 2 tools ready, 2 sample hits in 14ms',
+            }
+          case 'get_app_version':
+            return '0.2.0'
+          case 'check_for_updates':
+            return {
+              available: false,
+              currentVersion: '0.2.0',
+              version: null,
+              notes: null,
+              error: null,
+            }
+          default:
+            return null
+        }
+      },
+      listen(event: string, cb: (ev: { payload: unknown }) => void) {
+        const list = listeners.get(event) ?? []
+        list.push(cb)
+        listeners.set(event, list)
+        return () => {
+          listeners.set(
+            event,
+            (listeners.get(event) ?? []).filter((x) => x !== cb),
+          )
+        }
+      },
+      async startDrag(opts: { item: string[]; icon: string }, onDone?: () => void) {
+        drags.push(opts)
+        if (onDone) setTimeout(onDone, 50)
+      },
+    }
+  })
+}
+
+test.describe('Fi/o Desktop UI Regression Suite', () => {
+  test('overlay fits capped 3 rows + status strip without bottom clipping, finds underscore files, and retries voice', async ({
+    page,
+  }) => {
+    await installFiloBridge(page)
+    await page.goto(DESKTOP_URL)
+
+    const input = page.getByTestId('overlay-search-input')
+    await input.fill('document')
+
+    const row2 = page.getByTestId('overlay-result-row-2')
+    const row3 = page.getByTestId('overlay-result-row-3')
+    const strip = page.getByTestId('overlay-status-strip')
+    const overlay = page.getByTestId('filo-overlay')
+
+    await expect(row2).toBeVisible()
+    await expect(row3).toHaveCount(0)
+    await expect(strip).toBeVisible()
+
+    const overlayBox = await overlay.boundingBox()
+    const row2Box = await row2.boundingBox()
+    const stripBox = await strip.boundingBox()
+    expect(overlayBox).not.toBeNull()
+    expect(row2Box).not.toBeNull()
+    expect(stripBox).not.toBeNull()
+
+    // Guarantee the 3rd row and status strip are completely unclipped inside the panel height.
+    expect(row2Box!.y + row2Box!.height).toBeLessThanOrEqual(overlayBox!.y + overlayBox!.height)
+    expect(stripBox!.y + stripBox!.height).toBeLessThanOrEqual(overlayBox!.y + overlayBox!.height + 1)
+
+    // Verify ResizeObserver synced exact unclipped height >= 260px.
+    const resizedHeights = await page.evaluate(
+      () => (window as unknown as { __FILO_TEST_STATE__: { state: { resizedHeights: number[] } } }).__FILO_TEST_STATE__.state.resizedHeights,
+    )
+    expect(resizedHeights[resizedHeights.length - 1]).toBeGreaterThanOrEqual(260)
+
+    // Underscore exact filename query returns design_fundamentals.md with parent folder snippet.
+    await input.fill('design_fundamentals.md')
+    await expect(page.getByText('design_fundamentals.md')).toBeVisible()
+    await expect(page.getByText('sakar/Filo', { exact: true })).toBeVisible()
+
+    // Test first-click drag threshold (>= 4px movement triggers native drag with crisp 32x32 icon).
+    const firstRow = page.getByTestId('overlay-result-row-0')
+    const r0 = (await firstRow.boundingBox())!
+    await page.mouse.move(r0.x + 40, r0.y + 20)
+    await page.mouse.down()
+    await page.mouse.move(r0.x + 55, r0.y + 28)
+    await page.mouse.up()
+
+    const drags = await page.evaluate(
+      () => (window as unknown as { __FILO_TEST_STATE__: { drags: Array<{ item: string[]; icon: string }> } }).__FILO_TEST_STATE__.drags,
+    )
+    expect(drags.length).toBe(1)
+    expect(drags[0].icon).toContain('drag-icon-32.png')
+
+    // Voice error surfaces Retry button instead of silent disappearance.
+    await page.getByTestId('overlay-mic-button').click()
+    await page.evaluate(() => {
+      ;(window as unknown as { __FILO_TEST_STATE__: { emit: (e: string, p: unknown) => void } }).__FILO_TEST_STATE__.emit('voice:error', {
+        message: 'No speech heard — click Retry',
+      })
+    })
+    await expect(page.getByTestId('overlay-voice-retry')).toBeVisible()
+    await page.getByTestId('overlay-voice-retry').click()
+    await expect(page.getByText(/Listening/)).toBeVisible()
+  })
+
+  test('onboarding wizard handles zero-wall 2-step setup with direct toggles and completion', async ({
+    page,
+  }) => {
+    await installFiloBridge(page)
+    await page.goto(`${DESKTOP_URL}#onboarding`)
+
+    // Step 1 opens directly with Permissions & Search (zero account login wall).
+    await expect(page.getByText('Continue & Open macOS Prompt')).toHaveCount(0)
+    await page.getByTestId('toggle-folders-permission').check()
+    await expect(page.getByText('Full Access')).toBeVisible()
+
+    await page.getByTestId('toggle-mic-permission').check()
+    await expect(page.getByText('Allowed', { exact: true })).toBeVisible()
+
+    // Toggle semantic search off in Step 1, then advance to Step 2 and complete.
+    await page.getByTestId('toggle-semantic-enabled').uncheck()
+    await page.getByTestId('onboarding-next').click()
+    await expect(page.getByTestId('onboarding-test-mic')).toBeVisible()
+    await page.getByTestId('onboarding-finish').click()
+
+    const called = await page.evaluate(() =>
+      (window as unknown as { __FILO_TEST_STATE__: { calls: Array<{ cmd: string }> } }).__FILO_TEST_STATE__.calls.map(
+        (c) => c.cmd,
+      ),
+    )
+    expect(called).toContain('request_full_disk_access')
+    expect(called).toContain('request_microphone_permission')
+    expect(called).toContain('complete_onboarding')
+  })
+
+  test('command center records custom hotkeys, adds folders, installs 1-click MCP, checks updates, and manages account', async ({
+    page,
+  }) => {
+    await installFiloBridge(page)
+    await page.goto(`${DESKTOP_URL}#preferences`)
+
+    // Default Hotkeys tab: record custom Command+Shift+K for Search Hotkey
+    const recorder = page.getByTestId('recorder-search-hotkey')
+    await recorder.click()
+    await expect(recorder).toContainText('Press keys')
+    await page.keyboard.press('Meta+Shift+KeyK')
+    await expect(recorder).toHaveText('⌘ ⇧ K')
+
+    // Folders tab: add custom folder
+    await page.getByTestId('cc-tab-folders').click()
+    await page.getByTestId('cc-add-folder').click()
+    await expect(page.getByText('/Users/sakar/Projects')).toBeVisible()
+
+    // MCP tab: 1-click Add to Claude & live Test Connection
+    await page.getByTestId('cc-tab-mcp').click()
+    await page.getByTestId('mcp-client-claude').getByRole('button').click()
+    await expect(page.getByTestId('mcp-client-claude')).toContainText('Added')
+    await page.getByTestId('cc-test-mcp').click()
+    await expect(page.getByTestId('cc-mcp-test-result')).toContainText('Verified live stdio MCP')
+
+    // Account tab: Sign in -> Sign out
+    await page.getByTestId('cc-tab-account').click()
+    await page.getByTestId('cc-local-name').fill('Sakar')
+    await page.getByTestId('cc-local-signin-btn').click()
+    await expect(page.getByTestId('cc-account-name')).toHaveText('Sakar')
+    await page.getByTestId('cc-sign-out').click()
+    await expect(page.getByTestId('cc-local-name')).toBeVisible()
+
+    // Updates tab: check for updates
+    await page.getByTestId('cc-tab-updates').click()
+    await page.getByTestId('cc-check-updates').click()
+    await expect(page.getByTestId('cc-update-status')).toContainText('v0.2.0 is up to date')
+  })
+})

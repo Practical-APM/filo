@@ -1,0 +1,80 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Filo",
+  "version": "0.2.0",
+  "identifier": "com.filo.app",
+  "mainBinaryName": "filo",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "overlay",
+        "title": "Fi/o",
+        "width": 640,
+        "height": 68,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "visible": false,
+        "center": true,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "acceptFirstMouse": true
+      },
+      {
+        "label": "onboarding",
+        "title": "Welcome to Fi/o",
+        "url": "index.html#onboarding",
+        "width": 540,
+        "height": 520,
+        "resizable": false,
+        "decorations": true,
+        "visible": false,
+        "center": true
+      },
+      {
+        "label": "preferences",
+        "title": "Fi/o Command Center",
+        "url": "index.html#preferences",
+        "width": 760,
+        "height": 560,
+        "resizable": true,
+        "decorations": true,
+        "visible": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "resources": [
+      "resources/libpdfium.dylib"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJDQzU4ODZDNTcxMUI5N0YKUldSL3VSRlhiSWpGdkVaZmN2cjN0WWpMVFRkK013ZUVONWNxL3VaZ1dQd2dHbE5aemYvcU5KQi8K",
+      "endpoints": [
+        "https://github.com/filo-app/filo/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

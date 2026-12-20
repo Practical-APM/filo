@@ -1,0 +1,179 @@
+use std::fs;
+use std::path::PathBuf;
+
+use filo_core::BUNDLE_ID;
+use serde::{Deserialize, Serialize};
+use tauri_plugin_global_shortcut::Shortcut;
+
+/// Bump whenever major onboarding changes require existing users to see setup enhancements.
+pub const CURRENT_ONBOARDING_VERSION: u32 = 3;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UserIdentity {
+    pub provider: String,
+    pub name: String,
+    pub email: Option<String>,
+    pub handle: Option<String>,
+    pub avatar_url: Option<String>,
+    pub signed_in_at: i64,
+}
+
+fn default_voice_hotkey() -> String {
+    "Option+Shift+Space".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_mcp_port() -> u16 {
+    3791
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub hotkey: String,
+    #[serde(default = "default_voice_hotkey")]
+    pub voice_hotkey: String,
+    pub voice_trigger: String,
+    #[serde(default = "default_true")]
+    pub voice_auto_stop: bool,
+    #[serde(default = "default_true")]
+    pub voice_enabled: bool,
+    #[serde(default = "default_true")]
+    pub semantic_enabled: bool,
+    #[serde(default = "default_true")]
+    pub deep_doc_reading: bool,
+    #[serde(default = "default_true")]
+    pub ocr_enabled: bool,
+    #[serde(default)]
+    pub use_system_dictation: bool,
+    #[serde(default)]
+    pub parakeet_default_applied: bool,
+    #[serde(default)]
+    pub folders_authorized: bool,
+    #[serde(default)]
+    pub watched_folders: Vec<String>,
+    #[serde(default)]
+    pub mcp_localhost_enabled: bool,
+    #[serde(default = "default_mcp_port")]
+    pub mcp_localhost_port: u16,
+    #[serde(default)]
+    pub onboarding_completed: bool,
+    #[serde(default)]
+    pub onboarding_version: u32,
+    #[serde(default)]
+    pub telemetry_opt_in: bool,
+    #[serde(default)]
+    pub account: Option<UserIdentity>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            hotkey: "Option+Space".to_string(),
+            voice_hotkey: default_voice_hotkey(),
+            voice_trigger: "Tab".to_string(),
+            voice_auto_stop: true,
+            voice_enabled: true,
+            semantic_enabled: true,
+            deep_doc_reading: true,
+            ocr_enabled: true,
+            use_system_dictation: false,
+            parakeet_default_applied: true,
+            folders_authorized: false,
+            watched_folders: Vec::new(),
+            mcp_localhost_enabled: false,
+            mcp_localhost_port: default_mcp_port(),
+            onboarding_completed: false,
+            onboarding_version: 0,
+            telemetry_opt_in: false,
+            account: None,
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn app_support_dir() -> PathBuf {
+        dirs::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(BUNDLE_ID)
+    }
+
+    pub fn settings_path() -> PathBuf {
+        Self::app_support_dir().join("settings.json")
+    }
+
+    pub fn load() -> Self {
+        let path = Self::settings_path();
+        if let Ok(raw) = fs::read_to_string(&path) {
+            if let Ok(mut parsed) = serde_json::from_str::<Self>(&raw) {
+                if !parsed.parakeet_default_applied {
+                    // Upgrade existing installs once to Filo's higher-accuracy offline neural ASR.
+                    parsed.use_system_dictation = false;
+                    parsed.parakeet_default_applied = true;
+                    let _ = parsed.save();
+                }
+                return parsed;
+            }
+        }
+        Self::default()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::settings_path();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let body = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        fs::write(&path, body).map_err(|e| e.to_string())
+    }
+
+    pub fn needs_onboarding(&self) -> bool {
+        !self.onboarding_completed || self.onboarding_version < CURRENT_ONBOARDING_VERSION
+    }
+}
+
+/// Convert display shortcut name (e.g. `Command+Shift+K`, `Option+Space`) into a normalized
+/// Tauri global shortcut accelerator string, and validate it cleanly.
+pub fn parse_hotkey_shortcut(display: &str) -> Result<(String, Shortcut), String> {
+    let mut parts: Vec<String> = Vec::new();
+    for token in display.split('+').map(str::trim).filter(|t| !t.is_empty()) {
+        let mapped = match token.to_ascii_lowercase().as_str() {
+            "option" | "alt" | "⌥" => "Alt".to_string(),
+            "command" | "cmd" | "super" | "meta" | "⌘" => "Super".to_string(),
+            "control" | "ctrl" | "⌃" => "Control".to_string(),
+            "shift" | "⇧" => "Shift".to_string(),
+            "space" | "spacebar" => "Space".to_string(),
+            "tab" => "Tab".to_string(),
+            "enter" | "return" => "Enter".to_string(),
+            other => {
+                if other.len() == 1 {
+                    other.to_ascii_uppercase()
+                } else {
+                    let mut chars = other.chars();
+                    let first = chars.next().map(|c| c.to_ascii_uppercase());
+                    let rest: String = chars.collect();
+                    format!("{}{}", first.unwrap_or_default(), rest)
+                }
+            }
+        };
+        parts.push(mapped);
+    }
+    if parts.is_empty() {
+        return Err("Shortcut cannot be empty".to_string());
+    }
+    let accel = parts.join("+");
+    let parsed = accel
+        .parse::<Shortcut>()
+        .map_err(|e| format!("Invalid shortcut '{display}': {e}"))?;
+    Ok((accel, parsed))
+}
+
+pub fn to_accelerator(display: &str) -> String {
+    parse_hotkey_shortcut(display)
+        .map(|(accel, _)| accel)
+        .unwrap_or_else(|_| "Alt+Space".to_string())
+}

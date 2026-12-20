@@ -1,0 +1,558 @@
+import { useEffect, useState } from 'react'
+import {
+  ArrowRight,
+  Check,
+  Download,
+  FolderCheck,
+  FolderPlus,
+  Mic,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react'
+import { SliderToggle } from './components/SliderToggle'
+import { invokeIpc, listenIpc } from './ipcClient'
+import { formatShortcutDisplay } from './types/ipc'
+import type {
+  AppSettings,
+  IndexStatus,
+  ModelsStatus,
+  PermissionStatus,
+  WatchedFoldersPayload,
+} from './types/ipc'
+
+interface DownloadProgress {
+  downloadedBytes: number
+  totalBytes: number | null
+  fileIndex: number
+  totalFiles: number
+}
+
+export function Onboarding() {
+  const [step, setStep] = useState<1 | 2>(1)
+  const [settings, setSettings] = useState<AppSettings | null>(null)
+  const [perms, setPerms] = useState<PermissionStatus | null>(null)
+  const [models, setModels] = useState<ModelsStatus | null>(null)
+  const [indexStatus, setIndexStatus] = useState<IndexStatus | null>(null)
+  const [folders, setFolders] = useState<WatchedFoldersPayload | null>(null)
+
+  const [permBusy, setPermBusy] = useState(false)
+  const [downloading, setDownloading] = useState(false)
+  const [progress, setProgress] = useState<DownloadProgress | null>(null)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+
+  const [voicePhase, setVoicePhase] = useState<'idle' | 'listening' | 'processing'>('idle')
+  const [liveTranscript, setLiveTranscript] = useState('')
+  const [voiceError, setVoiceError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const refresh = () => {
+      void invokeIpc<PermissionStatus>('check_permissions').then(setPerms)
+      void invokeIpc<ModelsStatus>('get_models_status').then(setModels)
+      void invokeIpc<IndexStatus>('get_index_status').then(setIndexStatus)
+      void invokeIpc<AppSettings>('get_settings').then(setSettings)
+      void invokeIpc<WatchedFoldersPayload>('get_watched_folders').then(setFolders)
+    }
+    refresh()
+    const timer = window.setInterval(() => {
+      if (!document.hidden) refresh()
+    }, 1800)
+
+    const unlistenProgress = listenIpc<DownloadProgress>('onboarding:download-progress', (e) => {
+      setProgress(e.payload)
+    })
+    const unlistenComplete = listenIpc<ModelsStatus>('onboarding:download-complete', (e) => {
+      setDownloading(false)
+      setProgress(null)
+      setModels(e.payload)
+    })
+    const unlistenErr = listenIpc<string>('onboarding:download-error', (e) => {
+      setDownloading(false)
+      setDownloadError(e.payload)
+    })
+    const unlistenPartial = listenIpc<{ transcript: string }>('voice:partial', (e) => {
+      if (e.payload.transcript.trim()) {
+        setLiveTranscript(e.payload.transcript)
+      }
+    })
+    const unlistenProcessing = listenIpc('voice:processing', () => {
+      setVoicePhase('processing')
+    })
+    const unlistenFinal = listenIpc<{ transcript: string }>('voice:final', (e) => {
+      setVoicePhase('idle')
+      setVoiceError(null)
+      if (e.payload.transcript.trim()) {
+        setLiveTranscript(e.payload.transcript)
+      }
+    })
+    const unlistenVoiceErr = listenIpc<{ message: string }>('voice:error', (e) => {
+      setVoicePhase('idle')
+      setVoiceError(e.payload.message || 'Voice capture heard only silence — try speaking closer')
+    })
+
+    return () => {
+      window.clearInterval(timer)
+      void unlistenProgress.then((fn) => fn())
+      void unlistenComplete.then((fn) => fn())
+      void unlistenErr.then((fn) => fn())
+      void unlistenPartial.then((fn) => fn())
+      void unlistenProcessing.then((fn) => fn())
+      void unlistenFinal.then((fn) => fn())
+      void unlistenVoiceErr.then((fn) => fn())
+    }
+  }, [])
+
+  const updateToggle = async (patch: Partial<AppSettings>) => {
+    if (!settings) return
+    const next = { ...settings, ...patch }
+    setSettings(next)
+    await invokeIpc<AppSettings>('update_settings', { next }).then(setSettings).catch(() => {})
+  }
+
+  const handleToggleFolders = async (enabled: boolean) => {
+    if (!enabled) {
+      await updateToggle({ foldersAuthorized: false })
+      return
+    }
+    setPermBusy(true)
+    setSettings((prev) => (prev ? { ...prev, foldersAuthorized: true } : prev))
+    try {
+      const updated = await invokeIpc<PermissionStatus>('request_full_disk_access')
+      setPerms(updated)
+    } finally {
+      setPermBusy(false)
+    }
+  }
+
+  const handleUseDefaultFoldersFallback = async () => {
+    setPermBusy(true)
+    try {
+      const updated = await invokeIpc<PermissionStatus>('allow_and_scan_folders')
+      setPerms(updated)
+      setSettings((prev) => (prev ? { ...prev, foldersAuthorized: true } : prev))
+    } finally {
+      setPermBusy(false)
+    }
+  }
+
+  const handleToggleMic = async (enabled: boolean) => {
+    if (!enabled) {
+      if (perms?.microphoneStatus === 'granted') {
+        void invokeIpc('open_privacy_settings', { pane: 'microphone' })
+      }
+      return
+    }
+    setPermBusy(true)
+    try {
+      const updated = await invokeIpc<PermissionStatus>('request_microphone_permission')
+      setPerms(updated)
+    } finally {
+      setPermBusy(false)
+    }
+  }
+
+  const handleAddFolder = async () => {
+    const updated = await invokeIpc<WatchedFoldersPayload>('pick_watched_folder')
+    setFolders(updated)
+  }
+
+  const startDownload = async () => {
+    setDownloadError(null)
+    setDownloading(true)
+    try {
+      await invokeIpc('download_offline_models')
+    } catch (err) {
+      setDownloading(false)
+      setDownloadError(String(err))
+    }
+  }
+
+  const toggleVoiceTest = async (autoStop = true) => {
+    setVoiceError(null)
+    if (voicePhase === 'listening') {
+      setVoicePhase('processing')
+      await invokeIpc('stop_voice_capture').catch(() => {
+        setVoicePhase('idle')
+      })
+      return
+    }
+    if (voicePhase === 'processing') return
+    setLiveTranscript('')
+    setVoicePhase('listening')
+    try {
+      await invokeIpc('start_voice_capture', { autoStop })
+    } catch (err) {
+      setVoicePhase('idle')
+      setVoiceError(String(err))
+    }
+  }
+
+  const allModelsReady = Boolean(models?.embeddingsReady && models?.asrReady)
+  const pct =
+    progress && progress.totalBytes
+      ? Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes) * 100))
+      : null
+
+  return (
+    <div
+      data-testid="filo-onboarding"
+      className="flex min-h-screen flex-col justify-between bg-[#FAF8F5] px-7 py-6 text-[#141413] select-none"
+    >
+      <div>
+        {/* Minimal Brand Header + 2-step Progress */}
+        <div className="flex items-center justify-between">
+          <img
+            src="/filo-logo.png"
+            alt="Fi/o"
+            draggable={false}
+            className="h-7 w-7 select-none object-contain"
+          />
+
+          <div className="flex items-center gap-1.5">
+            {[1, 2].map((n) => (
+              <span
+                key={n}
+                className={`h-1.5 rounded-full transition-all duration-200 ${
+                  step === n ? 'w-7 bg-[#1D4ED8]' : 'w-2.5 bg-[rgba(20,20,19,0.14)]'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* Step 1: Zero-Friction Permissions & Offline Pack */}
+        {step === 1 && (
+          <div className="mt-5 space-y-4">
+            <div>
+              <h1 className="font-editorial text-[34px] leading-[1.08] tracking-[-0.02em] text-[#141413]">
+                Ready in <em className="italic text-[#1D4ED8]">ten seconds.</em>
+              </h1>
+              <p className="mt-1 text-[13px] text-[#57534E]">
+                Flip access on — search runs 100% locally and read-only on your Mac.
+              </p>
+            </div>
+
+            <div className="overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.08)] bg-white divide-y divide-[rgba(20,20,19,0.06)]">
+              {/* Row 1: Whole-Mac Full Disk Access */}
+              <div className="px-4 py-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <FolderCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#15803D]" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                        <span>Search Every Folder on Mac</span>
+                        {perms?.fullDiskAccess ? (
+                          <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
+                            Full Access
+                          </span>
+                        ) : settings?.foldersAuthorized && perms?.foldersGranted ? (
+                          <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
+                            Allowed
+                          </span>
+                        ) : settings?.foldersAuthorized ? (
+                          <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+                            Awaiting Settings
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-0.5 text-[12px] text-[#8C877E]">
+                        {perms?.fullDiskAccess
+                          ? `${folders?.activeRoots[0] ?? '~/'} · ${indexStatus?.indexedFiles ?? 0} files indexed (skips Library & caches)`
+                          : 'Indexes Desktop, Documents, Downloads & user folders cleanly via Full Disk Access.'}
+                      </p>
+                    </div>
+                  </div>
+                  <SliderToggle
+                    testId="toggle-folders-permission"
+                    ariaLabel="Search every folder on Mac"
+                    accent="green"
+                    disabled={permBusy}
+                    checked={Boolean(
+                      perms?.fullDiskAccess ||
+                        settings?.foldersAuthorized ||
+                        perms?.foldersGranted,
+                    )}
+                    onChange={(next) => void handleToggleFolders(next)}
+                  />
+                </div>
+
+                {settings?.foldersAuthorized && !perms?.fullDiskAccess && !perms?.foldersGranted && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[#FAF8F5] px-3 py-1.5 text-[11.5px] text-[#57534E]">
+                    <span>Turn on Fi/o under Privacy → Full Disk Access.</span>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => void invokeIpc('relaunch_app')}
+                        className="font-medium text-[#141413] hover:underline"
+                      >
+                        Relaunch
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="fallback-default-folders"
+                        onClick={() => void handleUseDefaultFoldersFallback()}
+                        className="text-[#8C877E] hover:text-[#141413] hover:underline"
+                      >
+                        Use default folders
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="text-[11px] text-[#8C877E]">
+                    {folders && folders.customRoots.length > 0
+                      ? `${folders.customRoots.length} extra drive/folder added`
+                      : 'Add external drives anytime'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="onboarding-add-folder"
+                    onClick={() => void handleAddFolder()}
+                    className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.12)] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E] hover:text-[#141413]"
+                  >
+                    <FolderPlus className="h-3 w-3" /> Add Folder
+                  </button>
+                </div>
+              </div>
+
+              {/* Row 2: Direct Microphone Slider */}
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <div className="flex items-start gap-2.5">
+                  <Mic className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" />
+                  <div>
+                    <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                      <span>Microphone for Voice Search</span>
+                      {perms?.microphoneStatus === 'granted' ? (
+                        <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
+                          Allowed
+                        </span>
+                      ) : perms?.microphoneStatus === 'denied' ? (
+                        <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+                          Blocked in Settings
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="mt-0.5 text-[12px] text-[#8C877E]">
+                      100% offline speech search — works even when Siri &amp; Dictation are off.
+                    </p>
+                  </div>
+                </div>
+                <SliderToggle
+                  testId="toggle-mic-permission"
+                  ariaLabel="Microphone permission"
+                  accent="terracotta"
+                  disabled={permBusy}
+                  checked={perms?.microphoneStatus === 'granted'}
+                  onChange={(next) => void handleToggleMic(next)}
+                />
+              </div>
+
+              {/* Row 3: Offline Voice & Semantic Intelligence */}
+              <div className="px-4 py-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#57534E]" />
+                    <div>
+                      <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                        <span>Semantic Meaning &amp; Voice Pack</span>
+                        {allModelsReady ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
+                            <Check className="h-2.5 w-2.5" /> Ready offline
+                          </span>
+                        ) : (
+                          <span className="font-mono text-[10.5px] text-[#8C877E]">~125 MB</span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[12px] text-[#8C877E]">
+                        Compact offline voice engine + semantic index (toggle modules off anytime).
+                      </p>
+                    </div>
+                  </div>
+                  {allModelsReady ? (
+                    <SliderToggle
+                      testId="toggle-semantic-enabled"
+                      ariaLabel="Semantic Meaning & Topic Index"
+                      checked={settings?.semanticEnabled ?? true}
+                      onChange={(checked) => void updateToggle({ semanticEnabled: checked })}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={downloading}
+                      onClick={() => void startDownload()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#141413] px-3 py-1 text-[11.5px] font-medium text-[#FAF8F5] disabled:opacity-50"
+                    >
+                      <Download className="h-3 w-3" />
+                      {downloading ? 'Downloading…' : 'Install'}
+                    </button>
+                  )}
+                </div>
+
+                {progress && (
+                  <div className="mt-2.5 rounded-[8px] bg-[#FAF8F5] p-2.5">
+                    <div className="flex justify-between font-mono text-[10.5px] text-[#57534E]">
+                      <span>
+                        File {progress.fileIndex}/{progress.totalFiles}
+                      </span>
+                      <span>
+                        {(progress.downloadedBytes / (1024 * 1024)).toFixed(1)} MB
+                        {pct !== null ? ` · ${pct}%` : ''}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#E5E0D8]">
+                      <div
+                        className="h-full bg-[#1D4ED8] transition-all"
+                        style={{ width: `${pct ?? 35}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {downloadError && (
+                  <p className="mt-2 text-[11.5px] text-[#1D4ED8]">{downloadError}</p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Step 2: Try Live & Go */}
+        {step === 2 && (
+          <div className="mt-5 space-y-4">
+            <div>
+              <h1 className="font-editorial text-[34px] leading-[1.08] tracking-[-0.02em] text-[#141413]">
+                Press, speak, <em className="italic text-[#1D4ED8]">drop anywhere.</em>
+              </h1>
+              <p className="mt-1 text-[13px] text-[#57534E]">
+                One key wakes Fi/o over any app without switching tabs.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
+                <div className="text-[11.5px] text-[#8C877E]">Type Search</div>
+                <div className="mt-1 font-mono text-[15px] font-medium text-[#141413]">
+                  {formatShortcutDisplay(settings?.hotkey ?? 'Option+Space')}
+                </div>
+              </div>
+              <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
+                <div className="text-[11.5px] text-[#8C877E]">Voice Search</div>
+                <div className="mt-1 font-mono text-[15px] font-medium text-[#1D4ED8]">
+                  {formatShortcutDisplay(settings?.voiceHotkey ?? 'Option+Shift+Space')}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11.5px] text-[#8C877E]">Offline Mic Check</div>
+                  <div
+                    data-testid="onboarding-voice-transcript"
+                    className="mt-0.5 truncate text-[14.5px] text-[#141413]"
+                  >
+                    {liveTranscript ||
+                      (voicePhase === 'listening'
+                        ? 'Listening — speak a filename and pause…'
+                        : voicePhase === 'processing'
+                          ? 'Polishing offline speech…'
+                          : 'Tap Test Mic (or hold to talk)')}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="onboarding-test-mic"
+                  onMouseDown={() => void toggleVoiceTest(false)}
+                  onMouseUp={() => {
+                    if (voicePhase === 'listening') void toggleVoiceTest(false)
+                  }}
+                  onClick={() => {
+                    if (voicePhase === 'idle') void toggleVoiceTest(true)
+                  }}
+                  className={`flex h-9 shrink-0 items-center gap-2 rounded-full border px-3.5 text-[12.5px] font-medium transition ${
+                    voicePhase === 'listening'
+                      ? 'border-[#1D4ED8]/40 bg-[#1D4ED8]/10 text-[#1D4ED8]'
+                      : voicePhase === 'processing'
+                        ? 'border-[#1D4ED8]/25 bg-[#F2EFE9] text-[#57534E]'
+                        : 'border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] text-[#141413]'
+                  }`}
+                >
+                  <Mic className="h-3.5 w-3.5" />
+                  {voicePhase === 'listening'
+                    ? 'Stop'
+                    : voicePhase === 'processing'
+                      ? 'Polishing…'
+                      : 'Test Mic'}
+                </button>
+              </div>
+              {voiceError && (
+                <div className="mt-2.5 flex items-center justify-between rounded-[8px] bg-[#EFF6FF] px-3 py-1.5 text-[12px] text-[#1D4ED8]">
+                  <span>{voiceError}</span>
+                  <button
+                    type="button"
+                    data-testid="onboarding-voice-retry"
+                    onClick={() => void toggleVoiceTest(true)}
+                    className="inline-flex items-center gap-1 font-medium text-[#141413]"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Retry
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between rounded-[12px] bg-[#F2EFE9]/75 px-4 py-2.5 text-[12.5px] text-[#57534E]">
+              <span className="flex items-center gap-2">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#57534E]" />
+                Customize hotkeys, Claude/Cursor MCP &amp; profile anytime.
+              </span>
+              <button
+                type="button"
+                onClick={() => void invokeIpc('open_preferences_window')}
+                className="shrink-0 whitespace-nowrap font-medium text-[#141413] hover:underline"
+              >
+                Command Center
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Footer Navigation */}
+      <div className="flex items-center justify-between border-t border-[rgba(20,20,19,0.08)] pt-4">
+        {step === 2 ? (
+          <button
+            type="button"
+            onClick={() => setStep(1)}
+            className="text-[13px] text-[#57534E] hover:text-[#141413]"
+          >
+            Back
+          </button>
+        ) : (
+          <span className="text-[12px] text-[#8C877E]">Step 1 of 2</span>
+        )}
+
+        {step === 1 ? (
+          <button
+            type="button"
+            data-testid="onboarding-next"
+            onClick={() => setStep(2)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#141413] px-5 py-2 text-[13.5px] font-medium text-[#FAF8F5] transition hover:bg-[#141413]/90"
+          >
+            Continue <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-testid="onboarding-finish"
+            onClick={() => void invokeIpc('complete_onboarding')}
+            className="rounded-full bg-[#141413] px-5 py-2 text-[13.5px] font-medium text-[#FAF8F5] transition hover:bg-[#141413]/90"
+          >
+            Start Using Fi/o
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Fi/o uses your microphone exclusively on-device to transcribe spoken file search queries offline.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Fi/o uses Apple on-device speech recognition locally with zero cloud uploads.</string>
+</dict>
+</plist>

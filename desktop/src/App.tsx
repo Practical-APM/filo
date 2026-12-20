@@ -1,0 +1,711 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Check, FileSpreadsheet, FileText, GripVertical, Image as ImageIcon, Mic, RotateCcw } from 'lucide-react'
+import { invokeIpc, listenIpc, startNativeDrag } from './ipcClient'
+import type { IndexStatus, SearchResult } from './types/ipc'
+
+interface RefinedPayload {
+  query: string
+  results: SearchResult[]
+}
+
+const WAVE_WEIGHTS = [0.55, 0.9, 1.0, 0.85, 0.5]
+
+function FileIcon({ extension }: { extension: string }) {
+  const ext = extension.toLowerCase()
+  const isSheet = ['xlsx', 'xls', 'csv'].includes(ext)
+  const isPdf = ext === 'pdf'
+  const isImage = ['png', 'jpg', 'jpeg', 'webp', 'heic', 'heif', 'tiff', 'tif', 'bmp', 'gif'].includes(ext)
+  const palette = isSheet
+    ? 'bg-[#EEF5F0] text-[#15803D]'
+    : isPdf
+      ? 'bg-[#EFF6FF] text-[#1D4ED8]'
+      : isImage
+        ? 'bg-[#FEF6E8] text-[#B45309]'
+        : 'bg-[#F2EFE9] text-[#57534E]'
+
+  const Icon = isSheet ? FileSpreadsheet : isImage ? ImageIcon : FileText
+  return (
+    <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${palette}`}>
+      <Icon className="h-4 w-4 stroke-[1.75]" />
+    </div>
+  )
+}
+
+const HIGHLIGHT_STOP_WORDS = new Set([
+  'find',
+  'search',
+  'show',
+  'open',
+  'that',
+  'this',
+  'from',
+  'with',
+  'the',
+  'file',
+  'files',
+  'last',
+  'today',
+  'yesterday',
+])
+
+function extractHighlightTerms(query: string): string[] {
+  const raw = query
+    .trim()
+    .split(/[^a-zA-Z0-9._-]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !HIGHLIGHT_STOP_WORDS.has(t.toLowerCase()))
+  return Array.from(new Set(raw)).slice(0, 6)
+}
+
+function HighlightedText({ text, terms }: { text: string; terms: string[] }) {
+  if (!terms.length || !text) return <>{text}</>
+  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  const re = new RegExp(`(${escaped})`, 'gi')
+  const parts = text.split(re)
+  return (
+    <>
+      {parts.map((part, i) => {
+        const isHit = terms.some((t) => t.toLowerCase() === part.toLowerCase())
+        return isHit ? (
+          <mark
+            key={i}
+            className="rounded-[3px] bg-[#E8F0FE] px-[2px] font-medium text-[#1E40AF]"
+          >
+            {part}
+          </mark>
+        ) : (
+          <span key={i}>{part}</span>
+        )
+      })}
+    </>
+  )
+}
+
+function formatRelativeTime(unixSec: number): string {
+  if (!unixSec) return ''
+  const nowSec = Math.floor(Date.now() / 1000)
+  const diff = Math.max(0, nowSec - unixSec)
+  if (diff < 3600) return `${Math.max(1, Math.floor(diff / 60))}m ago`
+  if (diff < 86400) return 'Today'
+  if (diff < 172800) return 'Yesterday'
+  const d = new Date(unixSec * 1000)
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+function matchKindTag(item: SearchResult): string | null {
+  if (item.matchType === 'semantic') return 'Meaning'
+  if (item.snippet.includes('(OCR)')) return 'OCR'
+  if (item.matchType === 'cell') return 'Sheet'
+  return null
+}
+
+function CellMatchSnippet({ snippet }: { snippet: string }) {
+  const parts = snippet.split(' · ')
+  if (parts.length >= 3) {
+    const location = parts.slice(0, -1).join(' · ')
+    const tail = parts[parts.length - 1]
+    const colonIdx = tail.indexOf(': ')
+    const colLabel = colonIdx >= 0 ? tail.slice(0, colonIdx) : ''
+    const cellVal = colonIdx >= 0 ? tail.slice(colonIdx + 2) : tail
+
+    return (
+      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px]">
+        <span className="min-w-0 truncate text-[#8C877E]">
+          {location}
+          {colLabel ? ` · ${colLabel}` : ''}
+        </span>
+        <span className="shrink-0 max-w-[50%] truncate rounded-[5px] bg-[#E8F0FE]/85 px-1.5 py-[1px] font-mono text-[11px] font-medium text-[#1E40AF]">
+          {cellVal}
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mt-0.5 truncate font-mono text-[11.5px] text-[#57534E]">{snippet}</div>
+  )
+}
+
+export function App() {
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<SearchResult[]>([])
+  const [selectedIndex, setSelectedIndex] = useState(0)
+  const [voiceState, setVoiceState] = useState<'idle' | 'starting' | 'listening' | 'processing'>('idle')
+  const [voiceLevel, setVoiceLevel] = useState(0.2)
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [fadingOut, setFadingOut] = useState(false)
+  const [dragIconPath, setDragIconPath] = useState('')
+  const [indexStatus, setIndexStatus] = useState<IndexStatus | null>(null)
+  const [folderAccessBlocked, setFolderAccessBlocked] = useState(false)
+
+  const containerRef = useRef<HTMLElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const latestQueryRef = useRef('')
+  const lastHeightRef = useRef(68)
+  const tabDownAtRef = useRef<number | null>(null)
+  const voiceStateRef = useRef<'idle' | 'starting' | 'listening' | 'processing'>('idle')
+  const dragStartRef = useRef<{ x: number; y: number; file: SearchResult } | null>(null)
+  const dragDispatchedRef = useRef(false)
+
+  useEffect(() => {
+    voiceStateRef.current = voiceState
+  }, [voiceState])
+
+  useEffect(() => {
+    void invokeIpc<string>('get_drag_icon_path').then(setDragIconPath)
+    void invokeIpc<IndexStatus>('get_index_status').then(setIndexStatus)
+  }, [])
+
+  const syncOverlaySize = useCallback(() => {
+    const el = containerRef.current
+    if (!el) return
+    const measured = Math.max(68, Math.min(500, Math.ceil(el.getBoundingClientRect().height)))
+    if (measured !== lastHeightRef.current) {
+      lastHeightRef.current = measured
+      void invokeIpc('resize_overlay', { height: measured }).catch(() => {})
+    }
+  }, [])
+
+  // Measure on commit frame + ResizeObserver so window height never lags or clips rows.
+  useLayoutEffect(() => {
+    syncOverlaySize()
+  }, [syncOverlaySize, results.length, query, voiceState, voiceNotice, indexStatus?.isIndexing, folderAccessBlocked])
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const observer = new ResizeObserver(syncOverlaySize)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [syncOverlaySize])
+
+  const showStatusStrip =
+    voiceState !== 'idle' ||
+    Boolean(voiceNotice) ||
+    Boolean(indexStatus?.isIndexing) ||
+    folderAccessBlocked
+
+  const runSearch = useCallback(async (q: string) => {
+    latestQueryRef.current = q
+    try {
+      const hits = await invokeIpc<SearchResult[]>('search_files', {
+        query: q,
+        mode: 'hybrid',
+        limit: 3,
+      })
+      if (latestQueryRef.current !== q) return
+      setResults(hits.slice(0, 3))
+      setSelectedIndex(0)
+    } catch {
+      setResults([])
+    }
+  }, [])
+
+  useEffect(() => {
+    if (query.trim().length === 0) {
+      latestQueryRef.current = query
+      setResults([])
+      setSelectedIndex(0)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      void runSearch(query)
+    }, 35)
+    return () => window.clearTimeout(timer)
+  }, [query, runSearch])
+
+  const startVoice = useCallback(async (autoStop?: boolean) => {
+    if (voiceStateRef.current !== 'idle') return
+    setVoiceNotice(null)
+    setVoiceState('starting')
+    setVoiceLevel(0.18)
+    try {
+      await invokeIpc('start_voice_capture', autoStop === undefined ? {} : { autoStop })
+      setVoiceState((prev) => (prev === 'starting' ? 'listening' : prev))
+    } catch (err) {
+      setVoiceState('idle')
+      setVoiceNotice(String(err))
+    }
+  }, [])
+
+  const stopVoice = useCallback(async () => {
+    if (voiceStateRef.current !== 'listening') return
+    setVoiceState('processing')
+    try {
+      await invokeIpc('stop_voice_capture')
+    } catch (err) {
+      setVoiceState('idle')
+      setVoiceNotice(String(err))
+    }
+  }, [])
+
+  const triggerVoiceToggle = useCallback(async () => {
+    inputRef.current?.focus()
+    if (voiceStateRef.current === 'listening') {
+      await stopVoice()
+    } else if (voiceStateRef.current === 'idle') {
+      await startVoice()
+    }
+  }, [startVoice, stopVoice])
+
+  useEffect(() => {
+    const unlistenWoke = listenIpc<{ mode?: string } | undefined>('overlay:woke', (event) => {
+      setFadingOut(false)
+      setDraggingId(null)
+      setCopiedId(null)
+      setVoiceNotice(null)
+      inputRef.current?.focus()
+      if (event.payload?.mode === 'voice') {
+        void startVoice()
+      } else {
+        setVoiceState('idle')
+        inputRef.current?.select()
+        if (latestQueryRef.current.trim().length > 0) {
+          void runSearch(latestQueryRef.current)
+        } else {
+          setResults([])
+          setSelectedIndex(0)
+        }
+      }
+    })
+
+    const unlistenStatus = listenIpc<IndexStatus>('index:status', (event) => {
+      setIndexStatus(event.payload)
+    })
+
+    const unlistenRefined = listenIpc<RefinedPayload>('search:refined', (event) => {
+      if (event.payload.query === latestQueryRef.current) {
+        setResults(event.payload.results)
+      }
+    })
+
+    const unlistenLevel = listenIpc<number>('voice:level', (event) => {
+      setVoiceLevel(Math.max(0.16, Math.min(1, event.payload)))
+    })
+
+    const unlistenPartial = listenIpc<{ transcript: string }>('voice:partial', (event) => {
+      if (event.payload.transcript.trim()) {
+        setQuery(event.payload.transcript)
+      }
+    })
+
+    const unlistenProcessing = listenIpc('voice:processing', () => {
+      setVoiceState('processing')
+    })
+
+    const unlistenFinal = listenIpc<{ transcript: string }>('voice:final', (event) => {
+      setVoiceState('idle')
+      setVoiceLevel(0.2)
+      setVoiceNotice(null)
+      if (event.payload.transcript.trim()) {
+        setQuery(event.payload.transcript.trim())
+      }
+    })
+
+    const unlistenVoiceErr = listenIpc<{ message: string }>('voice:error', (event) => {
+      setVoiceState('idle')
+      setVoiceLevel(0.2)
+      setVoiceNotice(event.payload.message || 'Voice capture did not hear speech')
+    })
+
+    const unlistenHidden = listenIpc('overlay:hidden', () => {
+      setVoiceState('idle')
+      setVoiceLevel(0.2)
+    })
+
+    const unlistenFolderAccess = listenIpc<{ blocked: boolean }>('overlay:folder-access', (event) => {
+      setFolderAccessBlocked(Boolean(event.payload?.blocked))
+    })
+
+    return () => {
+      void unlistenWoke.then((fn) => fn())
+      void unlistenStatus.then((fn) => fn())
+      void unlistenRefined.then((fn) => fn())
+      void unlistenLevel.then((fn) => fn())
+      void unlistenPartial.then((fn) => fn())
+      void unlistenProcessing.then((fn) => fn())
+      void unlistenFinal.then((fn) => fn())
+      void unlistenVoiceErr.then((fn) => fn())
+      void unlistenHidden.then((fn) => fn())
+      void unlistenFolderAccess.then((fn) => fn())
+    }
+  }, [runSearch, startVoice])
+
+  const handleCopyAndDismiss = useCallback(async (file: SearchResult) => {
+    setCopiedId(file.fileId)
+    window.setTimeout(async () => {
+      try {
+        await invokeIpc('copy_file_to_clipboard', { fileId: file.fileId })
+      } catch {
+        await invokeIpc('dismiss_overlay')
+      } finally {
+        setCopiedId(null)
+      }
+    }, 150)
+  }, [])
+
+  const launchNativeDragSync = useCallback(
+    (file: SearchResult) => {
+      setDraggingId(file.fileId)
+      void invokeIpc('set_dragging', { dragging: true, dismiss: false })
+      void startNativeDrag(
+        {
+          item: [file.uri],
+          icon: dragIconPath,
+        },
+        () => {
+          setFadingOut(true)
+          window.setTimeout(() => {
+            void invokeIpc('set_dragging', { dragging: false, dismiss: true })
+          }, 100)
+        },
+      ).catch(() => {
+        setDraggingId(null)
+        void invokeIpc('set_dragging', { dragging: false, dismiss: false })
+      })
+    },
+    [dragIconPath],
+  )
+
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      const pending = dragStartRef.current
+      if (!pending || dragDispatchedRef.current) return
+      const dx = e.clientX - pending.x
+      const dy = e.clientY - pending.y
+      if (dx * dx + dy * dy >= 16) {
+        dragDispatchedRef.current = true
+        launchNativeDragSync(pending.file)
+      }
+    }
+
+    const onMouseUp = () => {
+      dragStartRef.current = null
+      dragDispatchedRef.current = false
+    }
+
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', onMouseUp)
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', onMouseUp)
+    }
+  }, [launchNativeDragSync])
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Tab') {
+      e.preventDefault()
+      if (e.repeat) return
+      tabDownAtRef.current = performance.now()
+      if (voiceStateRef.current === 'idle') {
+        void startVoice()
+      } else if (voiceStateRef.current === 'listening') {
+        tabDownAtRef.current = null
+        void stopVoice()
+      }
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      if (voiceStateRef.current === 'listening') {
+        void stopVoice()
+      }
+      void invokeIpc('dismiss_overlay')
+      return
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (results.length === 0 && query.trim().length === 0) {
+        void runSearch('')
+      } else if (results.length > 0) {
+        setSelectedIndex((prev) => (prev + 1) % results.length)
+      }
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (results.length > 0) {
+        setSelectedIndex((prev) => (prev - 1 + results.length) % results.length)
+      }
+      return
+    }
+    if (e.key === 'Enter' && results[selectedIndex]) {
+      e.preventDefault()
+      void handleCopyAndDismiss(results[selectedIndex])
+    }
+  }
+
+  const handleKeyUp = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Tab' && tabDownAtRef.current !== null) {
+      const heldMs = performance.now() - tabDownAtRef.current
+      tabDownAtRef.current = null
+      if (heldMs >= 420 && voiceStateRef.current === 'listening') {
+        void stopVoice()
+      }
+    }
+  }
+
+  const showEmptyRow = results.length === 0 && query.trim().length > 0
+
+  return (
+    <main
+      ref={containerRef}
+      data-testid="filo-overlay"
+      className={`w-[640px] overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.1)] bg-[#FAF8F5]/[0.97] backdrop-blur-2xl transition-opacity duration-150 ${
+        fadingOut ? 'opacity-0' : 'opacity-100'
+      }`}
+      style={{ boxShadow: '0 22px 60px rgba(20, 20, 19, 0.16)' }}
+    >
+      {/* Top 68px Input Well */}
+      <div className="flex h-[68px] items-center gap-3.5 px-5">
+        <img
+          src="/filo-logo.png"
+          alt="Fi/o"
+          draggable={false}
+          className="h-6 w-6 shrink-0 select-none object-contain"
+        />
+
+        <input
+          ref={inputRef}
+          data-testid="overlay-search-input"
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onKeyUp={handleKeyUp}
+          placeholder="Search files, cells, or tap Tab to speak"
+          autoFocus
+          className="h-full w-full bg-transparent text-[17px] font-normal tracking-[-0.01em] text-[#141413] placeholder:text-[#8C877E] focus:outline-none"
+        />
+
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid="overlay-mic-button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void triggerVoiceToggle()}
+          aria-label="Voice search (Hold or tap Tab)"
+          className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 transition-all duration-150 ${
+            voiceState === 'listening'
+              ? 'border-[#1D4ED8]/45 bg-[#1D4ED8]/12 text-[#1D4ED8]'
+              : voiceState === 'processing' || voiceState === 'starting'
+                ? 'border-[#1D4ED8]/25 bg-[#F2EFE9] text-[#57534E]'
+                : 'border-[rgba(20,20,19,0.08)] bg-[#F2EFE9]/80 text-[#57534E] hover:border-[rgba(20,20,19,0.2)] hover:text-[#141413]'
+          }`}
+        >
+          {voiceState === 'starting' ? (
+            <span className="text-[11.5px] font-medium text-[#8C877E]">Mic…</span>
+          ) : voiceState === 'listening' ? (
+            <span className="flex h-4 items-center gap-[3px]" aria-label="Listening">
+              {WAVE_WEIGHTS.map((w, idx) => (
+                <span
+                  key={idx}
+                  className="w-[2.5px] rounded-full bg-[#1D4ED8] transition-transform duration-75"
+                  style={{
+                    height: '14px',
+                    transform: `scaleY(${Math.max(0.25, Math.min(1, voiceLevel * w * 1.15))})`,
+                  }}
+                />
+              ))}
+            </span>
+          ) : voiceState === 'processing' ? (
+            <span className="text-[11.5px] font-medium text-[#1D4ED8]">Polishing…</span>
+          ) : (
+            <>
+              <Mic className="h-3.5 w-3.5" />
+              <kbd className="font-mono text-[11px] text-[#8C877E]">Tab</kbd>
+            </>
+          )}
+        </button>
+      </div>
+
+      {showEmptyRow && (
+        <div className="flex h-[54px] items-center justify-between border-t border-[rgba(20,20,19,0.07)] px-5 text-[13px] text-[#57534E]">
+          <span>No matching files for &ldquo;{query.trim()}&rdquo;</span>
+          <button
+            type="button"
+            onClick={() => void invokeIpc('open_preferences_window')}
+            className="text-[12px] text-[#1D4ED8] hover:underline"
+          >
+            Add indexed folder
+          </button>
+        </div>
+      )}
+
+      {/* Results List (capped cleanly at 3 rows with highlighted inline snippet preview) */}
+      {results.length > 0 && (
+        <div
+          data-testid="overlay-results-list"
+          className="max-h-[250px] space-y-1 overflow-y-auto border-t border-[rgba(20,20,19,0.07)] p-2"
+        >
+          {results.slice(0, 3).map((item, idx) => {
+            const isSelected = idx === selectedIndex
+            const isDragging = draggingId === item.fileId
+            const isCopied = copiedId === item.fileId
+            const isCellMatch = item.matchType === 'cell'
+            const highlightTerms = extractHighlightTerms(query)
+            const kindTag = matchKindTag(item)
+            const whenLabel = formatRelativeTime(item.modifiedAt)
+
+            return (
+              <div
+                key={item.fileId}
+                data-testid={`overlay-result-row-${idx}`}
+                onMouseDown={(e) => {
+                  if (e.button !== 0) return
+                  setSelectedIndex(idx)
+                  dragStartRef.current = { x: e.clientX, y: e.clientY, file: item }
+                  dragDispatchedRef.current = false
+                }}
+                onMouseEnter={() => setSelectedIndex(idx)}
+                onDoubleClick={() => void handleCopyAndDismiss(item)}
+                className={`group flex min-h-[56px] cursor-grab items-center justify-between gap-3 rounded-[10px] border px-3 py-2 transition-colors duration-100 active:cursor-grabbing ${
+                  isDragging ? 'opacity-65' : ''
+                } ${
+                  isSelected
+                    ? 'border-[rgba(20,20,19,0.12)] bg-white shadow-[0_2px_8px_rgba(20,20,19,0.04)]'
+                    : 'border-transparent hover:bg-white/65'
+                }`}
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <FileIcon extension={item.extension} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-[14px] font-medium text-[#141413]">
+                        <HighlightedText text={item.filename} terms={highlightTerms} />
+                      </span>
+                      {kindTag && (
+                        <span className="shrink-0 rounded-[5px] bg-[#EFF6FF] px-1.5 py-[0.5px] font-mono text-[10px] font-medium text-[#1D4ED8]">
+                          {kindTag}
+                        </span>
+                      )}
+                      {whenLabel && (
+                        <span className="shrink-0 text-[11px] text-[#8C877E]">
+                          · {whenLabel}
+                        </span>
+                      )}
+                    </div>
+                    {isCellMatch ? (
+                      <CellMatchSnippet snippet={item.snippet} />
+                    ) : (
+                      <div
+                        className={`mt-0.5 text-[12px] leading-[1.35] text-[#57534E] ${
+                          isSelected ? 'line-clamp-2' : 'truncate text-[#8C877E]'
+                        }`}
+                      >
+                        <HighlightedText text={item.snippet} terms={highlightTerms} />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  {(isSelected || isCopied) && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={() => void handleCopyAndDismiss(item)}
+                      className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                        isCopied
+                          ? 'bg-[#EEF5F0] text-[#15803D]'
+                          : 'bg-[#F2EFE9] text-[#57534E] hover:text-[#141413]'
+                      }`}
+                    >
+                      {isCopied ? (
+                        <>
+                          <Check className="h-3 w-3" /> Copied
+                        </>
+                      ) : (
+                        '↩ Copy'
+                      )}
+                    </button>
+                  )}
+                  <GripVertical
+                    className={`h-4 w-4 transition-opacity ${
+                      isSelected
+                        ? 'text-[#57534E] opacity-75'
+                        : 'text-[#8C877E] opacity-25 group-hover:opacity-75'
+                    }`}
+                  />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Calm Contextual Status Strip */}
+      {showStatusStrip && (
+        <div
+          data-testid="overlay-status-strip"
+          className="flex h-[34px] items-center justify-between gap-3 border-t border-[rgba(20,20,19,0.07)] bg-[#F2EFE9]/55 px-5 text-[11.5px] text-[#57534E]"
+        >
+          {voiceNotice ? (
+            <>
+              <span className="min-w-0 truncate text-[#1D4ED8]">{voiceNotice}</span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {voiceNotice.toLowerCase().includes('microphone') && (
+                  <button
+                    type="button"
+                    onClick={() => void invokeIpc('open_privacy_settings', { pane: 'microphone' })}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1D4ED8] px-2.5 py-0.5 text-[11px] font-medium text-white shadow-xs hover:bg-[#1E40AF]"
+                  >
+                    Allow Mic
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="overlay-voice-retry"
+                  onClick={() => void startVoice()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#141413] shadow-xs hover:bg-[#FAF8F5]"
+                >
+                  <RotateCcw className="h-3 w-3 text-[#1D4ED8]" /> Retry
+                </button>
+              </div>
+            </>
+          ) : voiceState === 'starting' ? (
+            <span className="text-[#8C877E]">Opening microphone…</span>
+          ) : voiceState === 'listening' ? (
+            <>
+              <span className="flex items-center gap-2 text-[#141413]">
+                <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[#1D4ED8]" />
+                Listening — pause to finish, or click Stop
+              </span>
+              <button
+                type="button"
+                onClick={() => void stopVoice()}
+                className="shrink-0 font-mono text-[11px] text-[#1D4ED8] hover:underline"
+              >
+                Stop
+              </button>
+            </>
+          ) : voiceState === 'processing' ? (
+            <span className="text-[#1D4ED8]">Polishing your query…</span>
+          ) : folderAccessBlocked ? (
+            <>
+              <span className="min-w-0 truncate text-[#B45309]">
+                Downloads &amp; Desktop paused by macOS permission
+              </span>
+              <button
+                type="button"
+                onClick={() => void invokeIpc('open_privacy_settings', { pane: 'full_disk_access' })}
+                className="shrink-0 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#1D4ED8] shadow-xs hover:bg-[#FAF8F5]"
+              >
+                Allow Access
+              </button>
+            </>
+          ) : (
+            <span className="flex items-center gap-1.5 text-[#8C877E]">
+              <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[#15803D]" />
+              Indexing local folders ({indexStatus?.indexedFiles ?? 0} files ready)…
+            </span>
+          )}
+        </div>
+      )}
+    </main>
+  )
+}
+
+export default App
