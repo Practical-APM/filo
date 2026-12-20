@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 const BASE = 'http://localhost:5173'
 
 test.describe('Fi/o Landing Page', () => {
-  test('renders simple hero, valid .dmg download, all 4 MacBook showcase workflows, and MCP guide', async ({
+  test('renders updated hero, platform download selector, showcase, MCP section, Roadmap, and Performance pages', async ({
     page,
     request,
   }) => {
@@ -15,10 +15,19 @@ test.describe('Fi/o Landing Page', () => {
 
     await page.goto(BASE)
 
-    await expect(page.getByRole('heading', { level: 1 })).toContainText('Press a key')
+    // Updated hero & follow-up copy; preview launch warning removed
+    const h1 = page.getByRole('heading', { level: 1 })
+    await expect(h1).toContainText('Looking for a file?')
+    await expect(h1).toContainText('Just ask Filo.')
+    await expect(
+      page.getByText('A faster way to search and drop files straight into your workflow.'),
+    ).toBeVisible()
+    await expect(page.getByText(/Right-click Filo in Applications/i)).toHaveCount(0)
 
+    // Simple primary Download CTA linking real .dmg
     const downloadBtn = page.getByTestId('landing-download-btn')
     await expect(downloadBtn).toBeVisible()
+    await expect(downloadBtn).toHaveText(/Download/)
     await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.2.0_aarch64.dmg')
 
     const dmgResp = await request.head(`${BASE}/downloads/Filo_0.2.0_aarch64.dmg`)
@@ -26,6 +35,21 @@ test.describe('Fi/o Landing Page', () => {
     const dmgSize = Number(dmgResp.headers()['content-length'] ?? 0)
     expect(dmgSize).toBeGreaterThan(1_000_000)
 
+    // Header platform dropdown: macOS downloads .dmg, Windows & Linux are Coming soon & never link .dmg
+    await page.getByTestId('header-download-dropdown').click()
+    const macOption = page.getByTestId('platform-option-macos')
+    await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.2.0_aarch64.dmg')
+    const winOption = page.getByTestId('platform-option-windows')
+    await expect(winOption).toBeDisabled()
+    await expect(winOption).toContainText('Coming soon')
+    await expect(winOption).not.toHaveAttribute('href', /dmg/)
+    const linuxOption = page.getByTestId('platform-option-linux')
+    await expect(linuxOption).toBeDisabled()
+    await expect(linuxOption).toContainText('Coming soon')
+    await expect(linuxOption).not.toHaveAttribute('href', /dmg/)
+    await page.keyboard.press('Escape')
+
+    // Showcase videos/tabs
     await expect(page.getByTestId('video-showcase')).toBeVisible()
     await expect(page.getByTestId('macos-dock-bar').first()).toBeVisible()
 
@@ -35,7 +59,6 @@ test.describe('Fi/o Landing Page', () => {
       { id: 'ocr', headline: 'Find photos by the words inside them.' },
       { id: 'mcp', headline: 'Hand your AI the right file from memory.' },
     ]
-
     for (const item of cases) {
       await page.getByTestId(`video-tab-${item.id}`).click()
       const chapter = page.getByTestId(`story-chapter-${item.id}`).first()
@@ -43,10 +66,30 @@ test.describe('Fi/o Landing Page', () => {
       await expect(chapter).toContainText(item.headline)
     }
 
+    // Redesigned MCP section client switching
     const mcpSection = page.getByTestId('landing-mcp-section')
     await expect(mcpSection).toBeVisible()
-    await expect(mcpSection).toContainText('Claude Code')
-    await expect(mcpSection).toContainText('Antigravity')
+    await page.getByTestId('mcp-tab-claude_code').click()
+    await expect(mcpSection).toContainText('claude mcp add filo')
+    await page.getByTestId('mcp-tab-antigravity').click()
+    await expect(mcpSection).toContainText('mcp_config.json')
+
+    // Navigate to Roadmap page & verify interactive phases + progress state
+    await page.getByTestId('nav-roadmap').click()
+    await expect(page.getByTestId('roadmap-page')).toBeVisible()
+    await expect(page.getByTestId('roadmap-page')).toContainText('2 of 5 phases shipped')
+    await page.getByTestId('roadmap-step-4').click()
+    await expect(page.getByTestId('roadmap-phase-detail')).toContainText(
+      'In-Place Triage & File Manipulation',
+    )
+
+    // Navigate to Performance page & verify plain-English benchmark table
+    await page.getByTestId('nav-performance').click()
+    await expect(page.getByTestId('performance-page')).toBeVisible()
+    const perfTable = page.getByTestId('performance-metrics-table')
+    await expect(perfTable).toBeVisible()
+    await expect(perfTable).toContainText('67.2 MB')
+    await expect(perfTable).toContainText('97.89%')
 
     expect(errors).toEqual([])
   })
