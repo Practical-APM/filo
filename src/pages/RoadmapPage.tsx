@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
-  Cpu,
   FileSearch,
   Laptop,
   ScanText,
@@ -18,11 +17,11 @@ interface RoadmapPhase {
   id: number
   shortName: string
   title: string
-  layerName: string
+  badge: string
   status: PhaseStatus
   statusLabel: string
-  objective: string
-  plainSummary: string
+  summary: string
+  goal: string
   capabilities: string[]
   outcome: string
 }
@@ -31,109 +30,104 @@ const ROADMAP_PHASES: RoadmapPhase[] = [
   {
     id: 1,
     shortName: 'Phase 1',
-    title: 'Foundational OCR & Text Extraction',
-    layerName: 'The Data Layer',
+    title: 'Read Every File',
+    badge: 'Foundation',
     status: 'shipped',
-    statusLabel: 'Complete · Shipped in v0.2.0',
-    objective: 'Turn Fi/o from a filename pointer into a true local document and image reader.',
-    plainSummary:
-      'Every screenshot, receipt, scanned PDF, spreadsheet cell, and Word document becomes searchable in plain text—without uploading a single byte or downloading heavy OCR models.',
+    statusLabel: 'Complete',
+    summary:
+      'Turn screenshots, receipts, scanned pages, spreadsheets, and documents into searchable text right on your computer.',
+    goal: 'Make what is inside your files just as findable as their names.',
     capabilities: [
-      'Apple Vision on-device OCR for PNG, JPEG, WEBP, HEIC, TIFF, and scanned PDFs (0 MB extra download).',
-      'Bundled PDFium parser for crisp text extraction across real-world PDFs alongside DOCX, Markdown, and 50k-row Excel/CSV sheets.',
-      'Asynchronous, low-CPU background indexing with automatic file-change detection and safe 50 MB content caps.',
-      'Structured SQLite FTS5 chunks mapped cleanly back to local paths and sheet/row/column positions.',
+      'Reads text inside screenshots, photos of receipts, and scanned documents privately on your device.',
+      'Extracts text from documents, notes, spreadsheets, and reports without altering a single original file.',
+      'Watches your folders quietly in the background so new downloads become findable within seconds.',
+      'Keeps everything organized on your computer for instant lookup later.',
     ],
-    outcome:
-      'Establishes the permanent local content layer powering instant lookup, voice search, and every future workflow.',
+    outcome: 'Gives Filo a complete, private memory of your files without ever uploading them.',
   },
   {
     id: 2,
     shortName: 'Phase 2',
-    title: 'Sub-Second Semantic & Hybrid Search',
-    layerName: 'We Are Here · Voice & Meaning Layer',
+    title: 'Search by Voice & Meaning',
+    badge: 'You are here',
     status: 'shipped',
-    statusLabel: 'Complete · Active in v0.2.0',
-    objective: 'Deliver intent-driven voice and text retrieval that beats Spotlight in speed and accuracy.',
-    plainSummary:
-      'Speak naturally—even in a noisy room—or type half-remembered descriptions like "invoice from last Tuesday" or "guradrails" and get the exact right file back in milliseconds.',
+    statusLabel: 'Complete · Live Today',
+    summary:
+      'Find the exact file in a split second by typing, speaking naturally, or describing what you remember.',
+    goal: 'Beat digging through folders or trying to remember exact filenames.',
     capabilities: [
-      'Hybrid RRF ranking combining instant FTS5 exact/Excel lookups (< 0.4 ms) with quantized local bge-small-en-v1.5 vectors (~22 ms warm).',
-      'Natural-language temporal & file-type resolver ("screenshots from yesterday", "last Excel file I edited").',
-      'Offline Parakeet TDT-CTC 110M INT8 voice search + clean dual-path audio pipeline with adaptive RNNoise noise cancellation.',
-      'One-click drag-and-drop overlay (`acceptFirstMouse`), inline snippet previews, and 1-click local MCP connectors.',
+      'Finds exact filenames, typos, and single numbers hidden inside large spreadsheets instantly.',
+      'Understands everyday questions like "invoice from last Tuesday" or "screenshots from yesterday."',
+      'Works by voice even in busy or noisy rooms without sending audio to the cloud.',
+      'Lets you preview the matching line and drag the file straight into emails, chats, or AI tools.',
     ],
-    outcome:
-      'Users retrieve exact documents in milliseconds without remembering filenames or digging through folders.',
+    outcome: 'Locate and drop the right file into your work in under three seconds.',
   },
   {
     id: 3,
     shortName: 'Phase 3',
-    title: 'Frictionless OS & Browser Handoff',
-    layerName: 'Up Next · Zero-Dialog Flow',
+    title: 'Direct App Handoff',
+    badge: 'Up next',
     status: 'next',
     statusLabel: 'Up Next',
-    objective: 'Eliminate native open/upload dialog friction across browsers and desktop apps.',
-    plainSummary:
-      'Instead of dragging across monitors or navigating macOS file-picker popups inside web forms, press a single key to inject your chosen file straight into the open upload prompt.',
+    summary:
+      'Skip file-picker popups completely by sending your chosen file straight into whatever app or upload box is open.',
+    goal: 'Remove the last bit of friction when attaching or uploading files.',
     capabilities: [
-      'Automatic clipboard file-path and handle capture so Cmd+V / Ctrl+V works reliably everywhere.',
-      'Optional macOS AXUIElement & Windows UI Automation hooks that detect active browser upload dialogs.',
-      'Safe direct path injection into open file-picker modals with zero false-positive popups.',
+      'Copies the exact file cleanly so pressing paste works inside any upload dialog.',
+      'Detects open upload windows inside browsers and messaging apps automatically.',
+      'Hands your selected file straight in without making you browse through folders.',
     ],
-    outcome:
-      'Bridges local file discovery directly into Chrome, Slack, Notion, and web forms with zero manual folder navigation.',
+    outcome: 'Seamless file delivery from your desk straight into any web form or app.',
   },
   {
     id: 4,
     shortName: 'Phase 4',
-    title: 'In-Place Triage & File Manipulation',
-    layerName: 'Planned · Overlay Actions',
+    title: 'Quick In-Place Actions',
+    badge: 'Planned',
     status: 'planned',
     statusLabel: 'Planned',
-    objective: 'Let users transform discovered files directly inside the Fi/o overlay.',
-    plainSummary:
-      'Convert formats, split PDFs, or shrink an oversized attachment right where you found it—never opening three heavyweight apps just to send one clean email.',
+    summary:
+      'Fix, convert, or shrink a file right inside Filo—without opening separate apps first.',
+    goal: 'Handle everyday file chores in the same quick keystroke.',
     capabilities: [
-      'Inline action palette and voice triggers attached to any search result.',
-      'Format conversion (DOCX to PDF, PNG to JPG), PDF split/merge, lossless compression, batch rename, and zip bundling.',
-      'Natural-language command execution such as "Compress this PDF under 2 MB and copy it."',
+      'Convert documents and images to the format you need directly from the search bar.',
+      'Split or combine multi-page documents, rename in batches, or bundle files into a zip.',
+      'Shrink oversized attachments with simple requests like "make this smaller and copy it."',
     ],
-    outcome:
-      'Consolidates everyday single-file chores into the same sub-3-second overlay reflex.',
+    outcome: 'Find a file and prepare it to send in one uninterrupted flow.',
   },
   {
     id: 5,
     shortName: 'Phase 5',
-    title: 'On-Device Semantic Parsing & Intelligence',
-    layerName: 'Vision · Private Synthesis',
+    title: 'Private File Answers',
+    badge: 'Vision',
     status: 'planned',
     statusLabel: 'Planned',
-    objective: 'Provide private, zero-cloud document Q&A, summaries, and action extraction.',
-    plainSummary:
-      'Ask a question about a contract or pull renewal dates from a 40-page PDF entirely on-device—getting a clean answer straight on your clipboard.',
+    summary:
+      'Ask a question about a long contract or pull key takeaways from a document—completely offline.',
+    goal: 'Give you instant understanding without sharing private documents online.',
     capabilities: [
-      'Compact quantized on-device language model running over Fi/o’s Phase 1 OCR and text index.',
-      'Voice & text prompts for summaries, key takeaways, translation, and action-item extraction.',
-      'Instant copy-ready output without launching heavy editors or sending bytes to any cloud server.',
+      'Summarize long documents and surface key dates or action items in seconds.',
+      'Answer quick questions from your own files by voice or text.',
+      'Put clean, ready-to-paste answers straight onto your clipboard without opening heavy editors.',
     ],
-    outcome:
-      'Completes Fi/o’s evolution into a local-first OS intelligence layer: read, find, hand off, transform, and synthesize privately.',
+    outcome: 'A private assistant that reads, finds, hands off, transforms, and summarizes your files locally.',
   },
 ]
 
-function phaseIcon(id: number) {
+function phaseIcon(id: number, className = 'h-4 w-4') {
   switch (id) {
     case 1:
-      return <ScanText className="h-4 w-4" />
+      return <ScanText className={className} />
     case 2:
-      return <FileSearch className="h-4 w-4" />
+      return <FileSearch className={className} />
     case 3:
-      return <ClipboardCheck className="h-4 w-4" />
+      return <ClipboardCheck className={className} />
     case 4:
-      return <Wrench className="h-4 w-4" />
+      return <Wrench className={className} />
     default:
-      return <Sparkles className="h-4 w-4" />
+      return <Sparkles className={className} />
   }
 }
 
@@ -145,130 +139,194 @@ export default function RoadmapPage({
   const [selectedPhaseId, setSelectedPhaseId] = useState<number>(2)
   const activePhase = ROADMAP_PHASES.find((p) => p.id === selectedPhaseId) ?? ROADMAP_PHASES[1]
 
+  const phase1 = ROADMAP_PHASES[0]
+  const phase2 = ROADMAP_PHASES[1]
+  const branches = ROADMAP_PHASES.slice(2)
+
   return (
     <main
       data-testid="roadmap-page"
-      className="mx-auto w-full max-w-[1220px] flex-1 px-6 pt-12 pb-28 sm:px-10 sm:pt-16"
+      className="mx-auto w-full max-w-[1160px] flex-1 px-6 pt-12 pb-28 sm:px-10 sm:pt-16"
     >
-      {/* Editorial Intro */}
-      <div className="max-w-[760px]">
+      {/* Editorial Header */}
+      <div className="max-w-[700px]">
         <h1 className="font-editorial text-[42px] leading-[1.06] font-normal tracking-[-0.025em] text-[#141413] sm:text-[58px]">
           Where Fi/o stands today,{' '}
           <em className="italic text-[#1D4ED8]">and what comes next.</em>
         </h1>
-        <p className="font-narrative mt-5 text-[17px] leading-[1.65] text-[#57534E]">
-          We are building Fi/o phase by phase—from a fast local text &amp; OCR foundation to a
-          complete private file layer on macOS, with Windows &amp; Linux parity next in line.
+        <p className="font-narrative mt-4 text-[16.5px] leading-[1.6] text-[#57534E]">
+          Click any step in the flowchart below to see what Filo can do now and what we are building next.
         </p>
 
-        {/* Live Progress Summary Strip */}
-        <div className="mt-8 flex flex-wrap items-center gap-6 border-y border-[rgba(20,20,19,0.08)] py-4 text-[13.5px]">
+        <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2 border-y border-[rgba(20,20,19,0.08)] py-3.5 text-[13.5px]">
           <div className="flex items-center gap-2 font-medium text-[#15803D]">
             <CheckCircle2 className="h-4 w-4" />
-            <span>2 of 5 phases shipped (v0.2.0)</span>
+            <span>2 of 5 phases shipped</span>
           </div>
           <div className="flex items-center gap-2 font-medium text-[#1D4ED8]">
             <ArrowRight className="h-4 w-4" />
-            <span>Current milestone: Phase 2 complete + Local MCP</span>
+            <span>Live now: Phase 2</span>
           </div>
           <div className="flex items-center gap-2 text-[#57534E]">
             <Clock className="h-4 w-4 text-[#8C877E]" />
-            <span>Next up: Phase 3 OS Handoff &amp; Windows port</span>
+            <span>Up next: Direct App Handoff &amp; Windows</span>
           </div>
         </div>
       </div>
 
-      {/* Visual Interactive Architecture Pipeline */}
-      <section aria-label="Roadmap phases pipeline" className="mt-12">
-        <div className="grid gap-3 md:grid-cols-5">
-          {ROADMAP_PHASES.map((phase) => {
-            const isSelected = phase.id === activePhase.id
-            const isShipped = phase.status === 'shipped'
-            const isNext = phase.status === 'next'
+      {/* Creative Animated Flowchart */}
+      <section aria-label="Roadmap flowchart" className="mt-12">
+        <div className="relative flex flex-col items-center">
+          {/* Row 1: Phase 1 (Foundation) */}
+          <div className="w-full max-w-[380px]">
+            <FlowNode
+              phase={phase1}
+              isSelected={activePhase.id === phase1.id}
+              onSelect={() => setSelectedPhaseId(phase1.id)}
+            />
+          </div>
 
-            return (
-              <button
+          {/* Animated vertical connector: Phase 1 -> Phase 2 */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 40 52"
+            className="h-[52px] w-10 overflow-visible"
+          >
+            <line
+              x1="20"
+              y1="0"
+              x2="20"
+              y2="46"
+              stroke="#15803D"
+              strokeWidth="2"
+              strokeOpacity="0.28"
+            />
+            <line
+              x1="20"
+              y1="0"
+              x2="20"
+              y2="46"
+              stroke="#15803D"
+              strokeWidth="2"
+              className="filo-flow-line"
+            />
+            <polygon points="15,43 25,43 20,51" fill="#15803D" />
+          </svg>
+
+          {/* Row 2: Phase 2 (Active Hub) */}
+          <div className="w-full max-w-[420px]">
+            <FlowNode
+              phase={phase2}
+              isSelected={activePhase.id === phase2.id}
+              isHub
+              onSelect={() => setSelectedPhaseId(phase2.id)}
+            />
+          </div>
+
+          {/* Animated branching connector: Phase 2 -> Phases 3, 4, 5 */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 900 76"
+            className="hidden h-[76px] w-full max-w-[960px] overflow-visible md:block"
+            preserveAspectRatio="none"
+          >
+            {/* Base soft rails */}
+            <path
+              d="M450 0 V28 C450 44 150 32 150 66"
+              fill="none"
+              stroke="#1D4ED8"
+              strokeWidth="2"
+              strokeOpacity="0.2"
+            />
+            <path
+              d="M450 0 V66"
+              fill="none"
+              stroke="#141413"
+              strokeWidth="2"
+              strokeOpacity="0.14"
+            />
+            <path
+              d="M450 0 V28 C450 44 750 32 750 66"
+              fill="none"
+              stroke="#141413"
+              strokeWidth="2"
+              strokeOpacity="0.14"
+            />
+
+            {/* Animated flowing dashes */}
+            <path
+              d="M450 0 V28 C450 44 150 32 150 66"
+              fill="none"
+              stroke="#1D4ED8"
+              strokeWidth="2"
+              className="filo-flow-line"
+            />
+            <path
+              d="M450 0 V66"
+              fill="none"
+              stroke="#57534E"
+              strokeWidth="2"
+              strokeOpacity="0.55"
+              className="filo-flow-line"
+            />
+            <path
+              d="M450 0 V28 C450 44 750 32 750 66"
+              fill="none"
+              stroke="#57534E"
+              strokeWidth="2"
+              strokeOpacity="0.55"
+              className="filo-flow-line"
+            />
+
+            {/* Branch arrows */}
+            <polygon points="145,63 155,63 150,72" fill="#1D4ED8" />
+            <polygon points="445,63 455,63 450,72" fill="#57534E" />
+            <polygon points="745,63 755,63 750,72" fill="#57534E" />
+          </svg>
+
+          {/* Compact mobile vertical connector */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 40 36"
+            className="h-[36px] w-10 overflow-visible md:hidden"
+          >
+            <line
+              x1="20"
+              y1="0"
+              x2="20"
+              y2="30"
+              stroke="#1D4ED8"
+              strokeWidth="2"
+              className="filo-flow-line"
+            />
+            <polygon points="15,27 25,27 20,35" fill="#1D4ED8" />
+          </svg>
+
+          {/* Row 3: 3 Parallel Branches (Phases 3, 4, 5) */}
+          <div className="grid w-full gap-4 md:grid-cols-3 md:gap-5">
+            {branches.map((phase) => (
+              <FlowNode
                 key={phase.id}
-                type="button"
-                data-testid={`roadmap-step-${phase.id}`}
-                onClick={() => setSelectedPhaseId(phase.id)}
-                className={`group flex flex-col justify-between rounded-[16px] border p-4 text-left transition ${
-                  isSelected
-                    ? 'border-[#141413] bg-[#141413] text-[#FAF8F5] shadow-[0_18px_40px_rgba(20,20,19,0.16)]'
-                    : 'border-[rgba(20,20,19,0.09)] bg-white text-[#141413] hover:border-[rgba(20,20,19,0.24)]'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex h-7 w-7 items-center justify-center rounded-full ${
-                        isSelected
-                          ? 'bg-white/14 text-[#FAF8F5]'
-                          : isShipped
-                            ? 'bg-[#EEF5F0] text-[#15803D]'
-                            : isNext
-                              ? 'bg-[#EFF6FF] text-[#1D4ED8]'
-                              : 'bg-[#F2EFE9] text-[#57534E]'
-                      }`}
-                    >
-                      {phaseIcon(phase.id)}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                        isSelected
-                          ? isShipped
-                            ? 'bg-[#15803D] text-white'
-                            : 'bg-white/15 text-[#FAF8F5]'
-                          : isShipped
-                            ? 'bg-[#EEF5F0] text-[#15803D]'
-                            : isNext
-                              ? 'bg-[#EFF6FF] text-[#1D4ED8]'
-                              : 'bg-[#F2EFE9] text-[#57534E]'
-                      }`}
-                    >
-                      {isShipped ? 'Complete' : isNext ? 'Up Next' : 'Planned'}
-                    </span>
-                  </div>
-
-                  <div
-                    className={`mt-3.5 text-[12px] font-medium ${
-                      isSelected ? 'text-[#FAF8F5]/65' : 'text-[#8C877E]'
-                    }`}
-                  >
-                    {phase.shortName}
-                  </div>
-                  <div className="mt-1 text-[15px] leading-[1.3] font-semibold">
-                    {phase.title}
-                  </div>
-                </div>
-
-                {phase.id === 2 && (
-                  <div
-                    className={`mt-3 pt-2.5 text-[11.5px] font-medium border-t ${
-                      isSelected
-                        ? 'border-white/15 text-[#93C5FD]'
-                        : 'border-[rgba(20,20,19,0.07)] text-[#1D4ED8]'
-                    }`}
-                  >
-                    You are here · v0.2.0
-                  </div>
-                )}
-              </button>
-            )
-          })}
+                phase={phase}
+                isSelected={activePhase.id === phase.id}
+                onSelect={() => setSelectedPhaseId(phase.id)}
+              />
+            ))}
+          </div>
         </div>
 
-        {/* Selected Phase Editorial Detail View */}
+        {/* Selected Phase Capability Detail Panel */}
         <div
+          key={activePhase.id}
           data-testid="roadmap-phase-detail"
-          className="mt-6 rounded-[22px] border border-[rgba(20,20,19,0.09)] bg-white p-7 shadow-[0_20px_54px_rgba(20,20,19,0.05)] sm:p-10"
+          className="filo-phase-enter mt-10 rounded-[22px] border border-[rgba(20,20,19,0.09)] bg-white p-7 shadow-[0_20px_54px_rgba(20,20,19,0.05)] sm:p-10"
         >
-          <div className="grid gap-10 lg:grid-cols-12">
+          <div className="grid gap-9 lg:grid-cols-12">
             <div className="lg:col-span-5">
               <div className="inline-flex items-center gap-2 rounded-full bg-[#F5F2EC] px-3 py-1 text-[12px] font-medium text-[#141413]">
-                {phaseIcon(activePhase.id)}
+                {phaseIcon(activePhase.id, 'h-3.5 w-3.5')}
                 <span>
-                  {activePhase.shortName} · {activePhase.layerName}
+                  {activePhase.shortName} · {activePhase.badge}
                 </span>
               </div>
 
@@ -276,19 +334,12 @@ export default function RoadmapPage({
                 {activePhase.title}
               </h2>
               <p className="mt-3 text-[15.5px] leading-[1.65] text-[#57534E]">
-                {activePhase.plainSummary}
+                {activePhase.summary}
               </p>
 
               <div className="mt-6 border-t border-[rgba(20,20,19,0.08)] pt-4">
-                <div className="text-[12px] font-semibold text-[#8C877E]">Core Objective</div>
-                <p className="mt-1 text-[14px] leading-[1.55] font-medium text-[#141413]">
-                  {activePhase.objective}
-                </p>
-              </div>
-
-              <div className="mt-4 border-t border-[rgba(20,20,19,0.08)] pt-4">
-                <div className="text-[12px] font-semibold text-[#8C877E]">End Outcome</div>
-                <p className="mt-1 text-[14px] leading-[1.55] text-[#57534E]">
+                <div className="text-[12px] font-semibold text-[#8C877E]">What this unlocks</div>
+                <p className="mt-1 text-[14.5px] leading-[1.55] font-medium text-[#141413]">
                   {activePhase.outcome}
                 </p>
               </div>
@@ -297,7 +348,7 @@ export default function RoadmapPage({
             <div className="lg:col-span-7">
               <div className="flex items-center justify-between gap-3 border-b border-[rgba(20,20,19,0.08)] pb-3">
                 <span className="text-[14px] font-semibold text-[#141413]">
-                  Capabilities &amp; Architecture Deliverables
+                  Key Capabilities
                 </span>
                 <span
                   className={`rounded-full px-3 py-1 text-[12px] font-medium ${
@@ -312,11 +363,14 @@ export default function RoadmapPage({
                 </span>
               </div>
 
-              <ul className="mt-4 divide-y divide-[rgba(20,20,19,0.07)]">
+              <ul className="mt-3 divide-y divide-[rgba(20,20,19,0.07)]">
                 {activePhase.capabilities.map((cap) => (
-                  <li key={cap} className="flex items-start gap-3 py-3.5 text-[14.5px] leading-[1.6] text-[#141413]">
+                  <li
+                    key={cap}
+                    className="flex items-start gap-3 py-3.5 text-[14.5px] leading-[1.6] text-[#141413]"
+                  >
                     <span
-                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                      className={`mt-2 h-2 w-2 shrink-0 rounded-full ${
                         activePhase.status === 'shipped'
                           ? 'bg-[#15803D]'
                           : activePhase.status === 'next'
@@ -333,48 +387,110 @@ export default function RoadmapPage({
         </div>
       </section>
 
-      {/* Architecture & Cross-Platform Track */}
-      <section className="mt-14 grid gap-6 md:grid-cols-2">
-        <div className="rounded-[18px] border border-[rgba(20,20,19,0.08)] bg-white p-7">
-          <div className="flex items-center gap-2.5 text-[#141413]">
-            <Cpu className="h-5 w-5 text-[#1D4ED8]" />
-            <h3 className="text-[18px] font-semibold">How all 5 phases fit together</h3>
+      {/* Plain-English Cross-Platform Note */}
+      <section className="mt-12 flex flex-wrap items-center justify-between gap-6 rounded-[18px] border border-[rgba(20,20,19,0.08)] bg-[#F4F0E8] px-7 py-6">
+        <div className="max-w-[680px]">
+          <div className="flex items-center gap-2 text-[#141413]">
+            <Laptop className="h-4.5 w-4.5" />
+            <h3 className="text-[17px] font-semibold">Coming to Windows &amp; Linux</h3>
           </div>
-          <p className="mt-2.5 text-[14.5px] leading-[1.65] text-[#57534E]">
-            Every file flows locally through one quiet pipeline:{' '}
-            <strong className="font-medium text-[#141413]">Local Files</strong> →{' '}
-            <strong className="font-medium text-[#141413]">OCR &amp; Text Layer</strong> →{' '}
-            <strong className="font-medium text-[#141413]">Voice &amp; Meaning Index</strong> →{' '}
-            <strong className="font-medium text-[#141413]">Your Intent</strong> (Attach cleanly,
-            Transform in place, or Summarize offline).
+          <p className="mt-1.5 text-[14.5px] leading-[1.6] text-[#57534E]">
+            Next up alongside Phase 3: bringing the exact same fast, private, offline experience to
+            Windows and Linux users—same speed, same tiny memory footprint.
           </p>
         </div>
-
-        <div className="rounded-[18px] border border-[rgba(20,20,19,0.08)] bg-[#F4F0E8] p-7">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 text-[#141413]">
-              <Laptop className="h-5 w-5 text-[#141413]" />
-              <h3 className="text-[18px] font-semibold">Windows &amp; Linux Expansion</h3>
-            </div>
-            <span className="rounded-full bg-white px-2.5 py-0.5 text-[11.5px] font-medium text-[#57534E]">
-              In Planning
-            </span>
-          </div>
-          <p className="mt-2.5 text-[14.5px] leading-[1.65] text-[#57534E]">
-            The core Rust engine (<code className="font-mono text-[12.5px]">filo-core</code>) is
-            already cross-platform. Next, we bring full Phase 1 &amp; 2 parity to Windows using
-            WinRT OCR, WASAPI voice capture, and native OLE drag-out—keeping the same under-200 MB
-            speed &amp; RAM budget.
-          </p>
-          <button
-            type="button"
-            onClick={onGoHomeDownload}
-            className="mt-4 inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[#1D4ED8] hover:underline"
-          >
-            Try macOS v0.2.0 today <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onGoHomeDownload}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#141413] px-5 py-2.5 text-[13.5px] font-medium text-[#FAF8F5] transition hover:bg-[#141413]/88"
+        >
+          Try on macOS <ArrowRight className="h-3.5 w-3.5" />
+        </button>
       </section>
     </main>
+  )
+}
+
+function FlowNode({
+  phase,
+  isSelected,
+  isHub = false,
+  onSelect,
+}: {
+  phase: RoadmapPhase
+  isSelected: boolean
+  isHub?: boolean
+  onSelect: () => void
+}) {
+  const isShipped = phase.status === 'shipped'
+  const isNext = phase.status === 'next'
+
+  return (
+    <button
+      type="button"
+      data-testid={`roadmap-step-${phase.id}`}
+      onClick={onSelect}
+      className={`group flex w-full flex-col rounded-[18px] border p-5 text-left transition-all duration-200 hover:-translate-y-0.5 ${
+        isSelected
+          ? isHub
+            ? 'filo-node-active border-[#141413] bg-[#141413] text-[#FAF8F5]'
+            : 'border-[#141413] bg-[#141413] text-[#FAF8F5] shadow-[0_18px_40px_rgba(20,20,19,0.16)]'
+          : isHub
+            ? 'border-[#1D4ED8]/35 bg-white text-[#141413] shadow-[0_12px_32px_rgba(29,78,216,0.08)] hover:border-[#1D4ED8]'
+            : 'border-[rgba(20,20,19,0.09)] bg-white text-[#141413] shadow-[0_8px_24px_rgba(20,20,19,0.03)] hover:border-[rgba(20,20,19,0.26)]'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <span
+          className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-transform duration-200 group-hover:scale-105 ${
+            isSelected
+              ? 'bg-white/14 text-[#FAF8F5]'
+              : isShipped
+                ? 'bg-[#EEF5F0] text-[#15803D]'
+                : isNext
+                  ? 'bg-[#EFF6FF] text-[#1D4ED8]'
+                  : 'bg-[#F2EFE9] text-[#57534E]'
+          }`}
+        >
+          {phaseIcon(phase.id)}
+        </span>
+
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
+            isSelected
+              ? isShipped
+                ? 'bg-[#15803D] text-white'
+                : 'bg-white/15 text-[#FAF8F5]'
+              : isShipped
+                ? 'bg-[#EEF5F0] text-[#15803D]'
+                : isNext
+                  ? 'bg-[#EFF6FF] text-[#1D4ED8]'
+                  : 'bg-[#F2EFE9] text-[#57534E]'
+          }`}
+        >
+          {phase.id === 2 && (
+            <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+          )}
+          {isShipped ? 'Complete' : isNext ? 'Up Next' : 'Planned'}
+        </span>
+      </div>
+
+      <div
+        className={`mt-3.5 text-[12px] font-medium ${
+          isSelected ? 'text-[#FAF8F5]/65' : 'text-[#8C877E]'
+        }`}
+      >
+        {phase.shortName}
+        {phase.id === 2 ? ' · You are here' : ''}
+      </div>
+      <div className="mt-1 text-[17px] leading-[1.25] font-semibold">{phase.title}</div>
+      <p
+        className={`mt-1.5 line-clamp-2 text-[13.5px] leading-[1.5] ${
+          isSelected ? 'text-[#FAF8F5]/75' : 'text-[#57534E]'
+        }`}
+      >
+        {phase.goal}
+      </p>
+    </button>
   )
 }

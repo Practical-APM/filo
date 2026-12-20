@@ -74,22 +74,22 @@ test.describe('Fi/o Landing Page', () => {
     await page.getByTestId('mcp-tab-antigravity').click()
     await expect(mcpSection).toContainText('mcp_config.json')
 
-    // Navigate to Roadmap page & verify interactive phases + progress state
+    // Navigate to Roadmap page & verify interactive flowchart + progress state
     await page.getByTestId('nav-roadmap').click()
     await expect(page.getByTestId('roadmap-page')).toBeVisible()
     await expect(page.getByTestId('roadmap-page')).toContainText('2 of 5 phases shipped')
     await page.getByTestId('roadmap-step-4').click()
-    await expect(page.getByTestId('roadmap-phase-detail')).toContainText(
-      'In-Place Triage & File Manipulation',
-    )
+    await expect(page.getByTestId('roadmap-phase-detail')).toContainText('Quick In-Place Actions')
 
-    // Navigate to Performance page & verify plain-English benchmark table
+    // Navigate to Performance page & verify simplified plain-English table
     await page.getByTestId('nav-performance').click()
     await expect(page.getByTestId('performance-page')).toBeVisible()
     const perfTable = page.getByTestId('performance-metrics-table')
     await expect(perfTable).toBeVisible()
     await expect(perfTable).toContainText('67.2 MB')
     await expect(perfTable).toContainText('97.89%')
+    await expect(perfTable).toContainText('Why it matters')
+    await expect(perfTable).not.toContainText('Why we track it')
 
     expect(errors).toEqual([])
   })
