@@ -143,7 +143,7 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
               >
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium text-[#141413]">Windows</div>
-                  <div className="text-[11.5px] text-[#57534E]">WinRT OCR · Setup &amp; SDK Kit</div>
+                  <div className="text-[11.5px] text-[#57534E]">Windows 10/11 · Setup Kit</div>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8]">
                   <ArrowDownToLine className="h-3 w-3" />
@@ -164,7 +164,7 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
               >
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium text-[#141413]">Linux</div>
-                  <div className="text-[11.5px] text-[#57534E]">Tesseract OCR · Setup &amp; SDK Kit</div>
+                  <div className="text-[11.5px] text-[#57534E]">Ubuntu / Wayland · Setup Kit</div>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8]">
                   <ArrowDownToLine className="h-3 w-3" />

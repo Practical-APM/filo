@@ -13,7 +13,6 @@ import {
   ListTree,
   Lock,
   ShieldCheck,
-  Terminal,
 } from 'lucide-react'
 import { McpShowcaseSection } from '../components/McpShowcaseSection'
 import { DMG_DOWNLOAD_PATH, type LandingRoute } from '../components/SiteHeader'
@@ -26,50 +25,50 @@ const MCP_TOOLS = [
   {
     name: 'search_local_files',
     icon: FolderSearch,
-    latency: '< 2 ms exact · < 25 ms hybrid',
-    purpose: 'Hybrid exact + spreadsheet cell + OCR + semantic search with verified source citations.',
+    latency: '< 2 ms exact · < 25 ms meaning',
+    purpose: 'Finds files by name, Excel cell value, screenshot text, date, or plain-English topic.',
     params: 'query, mode ("hybrid" | "exact" | "semantic"), limit (1..20)',
   },
   {
     name: 'get_file_handle',
     icon: Lock,
     latency: '< 1 ms read check',
-    purpose: 'Verifies File::open readability and returns canonical path, extension, and byte size.',
+    purpose: 'Confirms the file exists cleanly on disk and returns its exact local path and size.',
     params: 'file_id',
   },
   {
     name: 'read_file_excerpt',
     icon: FileText,
-    latency: '< 2 ms SQLite read',
-    purpose: 'Reads token-bounded chunks from PDFs, DOCX, Markdown, or OCR receipts with chunk citations.',
+    latency: '< 2 ms text read',
+    purpose: 'Reads clean sections from PDFs, docs, notes, or receipt scans with source citations.',
     params: 'file_id, chunk_offset, max_chunks',
   },
   {
     name: 'read_spreadsheet_rows',
     icon: FileSpreadsheet,
     latency: '< 2 ms row range',
-    purpose: 'Fetches matching sheet tabs, rows, and cells inside large Excel/CSV files with row provenance.',
+    purpose: 'Pulls matching sheet tabs and row values out of large Excel and CSV files.',
     params: 'file_id, filter, limit',
   },
   {
     name: 'get_document_outline',
     icon: ListTree,
-    latency: '< 2 ms structure scan',
-    purpose: 'Returns Excel sheet names + row counts or PDF/Doc chunk headings & count in one fast call.',
+    latency: '< 2 ms outline',
+    purpose: 'Shows workbook sheet names + row counts or document headings before reading details.',
     params: 'file_id',
   },
   {
     name: 'read_files_batch',
     icon: Layers,
     latency: '< 3 ms multi-file',
-    purpose: 'Cross-check 2 to 5 files together in a single turn with grounded excerpts & spreadsheet rows.',
+    purpose: 'Lets your assistant compare 2 to 5 local files together in a single turn.',
     params: 'file_ids (1..5), max_chunks_per_file',
   },
   {
     name: 'list_recent_files',
     icon: Database,
-    latency: '< 1 ms index query',
-    purpose: 'Lists recently edited indexed files filtered cleanly by extension or allowed folder scope.',
+    latency: '< 1 ms lookup',
+    purpose: 'Lists the most recently edited files inside the folders you allowed.',
     params: 'limit, extension, folder',
   },
 ] as const
@@ -81,13 +80,13 @@ const FRAMEWORK_EXAMPLES: Record<
   { label: string; subtitle: string; filename: string; code: string }
 > = {
   typescript: {
-    label: 'TypeScript / Node SDK',
-    subtitle: 'Zero dependencies · Auto-discovers macOS, Windows & Linux binaries + OpenAI/Anthropic schemas',
+    label: 'TypeScript / Node',
+    subtitle: 'Zero extra dependencies · Finds Fi/o automatically on Mac, Windows & Linux',
     filename: 'agent.ts (@filo/mcp-client)',
     code: `import { FiloMcpClient } from '@filo/mcp-client'
 
 const filo = new FiloMcpClient({
-  allowedFolders: ['~/Documents/Invoices'], // Least-privilege scope
+  allowedFolders: ['~/Documents/Invoices'], // Only expose approved folders
 })
 await filo.connect()
 
@@ -95,12 +94,12 @@ const hits = await filo.searchLocalFiles('8849')
 const outline = await filo.getDocumentOutline(hits.results[0].fileId)
 const rows = await filo.readSpreadsheetRows(hits.results[0].fileId, { filter: '8849' })
 
-// Pass directly into OpenAI or Anthropic tool calls:
+// Drop straight into OpenAI or Anthropic tool calls:
 const openAiTools = await filo.toOpenAiTools()`,
   },
   python: {
     label: 'Python (LangGraph / CrewAI)',
-    subtitle: 'Pure stdlib · Works with CrewAI, LangGraph, LlamaIndex & OpenAI Agents locally',
+    subtitle: 'Pure Python stdlib · Plugs straight into CrewAI, LangGraph, LlamaIndex & OpenAI',
     filename: 'coworker.py (filo_mcp)',
     code: `from filo_mcp import FiloMcpClient
 
@@ -108,32 +107,32 @@ with FiloMcpClient(allowed_folders=["~/Finance"]) as filo:
     hits = filo.search_local_files("Signed Vendor Agreement")
     batch = filo.read_files_batch([h["fileId"] for h in hits["results"][:3]])
 
-    # Export OpenAI / LiteLLM compatible function specs:
+    # Export OpenAI / LiteLLM compatible tool definitions:
     tools = filo.as_openai_tools()`,
   },
   http: {
-    label: 'HTTP / REST / n8n / Curl',
-    subtitle: 'Runs standalone (`filo --mcp --http 3791`) or inside Fi/o Command Center on 127.0.0.1',
+    label: 'Local Web Request (REST)',
+    subtitle: 'Works standalone or inside Fi/o Command Center on your own computer',
     filename: 'POST http://127.0.0.1:3791/v1/call',
     code: `# Start standalone headless HTTP + MCP server:
 /Applications/Filo.app/Contents/MacOS/filo --mcp --http 3791 --scope ~/Work
 
-# Call any of the 7 tools over plain HTTP JSON from any workflow:
+# Call any of the 7 tools over plain HTTP JSON from any script or n8n workflow:
 curl -s http://127.0.0.1:3791/v1/call \\
   -H "Content-Type: application/json" \\
   -d '{"name":"search_local_files","arguments":{"query":"8849","mode":"exact"}}'`,
   },
   cli: {
-    label: 'Standalone CLI & Manifest',
-    subtitle: 'Drop-in stdio & JSON schema inspection for custom agent runners',
-    filename: 'Shell',
-    code: `# 1. Print machine-readable JSON manifest for all 7 tools:
+    label: 'Command Line & Manifest',
+    subtitle: 'Simple flags for custom runners, Docker agents, or terminal scripts',
+    filename: 'Terminal',
+    code: `# 1. Print full JSON tool list & schemas:
 filo --mcp-manifest
 
-# 2. Launch standalone stdio MCP server scoped to Finance only:
+# 2. Launch standalone server limited to Finance folders only:
 filo --mcp --scope ~/Documents/Finance --scope ~/Downloads/Receipts
 
-# 3. Inspect health & capabilities over localhost:
+# 3. Check live server health:
 curl -s http://127.0.0.1:3791/manifest.json`,
   },
 }
@@ -155,21 +154,16 @@ export default function McpPage({ onNavigate }: McpPageProps) {
 
   return (
     <main data-testid="mcp-page" className="mx-auto w-full max-w-[1160px] flex-1 px-6 pb-28 pt-12 sm:px-10">
-      <header className="mx-auto max-w-[790px] text-center">
-        <div className="inline-flex items-center gap-2 rounded-full border border-[rgba(20,20,19,0.09)] bg-white px-3.5 py-1 text-[12px] font-medium text-[#57534E]">
-          <Terminal className="h-3.5 w-3.5 text-[#1D4ED8]" />
-          <span>Standalone Local MCP · Stdio &amp; Localhost REST · Zero Cloud Uploads</span>
-        </div>
-
-        <h1 className="font-editorial mt-5 text-[42px] leading-[1.06] font-normal tracking-[-0.024em] text-[#141413] sm:text-[56px]">
-          Give every AI coworker{' '}
+      <header className="mx-auto max-w-[780px] text-center">
+        <h1 className="font-editorial text-[42px] leading-[1.06] font-normal tracking-[-0.024em] text-[#141413] sm:text-[56px]">
+          Give your AI tools{' '}
           <em className="italic text-[#1D4ED8]">instant local file memory.</em>
         </h1>
 
-        <p className="font-narrative mx-auto mt-5 max-w-[650px] text-[16.5px] leading-[1.6] text-[#57534E]">
-          Connect Claude Desktop, Cursor, Windsurf, or your own custom Python/TypeScript agents
-          directly to indexed PDFs, receipts, and 50,000-row spreadsheets—100% locally in under
-          25 ms with built-in folder scoping and read audit logs.
+        <p className="font-narrative mx-auto mt-5 max-w-[620px] text-[16.5px] leading-[1.6] text-[#57534E]">
+          Let Claude, Cursor, or your own AI assistants find the exact PDF, receipt, or spreadsheet
+          row sitting on your computer—privately, in milliseconds, without uploading your folders to
+          the cloud.
         </p>
 
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -195,21 +189,21 @@ export default function McpPage({ onNavigate }: McpPageProps) {
             onClick={() => onNavigate('help')}
             className="inline-flex items-center gap-2 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-5 py-2.5 text-[14px] font-medium text-[#141413] transition hover:border-[rgba(20,20,19,0.3)]"
           >
-            OS Setup Guide
+            Setup Help
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
       </header>
 
       {/* Novice-Friendly Visual 3-Step Walkthrough */}
-      <section className="mt-16 rounded-[22px] border border-[rgba(20,20,19,0.09)] bg-white p-7 shadow-[0_18px_48px_rgba(20,20,19,0.04)] sm:p-9">
+      <section className="mt-14 rounded-[22px] border border-[rgba(20,20,19,0.09)] bg-white p-7 shadow-[0_18px_48px_rgba(20,20,19,0.04)] sm:p-9">
         <div className="grid items-center gap-10 lg:grid-cols-12">
           <div className="space-y-5 lg:col-span-5">
             <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-[#1D4ED8]">
-              Novice-Friendly Walkthrough
+              Easy 3-Step Setup
             </p>
             <h2 className="font-editorial text-[32px] leading-[1.1] font-normal text-[#141413]">
-              Three clicks—no JSON editing needed.
+              Three clicks—no config editing needed.
             </h2>
             <ol className="space-y-3.5 text-[14px] leading-[1.55] text-[#57534E]">
               <li className="flex gap-3">
@@ -217,7 +211,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
                   1
                 </span>
                 <span>
-                  Open <strong>Fi/o Command Center → MCP</strong> from your menu bar tray.
+                  Open <strong>Fi/o Command Center → MCP</strong> from the top menu bar icon.
                 </span>
               </li>
               <li className="flex gap-3">
@@ -226,8 +220,8 @@ export default function McpPage({ onNavigate }: McpPageProps) {
                 </span>
                 <span>
                   Click <strong>Add to Claude Desktop</strong>, <strong>Cursor</strong>,{' '}
-                  <strong>Claude Code</strong>, or <strong>Antigravity</strong>—Fi/o merges your
-                  config cleanly without breaking existing servers.
+                  <strong>Claude Code</strong>, or <strong>Antigravity</strong>—Fi/o connects
+                  everything automatically without touching other settings.
                 </span>
               </li>
               <li className="flex gap-3">
@@ -235,9 +229,8 @@ export default function McpPage({ onNavigate }: McpPageProps) {
                   3
                 </span>
                 <span>
-                  Click <strong>Test Connection</strong> to verify all 7 tools respond live over
-                  stdio, or turn on <strong>Localhost HTTP</strong> for custom agents &amp; browser
-                  uploads.
+                  Click <strong>Test Connection</strong> to confirm live answers right away, or turn
+                  on local HTTP access for custom scripts.
                 </span>
               </li>
             </ol>
@@ -247,7 +240,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
             <div className="overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.1)] bg-[#FAF8F5] p-3">
               <img
                 src="/images/guide-mcp-center.png"
-                alt="Fi/o Command Center MCP tab showing 1-click connectors, localhost HTTP toggle, and MCP audit log"
+                alt="Fi/o Command Center MCP tab showing 1-click connectors and live test controls"
                 className="w-full rounded-[10px] border border-[rgba(20,20,19,0.07)]"
               />
             </div>
@@ -262,10 +255,10 @@ export default function McpPage({ onNavigate }: McpPageProps) {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-[#1D4ED8]">
-              Standalone &amp; Custom Agent SDKs
+              For Builders &amp; Custom Workflows
             </p>
             <h2 className="font-editorial mt-2 text-[32px] leading-[1.1] font-normal tracking-[-0.02em] text-[#141413]">
-              Drop Fi/o into LangGraph, CrewAI, or custom agents
+              Use Fi/o inside your own AI scripts
             </h2>
           </div>
           <a
@@ -273,7 +266,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
             download="Filo_MCP_SDK_Bundle_v0.3.0.zip"
             className="text-[13px] font-medium text-[#1D4ED8] hover:underline"
           >
-            Download @filo/mcp-client + filo_mcp (.zip) →
+            Download TS + Python SDKs (.zip) →
           </a>
         </div>
 
@@ -336,15 +329,15 @@ export default function McpPage({ onNavigate }: McpPageProps) {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-[#1D4ED8]">
-              Coworker Capabilities (v0.3 Golden Standard)
+              Built-In Tools
             </p>
             <h2 className="font-editorial mt-2 text-[32px] leading-[1.1] font-normal tracking-[-0.02em] text-[#141413]">
-              Seven read-only tools with provenance citations &amp; folder scoping
+              Seven read-only tools with source citations &amp; folder limits
             </h2>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[#15803D]/25 bg-[#F0FDF4] px-3 py-1 text-[12px] font-medium text-[#15803D]">
             <CheckCircle2 className="h-3.5 w-3.5" />
-            Supports resources/list, filo://file/… &amp; JSONL Audit Logs
+            Every access logged locally · Zero edits
           </span>
         </div>
 
@@ -384,15 +377,15 @@ export default function McpPage({ onNavigate }: McpPageProps) {
         <div className="flex flex-wrap items-center justify-between gap-6">
           <div className="max-w-[680px]">
             <p className="flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-[#1D4ED8]">
-              <ShieldCheck className="h-3.5 w-3.5" /> For Teams &amp; Coworker Startups
+              <ShieldCheck className="h-3.5 w-3.5" /> For Teams &amp; AI Builders
             </p>
             <h2 className="font-editorial mt-1.5 text-[28px] leading-[1.15] font-normal text-[#141413]">
               Make Fi/o your team’s private file &amp; spreadsheet memory layer
             </h2>
             <p className="mt-2 text-[14.5px] leading-[1.6] text-[#57534E]">
-              Free forever for solo developers (<code className="font-mono text-[12.5px]">filo --mcp</code>).
-              Teams &amp; OEM partners unlock least-privilege scoped folder policies, SIEM-ready MCP
-              audit trails, and cross-platform SDK distribution—zero cloud egress.
+              Free forever for individual users. Teams and AI agent builders get folder-restricted
+              access rules, compliance read logs, and cross-platform SDK helpers with zero files
+              leaving user computers.
             </p>
           </div>
           <a

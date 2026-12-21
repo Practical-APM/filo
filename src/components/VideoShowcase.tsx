@@ -40,8 +40,8 @@ const WORKFLOW_CASES: WorkflowCaseSpec[] = [
     contextLabel: 'AI Tools & Notes',
     headline: 'Hand your AI the right file from memory.',
     followUp:
-      'Describe what you remember in plain English—or connect our 5-tool Local MCP so your AI coworker reads spreadsheet rows and excerpts without uploading anything.',
-    shortcutNote: 'Runs cleanly over local MCP',
+      'Describe what you remember—or let your AI tools pull the right local files privately without uploading anything to the cloud.',
+    shortcutNote: 'Works with Claude, Cursor & more',
   },
 ]
 

@@ -67,16 +67,16 @@ const ROADMAP_PHASES: RoadmapPhase[] = [
     id: 3,
     shortName: 'Phase 3',
     title: 'Direct App Handoff',
-    badge: 'Complete · Track A, B & C',
+    badge: 'Available now',
     status: 'shipped',
-    statusLabel: 'Complete · All Platforms',
+    statusLabel: 'Complete',
     summary:
-      'Skip file-picker popups completely by auto-pasting, injecting into upload dialogs, or handing staged batches straight into browser dropzones.',
+      'Skip digging through upload popups by pasting or dropping chosen files straight into any app or browser.',
     goal: 'Remove the last bit of friction when attaching or uploading files.',
     capabilities: [
-      'Track A: copies single or multi-file handles cleanly, restores exact window focus, and supports opt-in ⌘↵ / Ctrl↵ Auto-Paste.',
-      'Track B: detects active Open/Upload dialogs across macOS (AXUIElement), Windows (#32770), and Linux (xdotool) with read-only /tmp/filo-cache/ multi-folder staging.',
-      'Track C: Chrome & Edge MV3 browser extension attaches staged files straight into web <input type="file"> upload boxes over 127.0.0.1.',
+      'Press a quick shortcut to copy or auto-paste one or multiple files straight into emails and team chats.',
+      'Spots open upload dialogs automatically and inserts your picked files—even when chosen from different folders.',
+      'Includes an optional Chrome & Edge helper to attach files straight into stubborn web upload forms.',
     ],
     outcome: 'Seamless file delivery from your desk straight into any web form or app.',
   },
@@ -165,7 +165,7 @@ export default function RoadmapPage({
           </div>
           <div className="flex items-center gap-2 font-medium text-[#1D4ED8]">
             <ArrowRight className="h-4 w-4" />
-            <span>Live now: Phase 3 + 7-Tool Local MCP</span>
+            <span>Live now: Phase 3 · Direct Handoff</span>
           </div>
           <div className="flex items-center gap-2 text-[#57534E]">
             <Clock className="h-4 w-4 text-[#8C877E]" />
@@ -392,12 +392,11 @@ export default function RoadmapPage({
         <div className="max-w-[680px]">
           <div className="flex items-center gap-2 text-[#141413]">
             <Laptop className="h-4.5 w-4.5" />
-            <h3 className="text-[17px] font-semibold">Windows &amp; Linux Engine Parity Wired</h3>
+            <h3 className="text-[17px] font-semibold">Built for macOS, Windows &amp; Linux</h3>
           </div>
           <p className="mt-1.5 text-[14.5px] leading-[1.6] text-[#57534E]">
-            Native WinRT OCR &amp; CF_HDROP multi-file paste on Windows plus Tesseract OCR &amp;
-            wl-copy/xclip on Linux are built into the engine—signed Windows and Linux installers
-            are next up alongside Phase 3.
+            Every computer gets the same fast, private search engine—reading documents, screenshots,
+            and spreadsheets locally without ever touching the cloud.
           </p>
         </div>
         <button

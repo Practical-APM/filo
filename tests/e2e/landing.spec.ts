@@ -89,9 +89,12 @@ test.describe('Fi/o Landing Page', () => {
     await page.getByTestId('mcp-fw-tab-python').click()
     await expect(page.getByTestId('mcp-page')).toContainText('from filo_mcp import FiloMcpClient')
 
-    // Navigate to Help page & verify platform tabs + downloads
+    // Navigate to Help page: no top pill, no removed troubleshooting cards, platform tabs & downloads present
     await page.getByTestId('nav-help').click()
     await expect(page.getByTestId('help-page')).toBeVisible()
+    await expect(page.getByText('Why “No results found” appears cleanly')).toHaveCount(0)
+    await expect(page.getByText('Strict Read-Only Promise')).toHaveCount(0)
+    await expect(page.getByText('Platform Setup & Everyday Onboarding Guide')).toHaveCount(0)
     await page.getByTestId('help-tab-windows').click()
     await expect(page.getByTestId('help-download-windows')).toBeVisible()
     await page.getByTestId('help-tab-linux').click()
@@ -99,14 +102,15 @@ test.describe('Fi/o Landing Page', () => {
     await page.getByTestId('help-tab-extension').click()
     await expect(page.getByTestId('help-download-extension')).toBeVisible()
 
-    // Navigate to Roadmap page & verify interactive flowchart + progress state
+    // Navigate to Roadmap page & verify interactive flowchart + progress state (plain English copy)
     await page.getByTestId('nav-roadmap').click()
     await expect(page.getByTestId('roadmap-page')).toBeVisible()
     await expect(page.getByTestId('roadmap-page')).toContainText('3 of 5 phases shipped')
+    await expect(page.getByTestId('roadmap-page')).not.toContainText('AXUIElement')
     await page.getByTestId('roadmap-step-4').click()
     await expect(page.getByTestId('roadmap-phase-detail')).toContainText('Quick In-Place Actions')
 
-    // Navigate to Performance page & verify simplified plain-English table
+    // Navigate to Performance page & verify versioned + platform logs and open test suite
     await page.getByTestId('nav-performance').click()
     await expect(page.getByTestId('performance-page')).toBeVisible()
     const perfTable = page.getByTestId('performance-metrics-table')
@@ -115,6 +119,13 @@ test.describe('Fi/o Landing Page', () => {
     await expect(perfTable).toContainText('97.89%')
     await expect(perfTable).toContainText('Why it matters')
     await expect(perfTable).not.toContainText('Why we track it')
+    await page.getByTestId('perf-platform-windows').click()
+    await expect(perfTable).toContainText('Pending Windows rig run')
+    await page.getByTestId('perf-version-v0.4').click()
+    await expect(page.getByTestId('performance-page')).toContainText('v0.4 Logs')
+    await expect(page.getByTestId('perf-download-suite-btn')).toBeVisible()
+    const suiteResp = await request.head(`${BASE}/downloads/Filo_Public_Benchmark_Suite_v0.3.0.zip`)
+    expect(suiteResp.status()).toBe(200)
 
     expect(errors).toEqual([])
   })

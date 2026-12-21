@@ -1041,8 +1041,8 @@ export function DemoRecorderStage({
 
                 <div className="rounded-[10px] border border-white/10 bg-[#1E1E22] px-3.5 py-2.5 text-[12.5px] text-[#9CA3AF]">
                   {mcpStep >= 3
-                    ? '✓ Provenance cited locally · zero cloud uploads.'
-                    : 'Running read-only local MCP tools…'}
+                    ? '✓ Answered with exact source file · zero cloud uploads.'
+                    : 'Checking your local files privately…'}
                 </div>
               </div>
             </div>
@@ -1147,7 +1147,7 @@ export function DemoRecorderStage({
                     <div className="flex items-center gap-2">
                       {selected && (
                         <span className="rounded-[6px] bg-[#F2EFE9] px-2 py-0.5 font-mono text-[11px] text-[#57534E]">
-                          ⌘↵ Handoff
+                          ⌘↵ Paste
                         </span>
                       )}
                       <GripVertical className="h-4 w-4 text-[#8C877E]" />
