@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, FileSpreadsheet, FileText, GripVertical, Image as ImageIcon, Mic, RotateCcw } from 'lucide-react'
 import { invokeIpc, listenIpc, startNativeDrag } from './ipcClient'
-import type { IndexStatus, SearchResult } from './types/ipc'
+import type {
+  HandoffOutcome,
+  IndexStatus,
+  OverlayWokePayload,
+  SearchResult,
+} from './types/ipc'
 
 interface RefinedPayload {
   query: string
@@ -142,6 +147,18 @@ export function App() {
   const [dragIconPath, setDragIconPath] = useState('')
   const [indexStatus, setIndexStatus] = useState<IndexStatus | null>(null)
   const [folderAccessBlocked, setFolderAccessBlocked] = useState(false)
+  const [targetContext, setTargetContext] = useState<{
+    targetApp: string | null
+    isFileDialog: boolean
+    accessibilityGranted: boolean
+    directHandoffEnabled: boolean
+  }>({
+    targetApp: null,
+    isFileDialog: false,
+    accessibilityGranted: false,
+    directHandoffEnabled: false,
+  })
+  const [handoffNotice, setHandoffNotice] = useState<string | null>(null)
 
   const containerRef = useRef<HTMLElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -184,6 +201,8 @@ export function App() {
     voiceNotice,
     indexStatus?.isIndexing,
     folderAccessBlocked,
+    targetContext.isFileDialog,
+    handoffNotice,
   ])
 
   useEffect(() => {
@@ -197,6 +216,8 @@ export function App() {
   const showStatusStrip =
     voiceState !== 'idle' ||
     Boolean(voiceNotice) ||
+    Boolean(handoffNotice) ||
+    targetContext.isFileDialog ||
     Boolean(indexStatus?.isIndexing) ||
     folderAccessBlocked
 
@@ -273,11 +294,18 @@ export function App() {
   }, [startVoice, stopVoice])
 
   useEffect(() => {
-    const unlistenWoke = listenIpc<{ mode?: string } | undefined>('overlay:woke', (event) => {
+    const unlistenWoke = listenIpc<OverlayWokePayload | undefined>('overlay:woke', (event) => {
       setFadingOut(false)
       setDraggingId(null)
       setCopiedId(null)
       setVoiceNotice(null)
+      setHandoffNotice(null)
+      setTargetContext({
+        targetApp: event.payload?.targetApp ?? null,
+        isFileDialog: Boolean(event.payload?.isFileDialog),
+        accessibilityGranted: Boolean(event.payload?.accessibilityGranted),
+        directHandoffEnabled: Boolean(event.payload?.directHandoffEnabled),
+      })
       inputRef.current?.focus()
       if (event.payload?.mode === 'voice') {
         void startVoice(undefined, true)
@@ -405,6 +433,33 @@ export function App() {
       }, 150)
     },
     [stagedFiles],
+  )
+
+  const handleDirectHandoff = useCallback(
+    async (
+      files: SearchResult[],
+      explicitMode?: 'auto_paste' | 'dialog_inject' | 'copy',
+    ) => {
+      if (files.length === 0) return
+      setCopiedId(files[0].fileId)
+      const mode =
+        explicitMode ?? (targetContext.isFileDialog ? 'dialog_inject' : 'auto_paste')
+      try {
+        const res = await invokeIpc<HandoffOutcome>('handoff_files', {
+          fileIds: files.map((f) => f.fileId),
+          mode,
+        })
+        if (res?.needsAccessibility) {
+          setHandoffNotice('Copied — enable Accessibility in Command Center for auto-paste')
+        }
+        setStagedFiles([])
+      } catch {
+        await invokeIpc('dismiss_overlay')
+      } finally {
+        setCopiedId(null)
+      }
+    },
+    [targetContext.isFileDialog],
   )
 
   const handleCopyStagedAndDismiss = useCallback(async () => {
@@ -550,6 +605,30 @@ export function App() {
     if (e.key === 'a' && (e.metaKey || e.ctrlKey) && e.shiftKey && results.length > 0) {
       e.preventDefault()
       selectAllMatched()
+      return
+    }
+    const activeBatch =
+      stagedFiles.length > 0
+        ? results[selectedIndex] && !stagedFiles.some((f) => f.fileId === results[selectedIndex].fileId)
+          ? [...stagedFiles, results[selectedIndex]]
+          : stagedFiles
+        : results[selectedIndex]
+          ? [results[selectedIndex]]
+          : []
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && activeBatch.length > 0) {
+      e.preventDefault()
+      void handleDirectHandoff(activeBatch)
+      return
+    }
+    if (
+      e.key === 'Enter' &&
+      targetContext.isFileDialog &&
+      targetContext.directHandoffEnabled &&
+      targetContext.accessibilityGranted &&
+      activeBatch.length > 0
+    ) {
+      e.preventDefault()
+      void handleDirectHandoff(activeBatch, 'dialog_inject')
       return
     }
     if (e.key === 'Enter' && results[selectedIndex]) {
@@ -761,7 +840,19 @@ export function App() {
                     <button
                       type="button"
                       onMouseDown={(e) => e.stopPropagation()}
-                      onClick={() => void handleCopyAndDismiss(item)}
+                      onClick={(e) => {
+                        if (
+                          e.metaKey ||
+                          e.ctrlKey ||
+                          (targetContext.isFileDialog &&
+                            targetContext.directHandoffEnabled &&
+                            targetContext.accessibilityGranted)
+                        ) {
+                          void handleDirectHandoff([item])
+                        } else {
+                          void handleCopyAndDismiss(item)
+                        }
+                      }}
                       className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-0.5 font-mono text-[11px] transition-colors ${
                         isCopied
                           ? 'bg-[#EEF5F0] text-[#15803D]'
@@ -772,6 +863,10 @@ export function App() {
                         <>
                           <Check className="h-3 w-3" /> Copied
                         </>
+                      ) : targetContext.isFileDialog &&
+                        targetContext.directHandoffEnabled &&
+                        targetContext.accessibilityGranted ? (
+                        '↵ Inject'
                       ) : (
                         '↩ Copy'
                       )}
@@ -819,6 +914,15 @@ export function App() {
                 >
                   Drag {stagedFiles.length}
                 </span>
+                <button
+                  type="button"
+                  data-testid="overlay-handoff-staged"
+                  onClick={() => void handleDirectHandoff(stagedFiles)}
+                  className="rounded-full bg-[#1D4ED8] px-2.5 py-0.5 font-medium text-white hover:bg-[#1E40AF]"
+                  title="Auto-paste or inject staged files into target window (⌘↵)"
+                >
+                  {targetContext.isFileDialog ? `↵ Insert ${stagedFiles.length}` : `⌘↵ Paste ${stagedFiles.length}`}
+                </button>
                 <button
                   type="button"
                   data-testid="overlay-copy-staged"
@@ -915,6 +1019,15 @@ export function App() {
                 Allow Access
               </button>
             </>
+          ) : handoffNotice ? (
+            <span data-testid="overlay-handoff-notice" className="truncate text-[#1D4ED8]">
+              {handoffNotice}
+            </span>
+          ) : targetContext.isFileDialog ? (
+            <span data-testid="overlay-dialog-detected" className="flex items-center gap-1.5 text-[#1D4ED8]">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#1D4ED8]" />
+              Upload dialog detected{targetContext.targetApp ? ` in ${targetContext.targetApp}` : ''} — press ⌘↵ or ↵ to insert
+            </span>
           ) : (
             <span className="flex items-center gap-1.5 text-[#8C877E]">
               <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[#15803D]" />

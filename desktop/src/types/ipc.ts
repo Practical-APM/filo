@@ -43,6 +43,7 @@ export interface AppSettings {
   noiseCancellationMode?: 'auto' | 'always' | 'off' | string
   folderAccessMode?: 'manual' | 'full_system' | string
   foldersAuthorized: boolean
+  directHandoffEnabled?: boolean
   watchedFolders: string[]
   mcpLocalhostEnabled: boolean
   mcpLocalhostPort: number
@@ -57,6 +58,24 @@ export interface PermissionStatus {
   foldersGranted: boolean
   microphoneStatus: string
   speechStatus: string
+  accessibilityGranted?: boolean
+}
+
+export interface OverlayWokePayload {
+  mode: string
+  targetApp?: string | null
+  isFileDialog?: boolean
+  accessibilityGranted?: boolean
+  directHandoffEnabled?: boolean
+}
+
+export interface HandoffOutcome {
+  action: 'copied' | 'pasted' | 'injected' | string
+  count: number
+  targetApp?: string | null
+  isFileDialog: boolean
+  stagedDir?: string | null
+  needsAccessibility: boolean
 }
 
 export interface ModelsStatus {

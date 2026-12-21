@@ -69,6 +69,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub folders_authorized: bool,
     #[serde(default)]
+    pub direct_handoff_enabled: bool,
+    #[serde(default)]
     pub watched_folders: Vec<String>,
     #[serde(default)]
     pub mcp_localhost_enabled: bool,
@@ -101,6 +103,7 @@ impl Default for AppSettings {
             noise_cancellation_mode: default_auto(),
             folder_access_mode: default_manual(),
             folders_authorized: false,
+            direct_handoff_enabled: false,
             watched_folders: Vec::new(),
             mcp_localhost_enabled: false,
             mcp_localhost_port: default_mcp_port(),

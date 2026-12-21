@@ -10,6 +10,7 @@ pub struct PermissionStatus {
     pub folders_granted: bool,
     pub microphone_status: String,
     pub speech_status: String,
+    pub accessibility_granted: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -257,6 +258,7 @@ pub fn check_permissions(probe_folders: bool) -> PermissionStatus {
         folders_granted: folders_ok,
         microphone_status: mic_status.to_string(),
         speech_status: speech_status.to_string(),
+        accessibility_granted: crate::handoff::has_accessibility_permission(),
     }
 }
 
@@ -302,6 +304,7 @@ pub fn check_permissions(probe_folders: bool) -> PermissionStatus {
         folders_granted: probe_folders,
         microphone_status: mic_status.to_string(),
         speech_status: "granted".to_string(),
+        accessibility_granted: true,
     }
 }
 
@@ -312,6 +315,7 @@ pub fn check_permissions(probe_folders: bool) -> PermissionStatus {
         folders_granted: probe_folders,
         microphone_status: "granted".to_string(),
         speech_status: "granted".to_string(),
+        accessibility_granted: true,
     }
 }
 
@@ -392,6 +396,9 @@ pub fn open_privacy_settings(pane: &str) -> Result<(), String> {
         }
         "speech" => {
             "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
+        }
+        "accessibility" => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
         }
         _ => "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
     };

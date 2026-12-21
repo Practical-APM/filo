@@ -346,6 +346,44 @@ export function Preferences() {
                   onChange={(voiceAutoStop) => void saveSettings({ voiceAutoStop })}
                 />
               </div>
+
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div>
+                  <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                    <span>Direct App &amp; Upload Dialog Handoff</span>
+                    {settings.directHandoffEnabled && perms?.accessibilityGranted ? (
+                      <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
+                        Ready
+                      </span>
+                    ) : settings.directHandoffEnabled ? (
+                      <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+                        Awaiting Accessibility
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                    Lets ⌘↵ auto-paste files into apps and ↵ inject directly into open upload
+                    dialogs
+                  </div>
+                </div>
+                <SliderToggle
+                  testId="prefs-toggle-direct-handoff"
+                  ariaLabel="Direct App and Upload Dialog Handoff"
+                  accent="green"
+                  checked={Boolean(settings.directHandoffEnabled)}
+                  onChange={(enabled) => {
+                    if (!enabled) {
+                      void saveSettings({ directHandoffEnabled: false })
+                    } else {
+                      void saveSettings({ directHandoffEnabled: true }).then(() =>
+                        invokeIpc<PermissionStatus>('request_accessibility_permission').then(
+                          setPerms,
+                        ),
+                      )
+                    }
+                  }}
+                />
+              </div>
             </div>
 
             <button

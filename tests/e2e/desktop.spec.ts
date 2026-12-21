@@ -20,6 +20,7 @@ async function installFiloBridge(page: Page) {
         useSystemDictation: false,
         foldersAuthorized: false,
         folderAccessMode: 'manual',
+        directHandoffEnabled: false,
         watchedFolders: ['/Users/sakar/Filo'],
         mcpLocalhostEnabled: false,
         mcpLocalhostPort: 3791,
@@ -39,6 +40,7 @@ async function installFiloBridge(page: Page) {
         foldersGranted: false,
         microphoneStatus: 'not_determined',
         speechStatus: 'not_determined',
+        accessibilityGranted: false,
       },
       resizedHeights: [] as number[],
     }
@@ -139,6 +141,21 @@ async function installFiloBridge(page: Page) {
           }
           case 'copy_files_to_clipboard':
             return null
+          case 'handoff_files': {
+            const ids = Array.isArray(args?.fileIds) ? (args?.fileIds as string[]) : []
+            return {
+              action: args?.mode === 'dialog_inject' ? 'injected' : 'pasted',
+              count: ids.length,
+              targetApp: 'Google Chrome',
+              isFileDialog: args?.mode === 'dialog_inject',
+              stagedDir: ids.length > 1 ? '/tmp/filo-cache/batch-mock' : null,
+              needsAccessibility: !state.perms.accessibilityGranted,
+            }
+          }
+          case 'request_accessibility_permission':
+            state.perms.accessibilityGranted = true
+            state.settings.directHandoffEnabled = true
+            return state.perms
           case 'relaunch_app':
             return null
           case 'request_speech_permission':
@@ -375,6 +392,31 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     )
     expect((clipboardCall?.args?.fileIds as string[] | undefined)?.length).toBe(2)
 
+    // Phase 3 Track A + B: waking over an upload dialog surfaces dialog badge & direct Insert N handoff
+    await page.evaluate(() => {
+      ;(window as unknown as { __FILO_TEST_STATE__: { emit: (e: string, p: unknown) => void } }).__FILO_TEST_STATE__.emit('overlay:woke', {
+        mode: 'search',
+        targetApp: 'Google Chrome',
+        isFileDialog: true,
+        accessibilityGranted: true,
+        directHandoffEnabled: true,
+      })
+    })
+    await expect(page.getByTestId('overlay-dialog-detected')).toContainText('Google Chrome')
+    await input.fill('document')
+    await expect(page.getByTestId('overlay-result-row-0')).toBeVisible()
+    await page.getByTestId('overlay-select-toggle-0').click()
+    await expect(page.getByTestId('overlay-handoff-staged')).toContainText('Insert 1')
+    await page.getByTestId('overlay-handoff-staged').click()
+    const handoffCall = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __FILO_TEST_STATE__: { calls: Array<{ cmd: string; args?: Record<string, unknown> }> }
+        }
+      ).__FILO_TEST_STATE__.calls.find((c) => c.cmd === 'handoff_files'),
+    )
+    expect(handoffCall?.args?.mode).toBe('dialog_inject')
+
     // Clear query for voice error check
     await input.fill('document')
 
@@ -427,12 +469,14 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await installFiloBridge(page)
     await page.goto(`${DESKTOP_URL}#preferences`)
 
-    // Default Hotkeys tab: record custom Command+Shift+K for Search Hotkey
+    // Default Hotkeys tab: record custom Command+Shift+K for Search Hotkey & toggle Phase 3 Direct Handoff
     const recorder = page.getByTestId('recorder-search-hotkey')
     await recorder.click()
     await expect(recorder).toContainText('Press keys')
     await page.keyboard.press('Meta+Shift+KeyK')
     await expect(recorder).toHaveText('⌘ ⇧ K')
+    await page.getByTestId('prefs-toggle-direct-handoff').check()
+    await expect(page.getByText('Ready', { exact: true })).toBeVisible()
 
     // Folders tab: add custom folder & switch manual vs full-system mode
     await page.getByTestId('cc-tab-folders').click()

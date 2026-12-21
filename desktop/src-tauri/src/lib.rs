@@ -1,6 +1,7 @@
 //! Thin Tauri v2 shell bridging `filo-core` to the React/TS overlay.
 
 mod auth;
+mod handoff;
 mod macos_native;
 mod settings;
 
@@ -22,6 +23,7 @@ use filo_core::voice::{
     FallbackCaptureSession, MoonshineAsrEngine,
 };
 use filo_core::DB_FILENAME;
+use handoff::{HandoffOutcome, TargetAppContext};
 use macos_native::PermissionStatus;
 use serde::Serialize;
 use settings::{
@@ -67,6 +69,7 @@ pub struct DesktopState {
     pub voice_hotkey_down_at: Mutex<Option<Instant>>,
     pub last_wake_us: AtomicU64,
     pub wake_started: Mutex<Option<Instant>>,
+    pub target_context: Mutex<Option<TargetAppContext>>,
     pub reflex_stats: Mutex<LocalReflexStats>,
     pub drag_icon_path: PathBuf,
     pub db_path: PathBuf,
@@ -90,6 +93,10 @@ pub struct VoiceErrorPayload {
 #[serde(rename_all = "camelCase")]
 pub struct OverlayWokePayload {
     pub mode: String,
+    pub target_app: Option<String>,
+    pub is_file_dialog: bool,
+    pub accessibility_granted: bool,
+    pub direct_handoff_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -232,12 +239,36 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
     }
 
     let started = Instant::now();
+    let captured_target = handoff::capture_frontmost_target();
+    let (target_app, is_file_dialog) = match captured_target.as_ref() {
+        Some(ctx) => (ctx.app_name.clone(), ctx.is_file_dialog),
+        None => (None, false),
+    };
+    let (accessibility_granted, direct_handoff_enabled) = app
+        .try_state::<DesktopState>()
+        .map(|st| {
+            if let Ok(mut g) = st.target_context.lock() {
+                *g = captured_target.clone();
+            }
+            let direct = st
+                .settings
+                .lock()
+                .map(|s| s.direct_handoff_enabled)
+                .unwrap_or(false);
+            (handoff::has_accessibility_permission(), direct)
+        })
+        .unwrap_or((handoff::has_accessibility_permission(), false));
+
     center_on_active_monitor(app, &window);
     macos_native::show_overlay(app, &window);
     let _ = app.emit(
         "overlay:woke",
         OverlayWokePayload {
             mode: mode.to_string(),
+            target_app,
+            is_file_dialog,
+            accessibility_granted,
+            direct_handoff_enabled,
         },
     );
 
@@ -784,11 +815,118 @@ fn copy_files_to_clipboard(
         paths.push(path);
     }
     macos_native::copy_files_to_pasteboard(&paths)?;
+    let target = state.target_context.lock().ok().and_then(|g| g.clone());
     record_drop_metric(&state);
     if let Some(window) = app.get_webview_window("overlay") {
         macos_native::hide_overlay(&app, &window);
     }
+    handoff::restore_target_focus(target.as_ref());
     Ok(())
+}
+
+#[tauri::command]
+fn handoff_files(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    file_ids: Vec<String>,
+    mode: Option<String>,
+) -> Result<HandoffOutcome, String> {
+    let mut paths = Vec::with_capacity(file_ids.len());
+    for file_id in file_ids {
+        let path = resolve_file_path(&state, &file_id)
+            .ok_or_else(|| format!("unknown file id: {file_id}"))?;
+        if !filo_core::platform::verify_readable(&path) {
+            return Err(format!("file is no longer readable: {}", path.display()));
+        }
+        paths.push(path);
+    }
+    if paths.is_empty() {
+        return Err("no files selected for handoff".to_string());
+    }
+
+    macos_native::copy_files_to_pasteboard(&paths)?;
+
+    let target = state.target_context.lock().ok().and_then(|g| g.clone());
+    let allow_direct = state
+        .settings
+        .lock()
+        .map(|s| s.direct_handoff_enabled)
+        .unwrap_or(false);
+    let is_dialog = target.as_ref().is_some_and(|t| t.is_file_dialog);
+    let requested_mode = mode.unwrap_or_else(|| {
+        if is_dialog {
+            "dialog_inject".to_string()
+        } else {
+            "auto_paste".to_string()
+        }
+    });
+
+    let staged_target = if requested_mode == "dialog_inject" {
+        handoff::resolve_dialog_injection_target(&paths).ok()
+    } else {
+        None
+    };
+    let staged_dir = staged_target.as_ref().and_then(|dt| match dt {
+        handoff::DialogInjectionTarget::StagedBatch { dir, .. } => {
+            Some(dir.to_string_lossy().to_string())
+        }
+        _ => None,
+    });
+
+    let has_ax = handoff::has_accessibility_permission();
+    let will_inject = requested_mode != "copy" && allow_direct && has_ax;
+    let predicted_action = if !will_inject {
+        "copied"
+    } else if requested_mode == "dialog_inject" {
+        "injected"
+    } else {
+        "pasted"
+    };
+
+    record_drop_metric(&state);
+    if let Some(window) = app.get_webview_window("overlay") {
+        macos_native::hide_overlay(&app, &window);
+    }
+
+    let target_app_name = target.as_ref().and_then(|t| t.app_name.clone());
+    let bg_paths = paths.clone();
+    let bg_target = target.clone();
+    let bg_mode = requested_mode.clone();
+    std::thread::spawn(move || {
+        let _ = handoff::execute_post_hide_handoff(
+            &bg_paths,
+            bg_target.as_ref(),
+            &bg_mode,
+            allow_direct,
+            staged_target.as_ref(),
+        );
+    });
+
+    Ok(HandoffOutcome {
+        action: predicted_action.to_string(),
+        count: paths.len(),
+        target_app: target_app_name,
+        is_file_dialog: is_dialog,
+        staged_dir,
+        needs_accessibility: requested_mode != "copy" && !has_ax,
+    })
+}
+
+#[tauri::command]
+fn request_accessibility_permission(state: State<'_, DesktopState>) -> PermissionStatus {
+    let granted = handoff::request_accessibility_permission();
+    let probe = state
+        .settings
+        .lock()
+        .map(|mut s| {
+            s.direct_handoff_enabled = true;
+            let _ = s.save();
+            !s.needs_onboarding() && s.folders_authorized
+        })
+        .unwrap_or(false);
+    let mut perms = macos_native::check_permissions(probe);
+    perms.accessibility_granted = perms.accessibility_granted || granted;
+    perms
 }
 
 #[tauri::command]
@@ -2090,6 +2228,7 @@ pub fn run() {
                 voice_hotkey_down_at: Mutex::new(None),
                 last_wake_us: AtomicU64::new(0),
                 wake_started: Mutex::new(None),
+                target_context: Mutex::new(None),
                 reflex_stats: Mutex::new(LocalReflexStats {
                     enabled: initial_settings.telemetry_opt_in,
                     ..Default::default()
@@ -2150,6 +2289,7 @@ pub fn run() {
             finish_drag_out,
             copy_file_to_clipboard,
             copy_files_to_clipboard,
+            handoff_files,
             get_index_status,
             trigger_reindex,
             get_models_status,
@@ -2160,6 +2300,7 @@ pub fn run() {
             relaunch_app,
             request_microphone_permission,
             request_speech_permission,
+            request_accessibility_permission,
             suspend_hotkeys,
             resume_hotkeys,
             open_privacy_settings,

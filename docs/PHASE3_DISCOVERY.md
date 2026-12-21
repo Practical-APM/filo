@@ -1,6 +1,6 @@
 # Phase 3 Discovery: Frictionless OS & Browser Handoff
 
-> **Status:** Discovery Complete · Ready for Scope & UX Sign-Off before Implementation  
+> **Status:** Track A + Track B Implemented & Verified (`handoff.rs` + Overlay + Command Center) · Track C (MV3 Browser Extension) Scheduled Next (`v0.3.1`)  
 > **Builds On:** Shipped Phase 1 (OCR + Extraction), Phase 2 (Sub-second Hybrid Search + Voice + Multi-File Selection), and v0.2 Local MCP Coworker Baseline.
 
 ---
