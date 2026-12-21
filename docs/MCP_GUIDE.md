@@ -74,6 +74,36 @@ Verifies read-only readability (`File::open`) and returns the canonical local fi
 |---|---|---|
 | `file_id` | `string` | ID from `search_local_files`. |
 
+### 3. `read_file_excerpt`
+Returns ordered, clean indexed text chunks from PDFs, Markdown, Office docs, or OCR receipts without streaming raw binary blobs into the context window.
+
+| Parameter | Type | Default | Notes |
+|---|---|---|---|
+| `file_id` | `string` | *(required)* | ID from `search_local_files`. |
+| `chunk_offset` | `integer` | `0` | Starting chunk offset. |
+| `max_chunks` | `integer` (`1..10`) | `3` | Max sequential chunks to return. |
+
+### 4. `read_spreadsheet_rows`
+Reads matching indexed rows (`sheet`, `row`, `col`, cell text) inside any `.xlsx`, `.xls`, or `.csv` workbook.
+
+| Parameter | Type | Default | Notes |
+|---|---|---|---|
+| `file_id` | `string` | *(required)* | ID from `search_local_files`. |
+| `filter` | `string` | *(all rows)* | Optional text or cell value filter. |
+| `limit` | `integer` (`1..50`) | `15` | Max rows returned. |
+
+### 5. `list_recent_files`
+Lists the most recently modified indexed files across your permitted folders, optionally filtered by extension or folder substring.
+
+| Parameter | Type | Default | Notes |
+|---|---|---|---|
+| `limit` | `integer` (`1..50`) | `10` | Max files to list. |
+| `extension` | `string` | *(all types)* | Optional lowercase extension filter (`pdf`, `xlsx`, `md`, `png`). |
+| `folder` | `string` | *(all folders)* | Optional folder path substring filter. |
+
+### MCP Resource URIs (`resources/list` & `resources/read`)
+Fi/o also exposes recent indexed files as readable `filo://file/<file_id>` MCP resources for agent clients that attach context via resource URIs.
+
 ---
 
 ## Example Prompts to Try Right Away

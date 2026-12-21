@@ -397,7 +397,84 @@ export function Preferences() {
             </div>
 
             <div className="overflow-hidden rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white divide-y divide-[rgba(20,20,19,0.06)]">
-              {!perms?.fullDiskAccess && (
+              <div className="px-4 py-3 text-[12.5px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-medium text-[#141413]">Folder access mode</p>
+                    <p className="text-[11.5px] text-[#78716C]">
+                      Choose manual folder selection (recommended) or full system access.
+                    </p>
+                  </div>
+                  <div className="inline-flex rounded-full border border-[rgba(20,20,19,0.1)] bg-[#FAF8F5] p-0.5 text-[11.5px]">
+                    <button
+                      type="button"
+                      data-testid="prefs-mode-manual"
+                      onClick={() =>
+                        void saveSettings({
+                          folderAccessMode: 'manual',
+                          foldersAuthorized: false,
+                        })
+                      }
+                      className={`rounded-full px-3 py-1 font-medium transition ${
+                        settings?.folderAccessMode !== 'full_system'
+                          ? 'bg-[#141413] text-[#FAF8F5]'
+                          : 'text-[#57534E] hover:text-[#141413]'
+                      }`}
+                    >
+                      Manual Folders
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="prefs-mode-full"
+                      onClick={() =>
+                        void saveSettings({
+                          folderAccessMode: 'full_system',
+                          foldersAuthorized: true,
+                        }).then(() =>
+                          invokeIpc<PermissionStatus>('request_full_disk_access').then(setPerms),
+                        )
+                      }
+                      className={`rounded-full px-3 py-1 font-medium transition ${
+                        settings?.folderAccessMode === 'full_system'
+                          ? 'bg-[#141413] text-[#FAF8F5]'
+                          : 'text-[#57534E] hover:text-[#141413]'
+                      }`}
+                    >
+                      Full System Access
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-[#78716C]">Quick add:</span>
+                  {(['desktop', 'documents', 'downloads'] as const).map((folder) => (
+                    <button
+                      key={folder}
+                      type="button"
+                      data-testid={`prefs-quick-add-${folder}`}
+                      onClick={() =>
+                        void invokeIpc<WatchedFoldersPayload>('add_standard_folder', {
+                          folder,
+                        }).then((res) => {
+                          setFolders(res)
+                          setSettings((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  folderAccessMode: 'manual',
+                                  watchedFolders: res.customRoots ?? prev.watchedFolders,
+                                }
+                              : prev,
+                          )
+                        })
+                      }
+                      className="rounded-full border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-2.5 py-0.5 text-[11px] font-medium capitalize text-[#141413] hover:bg-[#F3EFEA]"
+                    >
+                      + {folder}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {settings?.folderAccessMode === 'full_system' && !perms?.fullDiskAccess && (
                 <div className="flex items-center justify-between gap-3 bg-[#EFF6FF] px-4 py-3 text-[12.5px]">
                   <span className="text-[#57534E]">
                     Enable <strong className="font-medium text-[#141413]">Full Disk Access</strong>{' '}
@@ -427,7 +504,9 @@ export function Preferences() {
                 </div>
               ))}
 
-              {folders?.customRoots.map((root) => (
+              {folders?.customRoots
+                .filter((root) => !folders.defaultRoots.includes(root))
+                .map((root) => (
                 <div
                   key={root}
                   className="flex items-center justify-between px-4 py-3 font-mono text-[12px]"

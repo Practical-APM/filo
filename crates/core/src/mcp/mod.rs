@@ -55,13 +55,13 @@ struct JsonRpcResponse {
     error: Option<Value>,
 }
 
-/// Canonical MCP tool definitions matching `docs/CONTRACTS.md`.
+/// Canonical MCP tool definitions matching `docs/CONTRACTS.md` + read-only agent coworker primitives.
 pub fn mcp_tools_list() -> Value {
     json!({
         "tools": [
             {
                 "name": "search_local_files",
-                "description": "Search local files by filename, exact spreadsheet cell value, or semantic meaning.",
+                "description": "Search local files by filename, exact spreadsheet cell value, OCR text inside images/PDFs, date/folder intent, or semantic meaning.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -93,6 +93,44 @@ pub fn mcp_tools_list() -> Value {
                         "file_id": { "type": "string" }
                     },
                     "required": ["file_id"]
+                }
+            },
+            {
+                "name": "read_file_excerpt",
+                "description": "Read paginated indexed text/PDF/OCR chunks for a file ID safely in read-only mode without loading huge files into context.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "file_id": { "type": "string" },
+                        "chunk_offset": { "type": "integer", "minimum": 0, "default": 0 },
+                        "max_chunks": { "type": "integer", "minimum": 1, "maximum": 10, "default": 3 }
+                    },
+                    "required": ["file_id"]
+                }
+            },
+            {
+                "name": "read_spreadsheet_rows",
+                "description": "Inspect matching sheet, row, and column cell values inside an indexed Excel/CSV file.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "file_id": { "type": "string" },
+                        "filter": { "type": "string", "description": "Optional text or cell value to filter rows." },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 15 }
+                    },
+                    "required": ["file_id"]
+                }
+            },
+            {
+                "name": "list_recent_files",
+                "description": "List the user's most recently edited indexed local files, optionally filtered by extension or folder substring.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 10 },
+                        "extension": { "type": "string" },
+                        "folder": { "type": "string" }
+                    }
                 }
             }
         ]
@@ -128,7 +166,8 @@ pub fn handle_mcp_request(
             result: Some(json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": {
-                    "tools": {}
+                    "tools": {},
+                    "resources": {}
                 },
                 "serverInfo": {
                     "name": "filo",
@@ -149,6 +188,63 @@ pub fn handle_mcp_request(
             result: Some(mcp_tools_list()),
             error: None,
         },
+        "resources/list" => {
+            let items = db
+                .list_recent_files(15, None, None)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|r| {
+                    json!({
+                        "uri": format!("filo://file/{}", r.id),
+                        "name": r.filename,
+                        "description": r.uri,
+                        "mimeType": "text/plain"
+                    })
+                })
+                .collect::<Vec<_>>();
+            JsonRpcResponse {
+                jsonrpc: "2.0",
+                id,
+                result: Some(json!({ "resources": items })),
+                error: None,
+            }
+        }
+        "resources/read" => {
+            let uri = req.params.get("uri").and_then(Value::as_str).unwrap_or("");
+            let file_id = uri.strip_prefix("filo://file/").unwrap_or("");
+            match (
+                db.get_file_by_id(file_id),
+                db.read_file_chunks(file_id, 0, 10),
+            ) {
+                (Ok(Some(rec)), Ok((_total, chunks))) => {
+                    let body = chunks
+                        .into_iter()
+                        .map(|(_, c)| c)
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    JsonRpcResponse {
+                        jsonrpc: "2.0",
+                        id,
+                        result: Some(json!({
+                            "contents": [{
+                                "uri": uri,
+                                "mimeType": "text/plain",
+                                "text": format!("# {} ({})\n\n{}", rec.filename, rec.uri, body)
+                            }]
+                        })),
+                        error: None,
+                    }
+                }
+                _ => JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: None,
+                    error: Some(
+                        json!({ "code": -32002, "message": format!("resource not found: {uri}") }),
+                    ),
+                },
+            }
+        }
         "tools/call" => handle_tool_call(id, &req.params, db, embedder),
         other => JsonRpcResponse {
             jsonrpc: "2.0",
@@ -268,6 +364,140 @@ fn handle_tool_call(
                     })),
                     error: None,
                 },
+                Err(err) => JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: None,
+                    error: Some(json!({ "code": -32000, "message": err.to_string() })),
+                },
+            }
+        }
+        "read_file_excerpt" => {
+            let Some(file_id) = args.get("file_id").and_then(Value::as_str) else {
+                return JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: None,
+                    error: Some(
+                        json!({ "code": -32602, "message": "missing required parameter: file_id" }),
+                    ),
+                };
+            };
+            let offset = args
+                .get("chunk_offset")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            let max_chunks = args
+                .get("max_chunks")
+                .and_then(Value::as_u64)
+                .unwrap_or(3)
+                .clamp(1, 10) as usize;
+
+            match (
+                db.get_file_by_id(file_id),
+                db.read_file_chunks(file_id, offset, max_chunks),
+            ) {
+                (Ok(Some(rec)), Ok((total, chunks))) => {
+                    let payload = json!({
+                        "fileId": rec.id,
+                        "filename": rec.filename,
+                        "uri": rec.uri,
+                        "totalChunks": total,
+                        "chunkOffset": offset,
+                        "chunks": chunks.into_iter().map(|(idx, content)| json!({ "index": idx, "content": content })).collect::<Vec<_>>()
+                    });
+                    let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
+                    JsonRpcResponse {
+                        jsonrpc: "2.0",
+                        id,
+                        result: Some(json!({
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        })),
+                        error: None,
+                    }
+                }
+                (Ok(None), _) => JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: Some(json!({
+                        "isError": true,
+                        "content": [{ "type": "text", "text": format!("File not found: {file_id}") }]
+                    })),
+                    error: None,
+                },
+                (Err(err), _) | (_, Err(err)) => JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: None,
+                    error: Some(json!({ "code": -32000, "message": err.to_string() })),
+                },
+            }
+        }
+        "read_spreadsheet_rows" => {
+            let Some(file_id) = args.get("file_id").and_then(Value::as_str) else {
+                return JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: None,
+                    error: Some(
+                        json!({ "code": -32602, "message": "missing required parameter: file_id" }),
+                    ),
+                };
+            };
+            let filter = args.get("filter").and_then(Value::as_str);
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(15)
+                .clamp(1, 50) as usize;
+            match db.read_spreadsheet_rows(file_id, filter, limit) {
+                Ok(rows) => {
+                    let payload = json!({
+                        "fileId": file_id,
+                        "rows": rows.into_iter().map(|(location, cells)| json!({ "location": location, "cells": cells })).collect::<Vec<_>>()
+                    });
+                    let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
+                    JsonRpcResponse {
+                        jsonrpc: "2.0",
+                        id,
+                        result: Some(json!({
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        })),
+                        error: None,
+                    }
+                }
+                Err(err) => JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: None,
+                    error: Some(json!({ "code": -32000, "message": err.to_string() })),
+                },
+            }
+        }
+        "list_recent_files" => {
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(10)
+                .clamp(1, 50) as usize;
+            let extension = args.get("extension").and_then(Value::as_str);
+            let folder = args.get("folder").and_then(Value::as_str);
+            match db.list_recent_files(limit, extension, folder) {
+                Ok(records) => {
+                    let payload = json!({ "files": records });
+                    let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
+                    JsonRpcResponse {
+                        jsonrpc: "2.0",
+                        id,
+                        result: Some(json!({
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        })),
+                        error: None,
+                    }
+                }
                 Err(err) => JsonRpcResponse {
                     jsonrpc: "2.0",
                     id,
@@ -493,5 +723,27 @@ mod tests {
         );
         let handle_reply = handle_mcp_request(&handle_req, &db, None).expect("handle reply");
         assert!(handle_reply.contains("readOnlyVerified"));
+
+        let sheet_req = format!(
+            r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"read_spreadsheet_rows","arguments":{{"file_id":"{file_id}","filter":"8849"}}}}}}"#
+        );
+        let sheet_reply = handle_mcp_request(&sheet_req, &db, None).expect("sheet reply");
+        assert!(sheet_reply.contains("Row 412"));
+
+        let recent_reply = handle_mcp_request(
+            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_recent_files","arguments":{"limit":5}}}"#,
+            &db,
+            None,
+        )
+        .expect("recent reply");
+        assert!(recent_reply.contains("Q4_Vendor_Ledger.xlsx"));
+
+        let res_reply = handle_mcp_request(
+            r#"{"jsonrpc":"2.0","id":7,"method":"resources/list","params":{}}"#,
+            &db,
+            None,
+        )
+        .expect("resources reply");
+        assert!(res_reply.contains("filo://file/"));
     }
 }

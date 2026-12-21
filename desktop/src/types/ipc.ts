@@ -41,6 +41,7 @@ export interface AppSettings {
   useSystemDictation: boolean
   preferredMic?: string
   noiseCancellationMode?: 'auto' | 'always' | 'off' | string
+  folderAccessMode?: 'manual' | 'full_system' | string
   foldersAuthorized: boolean
   watchedFolders: string[]
   mcpLocalhostEnabled: boolean

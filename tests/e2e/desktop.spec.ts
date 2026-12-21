@@ -19,6 +19,7 @@ async function installFiloBridge(page: Page) {
         deepDocReading: true,
         useSystemDictation: false,
         foldersAuthorized: false,
+        folderAccessMode: 'manual',
         watchedFolders: ['/Users/sakar/Filo'],
         mcpLocalhostEnabled: false,
         mcpLocalhostPort: 3791,
@@ -60,6 +61,9 @@ async function installFiloBridge(page: Page) {
             return { totalFiles: 315, indexedFiles: 315, isIndexing: true, lastUpdated: 1700000000 }
           case 'search_files': {
             const q = String(args?.query ?? '').toLowerCase()
+            if (q.includes('zzz_no_such_file_xyz')) {
+              return []
+            }
             if (q.includes('design_fundamentals')) {
               return [
                 {
@@ -106,13 +110,35 @@ async function installFiloBridge(page: Page) {
             return state.perms
           case 'request_full_disk_access':
             state.settings.foldersAuthorized = true
+            state.settings.folderAccessMode = 'full_system'
             state.perms.fullDiskAccess = true
             state.perms.foldersGranted = true
             return state.perms
           case 'allow_and_scan_folders':
             state.settings.foldersAuthorized = true
+            state.settings.folderAccessMode = 'manual'
             state.perms.foldersGranted = true
             return state.perms
+          case 'add_standard_folder': {
+            const folder = String(args?.folder ?? 'desktop')
+            const map: Record<string, string> = {
+              desktop: '/Users/sakar/Desktop',
+              documents: '/Users/sakar/Documents',
+              downloads: '/Users/sakar/Downloads',
+            }
+            const next = map[folder]
+            if (next && !state.settings.watchedFolders.includes(next)) {
+              state.settings.watchedFolders.push(next)
+            }
+            state.settings.folderAccessMode = 'manual'
+            return {
+              defaultRoots: [],
+              customRoots: state.settings.watchedFolders,
+              activeRoots: [...state.settings.watchedFolders],
+            }
+          }
+          case 'copy_files_to_clipboard':
+            return null
           case 'relaunch_app':
             return null
           case 'request_speech_permission':
@@ -147,12 +173,17 @@ async function installFiloBridge(page: Page) {
           case 'update_settings':
             state.settings = args?.next as typeof state.settings
             return state.settings
-          case 'get_watched_folders':
+          case 'get_watched_folders': {
+            const def =
+              state.settings.folderAccessMode === 'full_system' || state.settings.foldersAuthorized
+                ? ['/Users/sakar/Desktop', '/Users/sakar/Documents', '/Users/sakar/Downloads']
+                : []
             return {
-              defaultRoots: ['/Users/sakar/Desktop', '/Users/sakar/Documents', '/Users/sakar/Downloads'],
+              defaultRoots: def,
               customRoots: state.settings.watchedFolders,
-              activeRoots: ['/Users/sakar/Desktop', '/Users/sakar/Documents', '/Users/sakar/Downloads', ...state.settings.watchedFolders],
+              activeRoots: [...def, ...state.settings.watchedFolders],
             }
+          }
           case 'pick_watched_folder':
             if (!state.settings.watchedFolders.includes('/Users/sakar/Projects')) {
               state.settings.watchedFolders.push('/Users/sakar/Projects')
@@ -306,9 +337,9 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     // Test first-click drag threshold (>= 4px movement triggers native drag with crisp 32x32 icon).
     const firstRow = page.getByTestId('overlay-result-row-0')
     const r0 = (await firstRow.boundingBox())!
-    await page.mouse.move(r0.x + 40, r0.y + 20)
+    await page.mouse.move(r0.x + 120, r0.y + 20)
     await page.mouse.down()
-    await page.mouse.move(r0.x + 55, r0.y + 28)
+    await page.mouse.move(r0.x + 135, r0.y + 28)
     await page.mouse.up()
 
     const drags = await page.evaluate(
@@ -316,6 +347,36 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     )
     expect(drags.length).toBe(1)
     expect(drags[0].icon).toContain('drag-icon-32.png')
+
+    // Unrelated query surfaces clear "No results found" empty state
+    await input.fill('zzz_no_such_file_xyz')
+    await expect(page.getByTestId('overlay-no-results')).toContainText('No results found')
+
+    // Multi-file bulk selection & copy across queries
+    await input.fill('document')
+    await expect(page.getByTestId('overlay-result-row-1')).toBeVisible()
+    await page.getByTestId('overlay-select-toggle-1').click()
+    await input.fill('design_fundamentals.md')
+    await expect(page.getByTestId('overlay-result-row-0')).toBeVisible()
+    await page.getByTestId('overlay-select-toggle-0').click()
+
+    const selBar = page.getByTestId('overlay-selection-bar')
+    await expect(selBar).toBeVisible()
+    await expect(selBar).toContainText('2 selected')
+    await page.getByTestId('overlay-copy-staged').click()
+    await expect(selBar).toHaveCount(0)
+
+    const clipboardCall = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __FILO_TEST_STATE__: { calls: Array<{ cmd: string; args?: Record<string, unknown> }> }
+        }
+      ).__FILO_TEST_STATE__.calls.find((c) => c.cmd === 'copy_files_to_clipboard'),
+    )
+    expect((clipboardCall?.args?.fileIds as string[] | undefined)?.length).toBe(2)
+
+    // Clear query for voice error check
+    await input.fill('document')
 
     // Voice error surfaces Retry button instead of silent disappearance.
     await page.getByTestId('overlay-mic-button').click()
@@ -335,8 +396,9 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await installFiloBridge(page)
     await page.goto(`${DESKTOP_URL}#onboarding`)
 
-    // Step 1 opens directly with Permissions & Search (zero account login wall).
+    // Step 1 defaults to Manual Folders (no silent full-disk access) with quick standard folder pills
     await expect(page.getByText('Continue & Open macOS Prompt')).toHaveCount(0)
+    await page.getByTestId('onboarding-add-desktop').click()
     await page.getByTestId('toggle-folders-permission').check()
     await expect(page.getByText('Full Access')).toBeVisible()
 
@@ -372,8 +434,10 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await page.keyboard.press('Meta+Shift+KeyK')
     await expect(recorder).toHaveText('⌘ ⇧ K')
 
-    // Folders tab: add custom folder
+    // Folders tab: add custom folder & switch manual vs full-system mode
     await page.getByTestId('cc-tab-folders').click()
+    await page.getByTestId('prefs-quick-add-downloads').click()
+    await expect(page.getByText('/Users/sakar/Downloads')).toBeVisible()
     await page.getByTestId('cc-add-folder').click()
     await expect(page.getByText('/Users/sakar/Projects')).toBeVisible()
 

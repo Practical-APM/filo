@@ -1,0 +1,11 @@
+{
+  "app": {
+    "macOSPrivateApi": false
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage"],
+    "createUpdaterArtifacts": true,
+    "resources": ["resources/libpdfium.so"]
+  }
+}

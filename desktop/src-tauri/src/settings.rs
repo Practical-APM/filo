@@ -35,6 +35,10 @@ fn default_auto() -> String {
     "auto".to_string()
 }
 
+fn default_manual() -> String {
+    "manual".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -60,6 +64,8 @@ pub struct AppSettings {
     pub preferred_mic: String,
     #[serde(default = "default_auto")]
     pub noise_cancellation_mode: String,
+    #[serde(default = "default_manual")]
+    pub folder_access_mode: String,
     #[serde(default)]
     pub folders_authorized: bool,
     #[serde(default)]
@@ -93,6 +99,7 @@ impl Default for AppSettings {
             parakeet_default_applied: true,
             preferred_mic: default_auto(),
             noise_cancellation_mode: default_auto(),
+            folder_access_mode: default_manual(),
             folders_authorized: false,
             watched_folders: Vec::new(),
             mcp_localhost_enabled: false,
@@ -125,6 +132,13 @@ impl AppSettings {
                     parsed.use_system_dictation = false;
                     parsed.parakeet_default_applied = true;
                     let _ = parsed.save();
+                }
+                if parsed.folder_access_mode.is_empty() {
+                    parsed.folder_access_mode = if parsed.folders_authorized {
+                        "full_system".to_string()
+                    } else {
+                        "manual".to_string()
+                    };
                 }
                 return parsed;
             }

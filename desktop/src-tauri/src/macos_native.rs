@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -171,6 +170,31 @@ pub fn has_full_disk_access() -> bool {
     true
 }
 
+#[cfg(target_os = "macos")]
+pub fn bring_app_to_foreground(app: &tauri::AppHandle) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    let _ = app.show();
+    if let Some(mtm) = MainThreadMarker::new() {
+        let ns_app = NSApplication::sharedApplication(mtm);
+        ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        #[allow(deprecated)]
+        ns_app.activateIgnoringOtherApps(true);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn bring_app_to_foreground(_app: &tauri::AppHandle) {}
+
+#[cfg(target_os = "macos")]
+pub fn restore_accessory_mode(app: &tauri::AppHandle) {
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn restore_accessory_mode(_app: &tauri::AppHandle) {}
+
 /// Inspect macOS Full Disk Access, folder access, Microphone, and Speech TCC status.
 #[cfg(target_os = "macos")]
 pub fn check_permissions(probe_folders: bool) -> PermissionStatus {
@@ -236,13 +260,58 @@ pub fn check_permissions(probe_folders: bool) -> PermissionStatus {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn check_permissions(_probe_folders: bool) -> PermissionStatus {
+#[cfg(target_os = "windows")]
+pub fn check_permissions(probe_folders: bool) -> PermissionStatus {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    };
+
+    let mut mic_status = "granted";
+    let subkey: Vec<u16> =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+    let value_name: Vec<u16> = "Value".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut hkey: HKEY = std::ptr::null_mut();
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) == 0 {
+            let mut buf = [0u16; 64];
+            let mut len = (buf.len() * 2) as u32;
+            if RegQueryValueExW(
+                hkey,
+                value_name.as_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                buf.as_mut_ptr() as *mut u8,
+                &mut len,
+            ) == 0
+            {
+                let words = (len as usize / 2).saturating_sub(1);
+                let val = String::from_utf16_lossy(&buf[..words]).to_ascii_lowercase();
+                if val.contains("deny") {
+                    mic_status = "denied";
+                }
+            }
+            RegCloseKey(hkey);
+        }
+    }
+
     PermissionStatus {
         full_disk_access: true,
-        folders_granted: true,
+        folders_granted: probe_folders,
+        microphone_status: mic_status.to_string(),
+        speech_status: "granted".to_string(),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn check_permissions(probe_folders: bool) -> PermissionStatus {
+    PermissionStatus {
+        full_disk_access: true,
+        folders_granted: probe_folders,
         microphone_status: "granted".to_string(),
-        speech_status: "not_determined".to_string(),
+        speech_status: "granted".to_string(),
     }
 }
 
@@ -333,7 +402,21 @@ pub fn open_privacy_settings(pane: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn open_privacy_settings(pane: &str) -> Result<(), String> {
+    let uri = match pane {
+        "microphone" => "ms-settings:privacy-microphone",
+        "speech" => "ms-settings:privacy-speech",
+        _ => "ms-settings:privacy-broadfilesystemaccess",
+    };
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", uri])
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn open_privacy_settings(_pane: &str) -> Result<(), String> {
     Ok(())
 }
@@ -695,27 +778,37 @@ pub mod apple_speech {
     }
 }
 
-/// Copy a real local file handle onto the OS pasteboard so Chrome, Slack, Gmail,
-/// Finder, and Claude Desktop accept `Cmd+V` as an attached file.
+/// Copy one or more real local file handles onto the OS pasteboard so Chrome, Slack, Gmail,
+/// Finder, Explorer, and Claude Desktop accept `Cmd+V` / `Ctrl+V` as attached file(s).
 #[cfg(target_os = "macos")]
-pub fn copy_file_to_pasteboard(path: &Path) -> Result<(), String> {
+pub fn copy_files_to_pasteboard(paths: &[std::path::PathBuf]) -> Result<(), String> {
+    use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
     use objc2_app_kit::{NSPasteboard, NSPasteboardWriting};
     use objc2_foundation::{NSArray, NSString, NSURL};
 
-    if !path.exists() {
-        return Err(format!("file does not exist: {}", path.display()));
+    if paths.is_empty() {
+        return Err("no files selected to copy".to_string());
     }
 
-    let abs = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
-    let abs_str = abs
-        .to_str()
-        .ok_or_else(|| "file path is not valid UTF-8".to_string())?;
+    let mut urls: Vec<Retained<NSURL>> = Vec::with_capacity(paths.len());
+    for path in paths {
+        if !path.exists() {
+            return Err(format!("file does not exist: {}", path.display()));
+        }
+        let abs = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let abs_str = abs
+            .to_str()
+            .ok_or_else(|| "file path is not valid UTF-8".to_string())?;
+        let ns_path = NSString::from_str(abs_str);
+        urls.push(NSURL::fileURLWithPath(&ns_path));
+    }
 
-    let ns_path = NSString::from_str(abs_str);
-    let url = NSURL::fileURLWithPath(&ns_path);
-    let writing_obj: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*url);
-    let objects = NSArray::from_slice(&[writing_obj]);
+    let refs: Vec<&ProtocolObject<dyn NSPasteboardWriting>> = urls
+        .iter()
+        .map(|u| ProtocolObject::from_ref(&**u))
+        .collect();
+    let objects = NSArray::from_slice(&refs);
 
     let pasteboard = NSPasteboard::generalPasteboard();
     pasteboard.clearContents();
@@ -727,11 +820,109 @@ pub fn copy_file_to_pasteboard(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-pub fn copy_file_to_pasteboard(_path: &Path) -> Result<(), String> {
-    Err("Windows CF_HDROP clipboard copy is stubbed until post-macOS v1".to_string())
+pub fn copy_files_to_pasteboard(paths: &[std::path::PathBuf]) -> Result<(), String> {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GHND};
+    use windows_sys::Win32::UI::Shell::DROPFILES;
+
+    if paths.is_empty() {
+        return Err("no files selected to copy".to_string());
+    }
+
+    let mut utf16_paths: Vec<u16> = Vec::new();
+    for path in paths {
+        if !path.exists() {
+            return Err(format!("file does not exist: {}", path.display()));
+        }
+        let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let cleaned = abs.to_string_lossy();
+        let trimmed = cleaned.strip_prefix(r"\\?\").unwrap_or(&cleaned);
+        utf16_paths.extend(trimmed.encode_utf16());
+        utf16_paths.push(0);
+    }
+    utf16_paths.push(0); // double null terminator
+
+    let header_bytes = std::mem::size_of::<DROPFILES>();
+    let total_bytes = header_bytes + utf16_paths.len() * 2;
+    const CF_HDROP_FORMAT: u32 = 15;
+
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err("OpenClipboard failed".to_string());
+        }
+        let hmem = GlobalAlloc(GHND, total_bytes);
+        if hmem.is_null() {
+            CloseClipboard();
+            return Err("GlobalAlloc failed".to_string());
+        }
+        let ptr = GlobalLock(hmem) as *mut u8;
+        if ptr.is_null() {
+            CloseClipboard();
+            return Err("GlobalLock failed".to_string());
+        }
+        let dropfiles = ptr as *mut DROPFILES;
+        (*dropfiles).pFiles = header_bytes as u32;
+        (*dropfiles).fWide = 1;
+        std::ptr::copy_nonoverlapping(
+            utf16_paths.as_ptr() as *const u8,
+            ptr.add(header_bytes),
+            utf16_paths.len() * 2,
+        );
+        GlobalUnlock(hmem);
+        EmptyClipboard();
+        let set_res = SetClipboardData(CF_HDROP_FORMAT, hmem);
+        CloseClipboard();
+        if set_res.is_null() {
+            return Err("SetClipboardData(CF_HDROP) failed".to_string());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub fn copy_file_to_pasteboard(_path: &Path) -> Result<(), String> {
-    Err("Clipboard file handle copy is not implemented on this OS".to_string())
+pub fn copy_files_to_pasteboard(paths: &[std::path::PathBuf]) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    if paths.is_empty() {
+        return Err("no files selected to copy".to_string());
+    }
+    let mut uri_lines = Vec::with_capacity(paths.len());
+    for path in paths {
+        if !path.exists() {
+            return Err(format!("file does not exist: {}", path.display()));
+        }
+        let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let encoded = abs.to_string_lossy().replace(' ', "%20");
+        uri_lines.push(format!("file://{encoded}"));
+    }
+    let payload = format!("{}\n", uri_lines.join("\n"));
+
+    if let Ok(mut child) = Command::new("wl-copy")
+        .args(["--type", "text/uri-list"])
+        .stdin(Stdio::piped())
+        .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(payload.as_bytes());
+        }
+        if child.wait().is_ok_and(|s| s.success()) {
+            return Ok(());
+        }
+    }
+    if let Ok(mut child) = Command::new("xclip")
+        .args(["-selection", "clipboard", "-t", "text/uri-list"])
+        .stdin(Stdio::piped())
+        .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(payload.as_bytes());
+        }
+        if child.wait().is_ok_and(|s| s.success()) {
+            return Ok(());
+        }
+    }
+    Err("Install wl-copy (Wayland) or xclip (X11) to paste file handles on Linux".to_string())
 }

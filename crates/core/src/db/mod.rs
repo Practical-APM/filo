@@ -601,6 +601,129 @@ impl Database {
         Ok(record)
     }
 
+    /// Return paginated indexed text/OCR chunks for a file (used by MCP `read_file_excerpt` & resources).
+    pub fn read_file_chunks(
+        &self,
+        file_id: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(usize, Vec<(i64, String)>)> {
+        let total: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM chunks WHERE file_id = ?1",
+            params![file_id],
+            |row| row.get(0),
+        )?;
+        let mut stmt = self.conn.prepare(
+            "SELECT chunk_index, content FROM chunks WHERE file_id = ?1 ORDER BY chunk_index ASC LIMIT ?2 OFFSET ?3",
+        )?;
+        let rows = stmt.query_map(
+            params![file_id, limit.clamp(1, 20) as i64, offset as i64],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )?;
+        let chunks = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok((total.max(0) as usize, chunks))
+    }
+
+    /// List matching tabular spreadsheet rows (`entity_type = 'cell'`) inside an indexed spreadsheet.
+    pub fn read_spreadsheet_rows(
+        &self,
+        file_id: &str,
+        filter: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<(String, String)>> {
+        let mut out = Vec::new();
+        let needle = filter.map(|s| s.trim().to_ascii_lowercase());
+        if let Some(q) = needle.as_deref().filter(|s| !s.is_empty()) {
+            let escaped = q
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            let pattern = format!("%{escaped}%");
+            let mut stmt = self.conn.prepare(
+                "SELECT context_meta, searchable_text FROM fts_index
+                 WHERE file_id = ?1 AND entity_type = 'cell' AND LOWER(searchable_text) LIKE ?2 ESCAPE '\\'
+                 LIMIT ?3",
+            )?;
+            let rows = stmt.query_map(
+                params![file_id, pattern, limit.clamp(1, 50) as i64],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )?;
+            for row in rows {
+                out.push(row?);
+            }
+        } else {
+            let mut stmt = self.conn.prepare(
+                "SELECT context_meta, searchable_text FROM fts_index
+                 WHERE file_id = ?1 AND entity_type = 'cell'
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![file_id, limit.clamp(1, 50) as i64], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// List recently modified indexed files with optional extension & folder filters (strictly read-only).
+    pub fn list_recent_files(
+        &self,
+        limit: usize,
+        extension: Option<&str>,
+        folder_contains: Option<&str>,
+    ) -> Result<Vec<FileRecord>> {
+        let mut clauses: Vec<String> = Vec::new();
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(ext) = extension.map(str::trim).filter(|s| !s.is_empty()) {
+            args.push(rusqlite::types::Value::Text(
+                ext.trim_start_matches('.').to_ascii_lowercase(),
+            ));
+            clauses.push(format!("LOWER(extension) = ?{}", args.len()));
+        }
+        if let Some(folder) = folder_contains.map(str::trim).filter(|s| !s.is_empty()) {
+            let escaped = folder
+                .to_ascii_lowercase()
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            args.push(rusqlite::types::Value::Text(format!("%{escaped}%")));
+            clauses.push(format!("LOWER(uri) LIKE ?{} ESCAPE '\\'", args.len()));
+        }
+        args.push(rusqlite::types::Value::Integer(limit.clamp(1, 50) as i64));
+        let where_sql = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", clauses.join(" AND "))
+        };
+        let sql = format!(
+            "SELECT id, source_type, external_id, uri, filename, extension, size_bytes, modified_at, content_hash, local_cache_path
+             FROM files {where_sql}
+             ORDER BY modified_at DESC
+             LIMIT ?{}",
+            args.len()
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), |row| {
+            let st_raw: String = row.get(1)?;
+            Ok(FileRecord {
+                id: row.get(0)?,
+                source_type: parse_source_type(&st_raw),
+                external_id: row.get(2)?,
+                uri: row.get(3)?,
+                filename: row.get(4)?,
+                extension: row.get(5)?,
+                size_bytes: row.get::<_, i64>(6)?.max(0) as u64,
+                modified_at: row.get(7)?,
+                content_hash: row.get(8)?,
+                local_cache_path: row.get(9)?,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
     /// Fetch chunks not yet embedded in `vec_chunks` for Stage 2 background indexing,
     /// unifying file kind, parent folder, humanized filename, and extracted/OCR body text.
     pub fn unembedded_chunks(&self, limit: usize) -> Result<Vec<(i64, String, String)>> {

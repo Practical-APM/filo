@@ -39,7 +39,7 @@ impl PlatformCapabilities for CurrentPlatform {
     }
 
     fn supports_native_drag_out(&self) -> bool {
-        false // Stubbed until post-macOS v1 Windows verification
+        true
     }
 }
 
@@ -54,7 +54,7 @@ impl PlatformCapabilities for CurrentPlatform {
     }
 
     fn supports_native_drag_out(&self) -> bool {
-        false
+        true
     }
 }
 

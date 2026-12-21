@@ -13,7 +13,7 @@ use auth::{open_external_url, OAuthCapabilities};
 use filo_core::db::Database;
 use filo_core::embeddings::EmbeddingEngine;
 use filo_core::entitlements::{Entitlements, LocalReflexStats};
-use filo_core::indexer::{resolve_watch_roots, IndexStatus, IndexerHandle, IndexerOptions};
+use filo_core::indexer::{resolve_watch_roots_scoped, IndexStatus, IndexerHandle, IndexerOptions};
 use filo_core::mcp::McpHttpHandle;
 use filo_core::models::{download_missing_models, models_status, ModelsStatus};
 use filo_core::search::{search_fts, search_hybrid, SearchMode, SearchResult};
@@ -142,18 +142,34 @@ fn ensure_drag_icon_path() -> PathBuf {
     icon_path
 }
 
+fn pdfium_lib_name() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "libpdfium.dylib"
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "pdfium.dll"
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        "libpdfium.so"
+    }
+}
+
 fn resolve_pdfium_dir(app: &AppHandle) -> Option<PathBuf> {
+    let lib_name = pdfium_lib_name();
     if let Ok(res_dir) = app.path().resource_dir() {
         let nested = res_dir.join("resources");
-        if nested.join("libpdfium.dylib").exists() {
+        if nested.join(lib_name).exists() {
             return Some(nested);
         }
-        if res_dir.join("libpdfium.dylib").exists() {
+        if res_dir.join(lib_name).exists() {
             return Some(res_dir);
         }
     }
     let dev_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
-    if dev_dir.join("libpdfium.dylib").exists() {
+    if dev_dir.join(lib_name).exists() {
         return Some(dev_dir);
     }
     None
@@ -256,23 +272,40 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
                 stats.avg_wake_us = ((stats.avg_wake_us * (n - 1)) + elapsed_us) / n;
             }
         }
+        let (onboarding_pending, full_mode, watched) = state
+            .settings
+            .lock()
+            .map(|s| {
+                (
+                    s.needs_onboarding(),
+                    s.folder_access_mode == "full_system",
+                    s.watched_folders.clone(),
+                )
+            })
+            .unwrap_or((true, false, Vec::new()));
         let check_app = app.clone();
         std::thread::spawn(move || {
-            let perms = macos_native::check_permissions(true);
-            let blocked = !perms.full_disk_access && !perms.folders_granted;
+            // Never trigger OS permission popups on wake before onboarding completes or when user
+            // explicitly chose manual folder picking.
+            let should_probe = !onboarding_pending && full_mode;
+            let perms = macos_native::check_permissions(should_probe);
+            let has_manual_folders = !watched.is_empty();
+            let blocked = !onboarding_pending
+                && ((full_mode && !perms.full_disk_access && !perms.folders_granted)
+                    || (!full_mode && !has_manual_folders && !perms.folders_granted));
             let _ = check_app.emit("overlay:folder-access", FolderAccessPayload { blocked });
-            if let Some(st) = check_app.try_state::<DesktopState>() {
-                if blocked {
-                    st.fda_scan_started.store(false, Ordering::Relaxed);
-                } else if !st.fda_scan_started.swap(true, Ordering::Relaxed) {
-                    let watched = st
-                        .settings
-                        .lock()
-                        .map(|s| s.watched_folders.clone())
-                        .unwrap_or_default();
-                    st.indexer
-                        .update_roots(resolve_watch_roots(perms.full_disk_access, &watched));
-                    st.indexer.trigger_rescan();
+            if full_mode && !onboarding_pending {
+                if let Some(st) = check_app.try_state::<DesktopState>() {
+                    if blocked {
+                        st.fda_scan_started.store(false, Ordering::Relaxed);
+                    } else if !st.fda_scan_started.swap(true, Ordering::Relaxed) {
+                        st.indexer.update_roots(resolve_watch_roots_scoped(
+                            perms.full_disk_access,
+                            full_mode,
+                            &watched,
+                        ));
+                        st.indexer.trigger_rescan();
+                    }
                 }
             }
         });
@@ -284,10 +317,22 @@ pub fn toggle_overlay(app: &AppHandle) {
 }
 
 fn open_window_by_label(app: &AppHandle, label: &str) {
+    macos_native::bring_app_to_foreground(app);
     if let Some(win) = app.get_webview_window(label) {
         let _ = win.center();
         let _ = win.show();
         let _ = win.set_focus();
+    }
+}
+
+fn restore_accessory_if_idle(app: &AppHandle) {
+    let any_open = ["onboarding", "preferences"].iter().any(|lbl| {
+        app.get_webview_window(lbl)
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false)
+    });
+    if !any_open {
+        macos_native::restore_accessory_mode(app);
     }
 }
 
@@ -319,8 +364,12 @@ fn record_drop_metric(state: &DesktopState) {
     }
 }
 
-fn current_watch_roots(custom: &[String]) -> Vec<PathBuf> {
-    resolve_watch_roots(macos_native::has_full_disk_access(), custom)
+fn current_watch_roots(folder_access_mode: &str, custom: &[String]) -> Vec<PathBuf> {
+    if folder_access_mode == "full_system" {
+        resolve_watch_roots_scoped(macos_native::has_full_disk_access(), true, custom)
+    } else {
+        resolve_watch_roots_scoped(false, false, custom)
+    }
 }
 
 #[tauri::command]
@@ -719,9 +768,22 @@ fn copy_file_to_clipboard(
     state: State<'_, DesktopState>,
     file_id: String,
 ) -> Result<(), String> {
-    let path =
-        resolve_file_path(&state, &file_id).ok_or_else(|| format!("unknown file id: {file_id}"))?;
-    macos_native::copy_file_to_pasteboard(&path)?;
+    copy_files_to_clipboard(app, state, vec![file_id])
+}
+
+#[tauri::command]
+fn copy_files_to_clipboard(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    file_ids: Vec<String>,
+) -> Result<(), String> {
+    let mut paths = Vec::with_capacity(file_ids.len());
+    for file_id in file_ids {
+        let path = resolve_file_path(&state, &file_id)
+            .ok_or_else(|| format!("unknown file id: {file_id}"))?;
+        paths.push(path);
+    }
+    macos_native::copy_files_to_pasteboard(&paths)?;
     record_drop_metric(&state);
     if let Some(window) = app.get_webview_window("overlay") {
         macos_native::hide_overlay(&app, &window);
@@ -746,18 +808,26 @@ fn get_models_status(state: State<'_, DesktopState>) -> ModelsStatus {
 
 #[tauri::command]
 fn check_permissions(state: State<'_, DesktopState>) -> PermissionStatus {
-    let (probe_folders, custom) = state
+    let (probe_folders, full_mode, onboarding_pending, custom) = state
         .settings
         .lock()
         .map(|s| {
+            let onboarding_pending = s.needs_onboarding();
+            let full_mode = s.folder_access_mode == "full_system";
             (
-                s.folders_authorized || !s.needs_onboarding(),
+                !onboarding_pending && full_mode && s.folders_authorized,
+                full_mode,
+                onboarding_pending,
                 s.watched_folders.clone(),
             )
         })
-        .unwrap_or((false, Vec::new()));
+        .unwrap_or((false, false, true, Vec::new()));
     let perms = macos_native::check_permissions(probe_folders);
-    if perms.full_disk_access && !state.fda_scan_started.swap(true, Ordering::Relaxed) {
+    if !onboarding_pending
+        && full_mode
+        && perms.full_disk_access
+        && !state.fda_scan_started.swap(true, Ordering::Relaxed)
+    {
         if let Ok(mut guard) = state.settings.lock() {
             if !guard.folders_authorized {
                 guard.folders_authorized = true;
@@ -766,7 +836,7 @@ fn check_permissions(state: State<'_, DesktopState>) -> PermissionStatus {
         }
         state
             .indexer
-            .update_roots(resolve_watch_roots(true, &custom));
+            .update_roots(resolve_watch_roots_scoped(true, true, &custom));
     }
     perms
 }
@@ -778,6 +848,7 @@ fn request_full_disk_access(state: State<'_, DesktopState>) -> Result<Permission
             .settings
             .lock()
             .map_err(|_| "settings lock poisoned".to_string())?;
+        settings.folder_access_mode = "full_system".to_string();
         settings.folders_authorized = true;
         settings.save()?;
         settings.watched_folders.clone()
@@ -787,7 +858,7 @@ fn request_full_disk_access(state: State<'_, DesktopState>) -> Result<Permission
         state.fda_scan_started.store(true, Ordering::Relaxed);
         state
             .indexer
-            .update_roots(resolve_watch_roots(true, &custom));
+            .update_roots(resolve_watch_roots_scoped(true, true, &custom));
         return Ok(macos_native::check_permissions(true));
     }
 
@@ -797,18 +868,75 @@ fn request_full_disk_access(state: State<'_, DesktopState>) -> Result<Permission
 
 #[tauri::command]
 fn allow_and_scan_folders(state: State<'_, DesktopState>) -> Result<PermissionStatus, String> {
-    let custom = {
+    let (mode, custom) = {
+        let mut settings = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        settings.folder_access_mode = "manual".to_string();
+        settings.folders_authorized = true;
+        for standard in [
+            dirs::desktop_dir(),
+            dirs::document_dir(),
+            dirs::download_dir(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if standard.exists() {
+                let s = standard.to_string_lossy().to_string();
+                if !settings.watched_folders.contains(&s) {
+                    settings.watched_folders.push(s);
+                }
+            }
+        }
+        settings.save()?;
+        (
+            settings.folder_access_mode.clone(),
+            settings.watched_folders.clone(),
+        )
+    };
+    let perms = macos_native::check_permissions(true);
+    state
+        .indexer
+        .update_roots(current_watch_roots(&mode, &custom));
+    Ok(perms)
+}
+
+#[tauri::command]
+fn add_standard_folder(
+    state: State<'_, DesktopState>,
+    folder: String,
+) -> Result<WatchedFoldersPayload, String> {
+    let target = match folder.to_ascii_lowercase().as_str() {
+        "desktop" => dirs::desktop_dir(),
+        "documents" => dirs::document_dir(),
+        "downloads" => dirs::download_dir(),
+        _ => None,
+    }
+    .ok_or_else(|| format!("Standard folder '{folder}' not found"))?;
+
+    if !target.exists() {
+        return Err(format!("Folder {} does not exist", target.display()));
+    }
+
+    let path_str = target.to_string_lossy().to_string();
+    {
         let mut settings = state
             .settings
             .lock()
             .map_err(|_| "settings lock poisoned".to_string())?;
         settings.folders_authorized = true;
+        if !settings.watched_folders.contains(&path_str) {
+            settings.watched_folders.push(path_str);
+        }
         settings.save()?;
-        settings.watched_folders.clone()
-    };
-    let perms = macos_native::check_permissions(true);
-    state.indexer.update_roots(current_watch_roots(&custom));
-    Ok(perms)
+        state.indexer.update_roots(current_watch_roots(
+            &settings.folder_access_mode,
+            &settings.watched_folders,
+        ));
+    }
+    Ok(get_watched_folders(state))
 }
 
 #[tauri::command]
@@ -956,10 +1084,16 @@ fn update_settings(
         }
     }
 
-    if prev.watched_folders != next.watched_folders {
-        state
-            .indexer
-            .update_roots(current_watch_roots(&next.watched_folders));
+    if prev.watched_folders != next.watched_folders
+        || prev.folder_access_mode != next.folder_access_mode
+    {
+        if next.folder_access_mode == "manual" {
+            state.fda_scan_started.store(false, Ordering::Relaxed);
+        }
+        state.indexer.update_roots(current_watch_roots(
+            &next.folder_access_mode,
+            &next.watched_folders,
+        ));
     }
 
     if prev.deep_doc_reading != next.deep_doc_reading {
@@ -1002,30 +1136,48 @@ fn update_settings(
 
 #[tauri::command]
 fn complete_onboarding(app: AppHandle, state: State<'_, DesktopState>) -> Result<(), String> {
-    if let Ok(mut guard) = state.settings.lock() {
+    let (mode, watched) = {
+        let mut guard = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
         guard.onboarding_completed = true;
         guard.onboarding_version = CURRENT_ONBOARDING_VERSION;
         guard.save()?;
+        (
+            guard.folder_access_mode.clone(),
+            guard.watched_folders.clone(),
+        )
+    };
+    let roots = current_watch_roots(&mode, &watched);
+    if !roots.is_empty() {
+        state.indexer.update_roots(roots);
+        state.indexer.trigger_rescan();
     }
     if let Some(win) = app.get_webview_window("onboarding") {
         let _ = win.hide();
     }
+    restore_accessory_if_idle(&app);
     Ok(())
 }
 
 #[tauri::command]
 fn get_watched_folders(state: State<'_, DesktopState>) -> WatchedFoldersPayload {
-    let custom = state
+    let (mode, custom) = state
         .settings
         .lock()
-        .map(|s| s.watched_folders.clone())
-        .unwrap_or_default();
-    let has_fda = macos_native::has_full_disk_access();
-    let default_roots: Vec<String> = resolve_watch_roots(has_fda, &[])
-        .into_iter()
-        .map(|p| p.to_string_lossy().to_string())
-        .collect();
-    let active_roots: Vec<String> = resolve_watch_roots(has_fda, &custom)
+        .map(|s| (s.folder_access_mode.clone(), s.watched_folders.clone()))
+        .unwrap_or_else(|_| ("manual".to_string(), Vec::new()));
+    let has_fda = mode == "full_system" && macos_native::has_full_disk_access();
+    let default_roots: Vec<String> = if mode == "full_system" {
+        resolve_watch_roots_scoped(has_fda, true, &[])
+            .into_iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let active_roots: Vec<String> = current_watch_roots(&mode, &custom)
         .into_iter()
         .map(|p| p.to_string_lossy().to_string())
         .collect();
@@ -1058,13 +1210,15 @@ async fn pick_watched_folder(
             .settings
             .lock()
             .map_err(|_| "settings lock poisoned".to_string())?;
+        settings.folders_authorized = true;
         if !settings.watched_folders.contains(&path_str) {
             settings.watched_folders.push(path_str);
-            settings.save()?;
-            state
-                .indexer
-                .update_roots(current_watch_roots(&settings.watched_folders));
         }
+        settings.save()?;
+        state.indexer.update_roots(current_watch_roots(
+            &settings.folder_access_mode,
+            &settings.watched_folders,
+        ));
     }
     Ok(get_watched_folders(state))
 }
@@ -1081,9 +1235,10 @@ fn remove_watched_folder(
             .map_err(|_| "settings lock poisoned".to_string())?;
         settings.watched_folders.retain(|p| p != &path);
         settings.save()?;
-        state
-            .indexer
-            .update_roots(current_watch_roots(&settings.watched_folders));
+        state.indexer.update_roots(current_watch_roots(
+            &settings.folder_access_mode,
+            &settings.watched_folders,
+        ));
     }
     Ok(get_watched_folders(state))
 }
@@ -1264,13 +1419,16 @@ struct McpClientStatus {
 }
 
 fn filo_mcp_executable() -> String {
-    let apps_bin = std::path::Path::new("/Applications/Filo.app/Contents/MacOS/filo");
-    if apps_bin.exists() {
-        return apps_bin.to_string_lossy().to_string();
+    #[cfg(target_os = "macos")]
+    {
+        let apps_bin = std::path::Path::new("/Applications/Filo.app/Contents/MacOS/filo");
+        if apps_bin.exists() {
+            return apps_bin.to_string_lossy().to_string();
+        }
     }
     std::env::current_exe()
         .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| "/Applications/Filo.app/Contents/MacOS/filo".to_string())
+        .unwrap_or_else(|_| "filo".to_string())
 }
 
 fn mcp_client_targets() -> Vec<(&'static str, &'static str, &'static str, PathBuf)> {
@@ -1792,9 +1950,17 @@ pub fn run() {
             }
 
             let show_onboarding = initial_settings.needs_onboarding();
-            let has_fda = macos_native::has_full_disk_access();
-            let start_scan_now =
-                has_fda || (!show_onboarding && initial_settings.folders_authorized);
+            let full_mode = initial_settings.folder_access_mode == "full_system";
+            let has_fda = full_mode && macos_native::has_full_disk_access();
+            let start_scan_now = !show_onboarding
+                && (has_fda
+                    || (initial_settings.folders_authorized
+                        && (!initial_settings.watched_folders.is_empty() || full_mode)));
+            let initial_roots = if start_scan_now {
+                resolve_watch_roots_scoped(has_fda, full_mode, &initial_settings.watched_folders)
+            } else {
+                Vec::new()
+            };
 
             let read_db =
                 Database::open(&db_path).map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
@@ -1813,7 +1979,7 @@ pub fn run() {
             let status_app = app.handle().clone();
             let indexer = IndexerHandle::start_with_options(
                 db_path.clone(),
-                resolve_watch_roots(has_fda, &initial_settings.watched_folders),
+                initial_roots,
                 pdfium_dir,
                 Some(Arc::clone(&embedder)),
                 Some(Arc::new(move |st| {
@@ -1968,6 +2134,7 @@ pub fn run() {
             ("onboarding" | "preferences", WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
                 let _ = window.hide();
+                restore_accessory_if_idle(window.app_handle());
             }
             _ => {}
         })
@@ -1982,12 +2149,14 @@ pub fn run() {
             start_drag_out,
             finish_drag_out,
             copy_file_to_clipboard,
+            copy_files_to_clipboard,
             get_index_status,
             trigger_reindex,
             get_models_status,
             check_permissions,
             request_full_disk_access,
             allow_and_scan_folders,
+            add_standard_folder,
             relaunch_app,
             request_microphone_permission,
             request_speech_permission,

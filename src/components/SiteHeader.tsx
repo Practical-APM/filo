@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, ChevronDown } from 'lucide-react'
 import { Wordmark } from './Wordmark'
 
-export type LandingRoute = 'home' | 'roadmap' | 'performance'
+export type LandingRoute = 'home' | 'roadmap' | 'performance' | 'mcp'
 
 export const DMG_DOWNLOAD_PATH = '/downloads/Filo_0.2.0_aarch64.dmg'
 
@@ -11,11 +11,11 @@ interface SiteHeaderProps {
   onNavigate: (route: LandingRoute, hash?: string) => void
 }
 
-const NAV_ITEMS: Array<{ id: LandingRoute | 'mcp'; label: string; route: LandingRoute; hash?: string }> = [
+const NAV_ITEMS: Array<{ id: LandingRoute; label: string; route: LandingRoute }> = [
   { id: 'home', label: 'Overview', route: 'home' },
   { id: 'roadmap', label: 'Roadmap', route: 'roadmap' },
   { id: 'performance', label: 'Performance', route: 'performance' },
-  { id: 'mcp', label: 'Local MCP', route: 'home', hash: '#mcp' },
+  { id: 'mcp', label: 'Local MCP', route: 'mcp' },
 ]
 
 export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
@@ -59,13 +59,13 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
           className="order-3 flex w-full items-center justify-center gap-6 border-t border-[rgba(20,20,19,0.06)] pt-3 sm:order-2 sm:w-auto sm:gap-8 sm:border-t-0 sm:pt-0"
         >
           {NAV_ITEMS.map((item) => {
-            const isActive = item.id !== 'mcp' && activeRoute === item.id
+            const isActive = activeRoute === item.id
             return (
               <button
                 key={item.id}
                 type="button"
                 data-testid={`nav-${item.id}`}
-                onClick={() => onNavigate(item.route, item.hash)}
+                onClick={() => onNavigate(item.route)}
                 className={`relative py-1.5 text-[14px] transition-colors ${
                   isActive
                     ? 'font-semibold text-[#141413]'

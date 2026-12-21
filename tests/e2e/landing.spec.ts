@@ -66,13 +66,20 @@ test.describe('Fi/o Landing Page', () => {
       await expect(chapter).toContainText(item.headline)
     }
 
-    // Redesigned MCP section client switching
+    // Local MCP lives on its own dedicated /mcp route rather than crowding the main landing page
+    await expect(page.getByTestId('landing-mcp-section')).toHaveCount(0)
+    await page.getByTestId('nav-mcp').click()
+    await expect(page.getByTestId('mcp-page')).toBeVisible()
     const mcpSection = page.getByTestId('landing-mcp-section')
     await expect(mcpSection).toBeVisible()
     await page.getByTestId('mcp-tab-claude_code').click()
     await expect(mcpSection).toContainText('claude mcp add filo')
     await page.getByTestId('mcp-tab-antigravity').click()
     await expect(mcpSection).toContainText('mcp_config.json')
+    await expect(page.getByTestId('mcp-tool-card-search_local_files')).toBeVisible()
+    await expect(page.getByTestId('mcp-tool-card-read_file_excerpt')).toBeVisible()
+    await expect(page.getByTestId('mcp-tool-card-read_spreadsheet_rows')).toBeVisible()
+    await expect(page.getByTestId('mcp-tool-card-list_recent_files')).toBeVisible()
 
     // Navigate to Roadmap page & verify interactive flowchart + progress state
     await page.getByTestId('nav-roadmap').click()

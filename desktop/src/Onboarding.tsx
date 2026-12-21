@@ -111,14 +111,28 @@ export function Onboarding() {
 
   const handleToggleFolders = async (enabled: boolean) => {
     if (!enabled) {
-      await updateToggle({ foldersAuthorized: false })
+      await updateToggle({ foldersAuthorized: false, folderAccessMode: 'manual' })
       return
     }
     setPermBusy(true)
-    setSettings((prev) => (prev ? { ...prev, foldersAuthorized: true } : prev))
+    setSettings((prev) =>
+      prev ? { ...prev, foldersAuthorized: true, folderAccessMode: 'full_system' } : prev,
+    )
     try {
       const updated = await invokeIpc<PermissionStatus>('request_full_disk_access')
       setPerms(updated)
+    } finally {
+      setPermBusy(false)
+    }
+  }
+
+  const handleAddStandardFolder = async (folder: 'desktop' | 'documents' | 'downloads') => {
+    setPermBusy(true)
+    try {
+      const payload = await invokeIpc<WatchedFoldersPayload>('add_standard_folder', { folder })
+      setFolders(payload)
+      await updateToggle({ folderAccessMode: 'manual' })
+      void invokeIpc<PermissionStatus>('check_permissions').then(setPerms)
     } finally {
       setPermBusy(false)
     }
@@ -129,7 +143,9 @@ export function Onboarding() {
     try {
       const updated = await invokeIpc<PermissionStatus>('allow_and_scan_folders')
       setPerms(updated)
-      setSettings((prev) => (prev ? { ...prev, foldersAuthorized: true } : prev))
+      setSettings((prev) =>
+        prev ? { ...prev, foldersAuthorized: true, folderAccessMode: 'manual' } : prev,
+      )
     } finally {
       setPermBusy(false)
     }
@@ -240,7 +256,7 @@ export function Onboarding() {
                     <FolderCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#15803D]" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 text-[13.5px] font-medium">
-                        <span>Search Every Folder on Mac</span>
+                        <span>Full System Access (Optional)</span>
                         {perms?.fullDiskAccess ? (
                           <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
                             Full Access
@@ -258,19 +274,18 @@ export function Onboarding() {
                       <p className="mt-0.5 text-[12px] text-[#8C877E]">
                         {perms?.fullDiskAccess
                           ? `${folders?.activeRoots[0] ?? '~/'} · ${indexStatus?.indexedFiles ?? 0} files indexed (skips Library & caches)`
-                          : 'Indexes Desktop, Documents, Downloads & user folders cleanly via Full Disk Access.'}
+                          : 'Off by default. Turn on for whole-system indexing, or pick specific folders below.'}
                       </p>
                     </div>
                   </div>
                   <SliderToggle
                     testId="toggle-folders-permission"
-                    ariaLabel="Search every folder on Mac"
+                    ariaLabel="Full System Access — search every folder on Mac"
                     accent="green"
                     disabled={permBusy}
                     checked={Boolean(
-                      perms?.fullDiskAccess ||
-                        settings?.foldersAuthorized ||
-                        perms?.foldersGranted,
+                      settings?.folderAccessMode === 'full_system' &&
+                        (perms?.fullDiskAccess || settings?.foldersAuthorized || perms?.foldersGranted),
                     )}
                     onChange={(next) => void handleToggleFolders(next)}
                   />
@@ -299,20 +314,34 @@ export function Onboarding() {
                   </div>
                 )}
 
-                <div className="mt-2 flex items-center justify-between">
-                  <span className="text-[11px] text-[#8C877E]">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[rgba(20,20,19,0.05)] pt-2.5">
+                  <span className="text-[11px] font-medium text-[#57534E]">
                     {folders && folders.customRoots.length > 0
-                      ? `${folders.customRoots.length} extra drive/folder added`
-                      : 'Add external drives anytime'}
+                      ? `Manual folders (${folders.customRoots.length} selected)`
+                      : 'Or add specific folders manually:'}
                   </span>
-                  <button
-                    type="button"
-                    data-testid="onboarding-add-folder"
-                    onClick={() => void handleAddFolder()}
-                    className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.12)] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E] hover:text-[#141413]"
-                  >
-                    <FolderPlus className="h-3 w-3" /> Add Folder
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(['desktop', 'documents', 'downloads'] as const).map((std) => (
+                      <button
+                        key={std}
+                        type="button"
+                        data-testid={`onboarding-add-${std}`}
+                        disabled={permBusy}
+                        onClick={() => void handleAddStandardFolder(std)}
+                        className="rounded-full border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-2.5 py-1 text-[11px] font-medium capitalize text-[#141413] hover:bg-[#F3EFEA] disabled:opacity-50"
+                      >
+                        + {std}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      data-testid="onboarding-add-folder"
+                      onClick={() => void handleAddFolder()}
+                      className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.12)] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E] hover:text-[#141413]"
+                    >
+                      <FolderPlus className="h-3 w-3" /> Add Folder
+                    </button>
+                  </div>
                 </div>
               </div>
 

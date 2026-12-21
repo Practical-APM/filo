@@ -97,7 +97,7 @@ const MCP_PRESETS: McpClientPreset[] = [
   },
 ]
 
-export function McpShowcaseSection() {
+export function McpShowcaseSection({ compactTop = false }: { compactTop?: boolean }) {
   const [selectedId, setSelectedId] = useState<McpClientPreset['id']>('claude')
   const [copied, setCopied] = useState(false)
 
@@ -117,7 +117,11 @@ export function McpShowcaseSection() {
     <section
       id="mcp"
       data-testid="landing-mcp-section"
-      className="mx-auto mt-28 max-w-[1220px] border-t border-[rgba(20,20,19,0.08)] pt-20 text-left"
+      className={
+        compactTop
+          ? 'mx-auto mt-14 max-w-[1220px] border-t border-[rgba(20,20,19,0.08)] pt-12 text-left'
+          : 'mx-auto mt-28 max-w-[1220px] border-t border-[rgba(20,20,19,0.08)] pt-20 text-left'
+      }
     >
       <div className="grid items-start gap-12 lg:grid-cols-12">
         <div className="lg:col-span-5">
@@ -150,8 +154,11 @@ export function McpShowcaseSection() {
                   Strictly read-only · zero background network
                 </dt>
                 <dd className="mt-0.5 text-[13.5px] leading-[1.5] text-[#57534E]">
-                  Exposes <code className="font-mono text-[12px]">search_local_files</code> and{' '}
-                  <code className="font-mono text-[12px]">get_file_handle</code>. Never edits or
+                  Exposes <code className="font-mono text-[12px]">search_local_files</code>,{' '}
+                  <code className="font-mono text-[12px]">get_file_handle</code>,{' '}
+                  <code className="font-mono text-[12px]">read_file_excerpt</code>,{' '}
+                  <code className="font-mono text-[12px]">read_spreadsheet_rows</code>, and{' '}
+                  <code className="font-mono text-[12px]">list_recent_files</code>. Never edits or
                   uploads files on its own.
                 </dd>
               </div>
@@ -232,8 +239,11 @@ export function McpShowcaseSection() {
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[rgba(20,20,19,0.07)] pt-4 text-[12.5px] text-[#57534E]">
               <span>
-                Available MCP tools: <code className="font-mono text-[#141413]">search_local_files</code>{' '}
-                · <code className="font-mono text-[#141413]">get_file_handle</code>
+                Tools: <code className="font-mono text-[#141413]">search_local_files</code> ·{' '}
+                <code className="font-mono text-[#141413]">get_file_handle</code> ·{' '}
+                <code className="font-mono text-[#141413]">read_file_excerpt</code> ·{' '}
+                <code className="font-mono text-[#141413]">read_spreadsheet_rows</code> ·{' '}
+                <code className="font-mono text-[#141413]">list_recent_files</code>
               </span>
               <span className="font-mono text-[11.5px] text-[#8C877E]">
                 protocol 2024-11-05 · stdio

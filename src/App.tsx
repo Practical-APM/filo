@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowDownToLine } from 'lucide-react'
-import { McpShowcaseSection } from './components/McpShowcaseSection'
 import { DMG_DOWNLOAD_PATH, SiteHeader, type LandingRoute } from './components/SiteHeader'
 import { VideoShowcase } from './components/VideoShowcase'
 import { Wordmark } from './components/Wordmark'
+import McpPage from './pages/McpPage'
 import PerformancePage from './pages/PerformancePage'
 import RoadmapPage from './pages/RoadmapPage'
 
@@ -13,6 +13,7 @@ function resolveRouteFromLocation(): LandingRoute {
   const hash = window.location.hash.toLowerCase()
   if (path === '/roadmap' || hash === '#roadmap') return 'roadmap'
   if (path === '/performance' || hash === '#performance') return 'performance'
+  if (path === '/mcp' || hash === '#mcp') return 'mcp'
   return 'home'
 }
 
@@ -55,6 +56,8 @@ export function App() {
         <RoadmapPage onGoHomeDownload={() => navigate('home')} />
       ) : route === 'performance' ? (
         <PerformancePage />
+      ) : route === 'mcp' ? (
+        <McpPage onNavigate={navigate} />
       ) : (
         <main className="mx-auto w-full max-w-[1360px] flex-1 px-6 pt-12 pb-24 text-center sm:px-10 sm:pt-16">
           <h1 className="font-editorial mx-auto max-w-[780px] text-[46px] leading-[1.04] font-normal tracking-[-0.025em] text-[#141413] sm:text-[66px]">
@@ -85,8 +88,6 @@ export function App() {
           <div className="mt-10">
             <VideoShowcase />
           </div>
-
-          <McpShowcaseSection />
         </main>
       )}
 
@@ -121,7 +122,7 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => navigate('home', '#mcp')}
+              onClick={() => navigate('mcp')}
               className="transition hover:text-[#141413]"
             >
               Local MCP

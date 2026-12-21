@@ -1463,6 +1463,7 @@ dependencies = [
  "tokenizers",
  "uuid",
  "walkdir",
+ "windows 0.62.2",
  "zerocopy",
  "zip 4.6.1",
 ]
@@ -1493,6 +1494,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

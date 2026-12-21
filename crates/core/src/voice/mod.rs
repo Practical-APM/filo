@@ -2069,10 +2069,17 @@ fn device_display_name(device: &cpal::Device) -> String {
 fn looks_like_builtin_wideband(name: &str, sample_rate: u32) -> bool {
     let lower = name.to_ascii_lowercase();
     sample_rate >= 44_100
+        && !lower.contains("hands-free")
+        && !lower.contains("ag audio")
+        && !lower.contains("headset")
         && (lower.contains("macbook")
             || lower.contains("built-in")
             || lower.contains("internal")
-            || lower.contains("studio display"))
+            || lower.contains("studio display")
+            || lower.contains("microphone array")
+            || lower.contains("realtek")
+            || lower.contains("pipewire")
+            || lower.contains("pulse"))
 }
 
 /// Enumerate available microphone input devices for Settings UI and diagnostics.
@@ -2091,7 +2098,10 @@ pub fn list_audio_input_devices() -> Vec<AudioInputDeviceInfo> {
         let sample_rate = cfg.sample_rate();
         let channels = cfg.channels();
         let is_default = default_name.as_deref() == Some(name.as_str());
-        let is_bluetooth_hfp = sample_rate <= 16_000;
+        let lower_name = name.to_ascii_lowercase();
+        let is_bluetooth_hfp = sample_rate <= 16_000
+            || lower_name.contains("hands-free")
+            || lower_name.contains("ag audio");
         out.push(AudioInputDeviceInfo {
             name,
             sample_rate,

@@ -142,8 +142,80 @@ pub fn recognize_image_bytes(bytes: &[u8]) -> Result<String> {
     })
 }
 
-/// Non-macOS compile stub preserving crate buildability on Windows/Linux CI.
-#[cfg(not(target_os = "macos"))]
+/// Windows 10/11 native zero-download WinRT OCR (`Windows.Media.Ocr.OcrEngine`).
+#[cfg(target_os = "windows")]
+pub fn recognize_image_bytes(bytes: &[u8]) -> Result<String> {
+    use windows::Graphics::Imaging::{BitmapDecoder, BitmapPixelFormat};
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Security::Cryptography::CryptographicBuffer;
+    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+
+    if bytes.len() < MIN_OCR_IMAGE_BYTES {
+        return Ok(String::new());
+    }
+
+    let run = || -> windows::core::Result<String> {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let writer = DataWriter::CreateDataWriter(&stream)?;
+        let ibuf = CryptographicBuffer::CreateFromByteArray(bytes)?;
+        writer.WriteBuffer(&ibuf)?;
+        writer.StoreAsync()?.get()?;
+        writer.FlushAsync()?.get()?;
+        stream.Seek(0)?;
+
+        let decoder = BitmapDecoder::CreateAsync(&stream)?.get()?;
+        let bitmap = decoder
+            .GetSoftwareBitmapTransformedAsync(
+                BitmapPixelFormat::Bgra8,
+                windows::Graphics::Imaging::BitmapAlphaMode::Premultiplied,
+                &windows::Graphics::Imaging::BitmapTransform::new()?,
+                windows::Graphics::Imaging::ExifOrientationMode::RespectExifOrientation,
+                windows::Graphics::Imaging::ColorManagementMode::ColorManageToSRgb,
+            )?
+            .get()?;
+
+        let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
+        let result = engine.RecognizeAsync(&bitmap)?.get()?;
+        Ok(result.Text()?.to_string())
+    };
+
+    Ok(run().unwrap_or_default())
+}
+
+/// Linux native zero-extra-download OCR via system `tesseract` when installed (`tesseract-ocr`).
+#[cfg(target_os = "linux")]
+pub fn recognize_image_bytes(bytes: &[u8]) -> Result<String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    if bytes.len() < MIN_OCR_IMAGE_BYTES {
+        return Ok(String::new());
+    }
+
+    let Ok(mut child) = Command::new("tesseract")
+        .args(["stdin", "stdout", "--psm", "6"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return Ok(String::new());
+    };
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(bytes);
+    }
+    let Ok(output) = child.wait_with_output() else {
+        return Ok(String::new());
+    };
+    if !output.status.success() {
+        return Ok(String::new());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Fallback compile stub on unsupported Unix targets.
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub fn recognize_image_bytes(_bytes: &[u8]) -> Result<String> {
     Ok(String::new())
 }

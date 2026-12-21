@@ -116,17 +116,16 @@ pub fn is_ignored_component(name: &str) -> bool {
             .any(|suffix| lower.ends_with(suffix))
 }
 
-/// Returns `true` for OS/application internals directly under the Home folder (`~/Library`, `~/Applications`).
+/// Returns `true` for OS internals and TCC media containers (`~/Library`, `~/Applications`,
+/// `~/Music`, `~/Movies`, `~/Pictures`) so scanning Home never triggers unwanted Apple Music
+/// or Photos Library privacy prompts.
 pub fn is_ignored_path(path: &Path, home_dir: Option<&Path>) -> bool {
     if let Some(home) = home_dir {
-        let user_library = home.join("Library");
-        let user_apps = home.join("Applications");
-        if path == user_library
-            || path.starts_with(&user_library)
-            || path == user_apps
-            || path.starts_with(&user_apps)
-        {
-            return true;
+        for protected in ["Library", "Applications", "Music", "Movies", "Pictures"] {
+            let root = home.join(protected);
+            if path == root || path.starts_with(&root) {
+                return true;
+            }
         }
     }
     false
@@ -164,14 +163,20 @@ pub fn default_watch_roots() -> Vec<PathBuf> {
 }
 
 /// Resolve watch roots cleanly: entire Home (`~/`) when `full_home` is enabled, otherwise
-/// fallback folders, merged with custom directories while avoiding duplicate nested roots.
-pub fn resolve_watch_roots(full_home: bool, custom: &[String]) -> Vec<PathBuf> {
+/// optional standard folders (`Desktop`/`Documents`/`Downloads`) merged with user-selected folders.
+pub fn resolve_watch_roots_scoped(
+    full_home: bool,
+    include_standard_folders: bool,
+    custom: &[String],
+) -> Vec<PathBuf> {
     let mut roots = if full_home {
         home_watch_root()
             .map(|h| vec![h])
             .unwrap_or_else(default_watch_roots)
-    } else {
+    } else if include_standard_folders {
         default_watch_roots()
+    } else {
+        Vec::new()
     };
 
     for raw in custom {
@@ -184,6 +189,12 @@ pub fn resolve_watch_roots(full_home: bool, custom: &[String]) -> Vec<PathBuf> {
         }
     }
     roots
+}
+
+/// Resolve watch roots cleanly: entire Home (`~/`) when `full_home` is enabled, otherwise
+/// fallback folders, merged with custom directories while avoiding duplicate nested roots.
+pub fn resolve_watch_roots(full_home: bool, custom: &[String]) -> Vec<PathBuf> {
+    resolve_watch_roots_scoped(full_home, true, custom)
 }
 
 /// Merge default roots with user-selected custom directories, deduplicated cleanly.
@@ -1005,5 +1016,31 @@ mod tests {
             .expect("prune deleted");
         assert_eq!(pruned_after, 1);
         assert_eq!(db.stats().unwrap().0, 0);
+    }
+
+    #[test]
+    fn ignores_apple_music_and_photos_tcc_containers() {
+        let home = Path::new("/Users/example");
+        assert!(is_ignored_path(
+            &home.join("Music/Media.musiclibrary"),
+            Some(home)
+        ));
+        assert!(is_ignored_path(&home.join("Music"), Some(home)));
+        assert!(is_ignored_path(&home.join("Movies"), Some(home)));
+        assert!(is_ignored_path(
+            &home.join("Pictures/Photos Library.photoslibrary"),
+            Some(home)
+        ));
+        assert!(!is_ignored_path(
+            &home.join("Documents/Contract.pdf"),
+            Some(home)
+        ));
+        assert!(!is_ignored_path(
+            &home.join("Downloads/Invoice.xlsx"),
+            Some(home)
+        ));
+
+        let scoped_empty = resolve_watch_roots_scoped(false, false, &[]);
+        assert!(scoped_empty.is_empty());
     }
 }

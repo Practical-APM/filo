@@ -886,19 +886,24 @@ fn merge_constraint_candidates(
                 });
         }
     }
-    if let Ok(meta_hits) = collect_metadata_candidates(conn, intent, 25) {
-        for (idx, hit) in meta_hits.into_iter().enumerate() {
-            merged
-                .entry(hit.file_id.clone())
-                .or_insert(RankedCandidate {
-                    result: hit,
-                    fts_rank: Some(40 + idx),
-                    vec_rank: None,
-                    vec_cos: None,
-                    filename_match: false,
-                    exact_cell_match: false,
-                    phonetic_rescue: false,
-                });
+    // Only backfill broad metadata hits when the user gave no topic words (pure date/type query).
+    // When a specific topic like `"unicorn report pdf"` matched zero text/filenames, return empty
+    // ("No results found") instead of dumping unrelated recent PDFs.
+    if topic_query.trim().is_empty() {
+        if let Ok(meta_hits) = collect_metadata_candidates(conn, intent, 25) {
+            for (idx, hit) in meta_hits.into_iter().enumerate() {
+                merged
+                    .entry(hit.file_id.clone())
+                    .or_insert(RankedCandidate {
+                        result: hit,
+                        fts_rank: Some(40 + idx),
+                        vec_rank: None,
+                        vec_cos: None,
+                        filename_match: false,
+                        exact_cell_match: false,
+                        phonetic_rescue: false,
+                    });
+            }
         }
     }
 }
@@ -1483,7 +1488,7 @@ pub fn search_vec_with_tokens(
         let (chunk_id, file_id, distance) = row?;
         // Exact cosine similarity on L2-normalized vectors: cos = 1 - d^2 / 2
         let cos = (1.0 - 0.5 * distance * distance).clamp(-1.0, 1.0);
-        if cos < 0.48 {
+        if cos < 0.55 {
             continue;
         }
         per_file
@@ -1652,6 +1657,22 @@ pub fn search_hybrid_at(
 
     let mut results: Vec<SearchResult> = merged
         .into_values()
+        .filter(|cand| {
+            // Keep all keyword, exact cell, filename, phonetic, or constraint-matched candidates.
+            if cand.fts_rank.is_some()
+                || cand.filename_match
+                || cand.exact_cell_match
+                || cand.phonetic_rescue
+            {
+                return true;
+            }
+            // For pure vector hits with zero keyword/FTS overlap, require confident semantic similarity
+            // so nonsensical or missing-file queries cleanly show "No results found".
+            let cos = cand.vec_cos.unwrap_or(0.0);
+            let token_cov =
+                query_token_coverage(&lowered, &cand.result.filename, &cand.result.snippet);
+            cos >= 0.60 || (cos >= 0.55 && token_cov > 0.0)
+        })
         .map(|mut cand| {
             let base_rrf = compute_rrf_score(
                 cand.fts_rank,
@@ -2230,6 +2251,72 @@ mod tests {
             Some("Ledger Flight 1-30.09.2026 - New.xlsx"),
             "expected Ledger Flight xlsx at Top-1, got {:?}",
             hits
+        );
+    }
+
+    #[test]
+    fn unrelated_query_returns_empty_instead_of_unrelated_files() {
+        let mut db = Database::open_in_memory().expect("open db");
+        let now = 1_797_700_000_i64;
+        for (idx, (name, ext, body)) in [
+            (
+                "Annual_Report.pdf",
+                "pdf",
+                "FY2026 revenue projection and operating margin",
+            ),
+            ("Northwind_Invoice.pdf", "pdf", "Invoice 8849 due net 30"),
+            ("Quarterly_Budget.xlsx", "xlsx", "Marketing travel spend Q3"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            db.upsert_indexed_file(
+                &FileMetadata {
+                    source_type: SourceType::Local,
+                    external_id: None,
+                    uri: format!("/Users/sakar/Downloads/{name}"),
+                    filename: (*name).to_string(),
+                    extension: (*ext).to_string(),
+                    size_bytes: 1024,
+                    modified_at: now - idx as i64 * 100,
+                    content_hash: Some(format!("h_{idx}")),
+                    local_cache_path: None,
+                },
+                &ParsedDocument {
+                    chunks: vec![(*body).to_string()],
+                    tabular_cells: vec![],
+                    warnings: vec![],
+                },
+            )
+            .unwrap();
+        }
+
+        let no_hits_plain = search_hybrid(
+            db.conn(),
+            "purple dinosaur trampoline recipe",
+            SearchMode::Hybrid,
+            None,
+            3,
+        )
+        .expect("hybrid search");
+        assert!(
+            no_hits_plain.is_empty(),
+            "expected 0 hits, got {:?}",
+            no_hits_plain
+        );
+
+        let no_hits_with_ext = search_hybrid(
+            db.conn(),
+            "unicorn spaceship pdf",
+            SearchMode::Hybrid,
+            None,
+            3,
+        )
+        .expect("hybrid ext search");
+        assert!(
+            no_hits_with_ext.is_empty(),
+            "unmatched topic + pdf filter must return 0 hits instead of arbitrary pdfs, got {:?}",
+            no_hits_with_ext
         );
     }
 }

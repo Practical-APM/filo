@@ -129,6 +129,9 @@ function CellMatchSnippet({ snippet }: { snippet: string }) {
 export function App() {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchResult[]>([])
+  const [allMatchedHits, setAllMatchedHits] = useState<SearchResult[]>([])
+  const [stagedFiles, setStagedFiles] = useState<SearchResult[]>([])
+  const [isSearching, setIsSearching] = useState(false)
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [voiceState, setVoiceState] = useState<'idle' | 'starting' | 'listening' | 'processing'>('idle')
   const [voiceLevel, setVoiceLevel] = useState(0.2)
@@ -171,7 +174,17 @@ export function App() {
   // Measure on commit frame + ResizeObserver so window height never lags or clips rows.
   useLayoutEffect(() => {
     syncOverlaySize()
-  }, [syncOverlaySize, results.length, query, voiceState, voiceNotice, indexStatus?.isIndexing, folderAccessBlocked])
+  }, [
+    syncOverlaySize,
+    results.length,
+    stagedFiles.length,
+    isSearching,
+    query,
+    voiceState,
+    voiceNotice,
+    indexStatus?.isIndexing,
+    folderAccessBlocked,
+  ])
 
   useEffect(() => {
     const el = containerRef.current
@@ -189,24 +202,33 @@ export function App() {
 
   const runSearch = useCallback(async (q: string) => {
     latestQueryRef.current = q
+    setIsSearching(true)
     try {
       const hits = await invokeIpc<SearchResult[]>('search_files', {
         query: q,
         mode: 'hybrid',
-        limit: 3,
+        limit: 12,
       })
       if (latestQueryRef.current !== q) return
+      setAllMatchedHits(hits)
       setResults(hits.slice(0, 3))
       setSelectedIndex(0)
     } catch {
+      setAllMatchedHits([])
       setResults([])
+    } finally {
+      if (latestQueryRef.current === q) {
+        setIsSearching(false)
+      }
     }
   }, [])
 
   useEffect(() => {
     if (query.trim().length === 0) {
       latestQueryRef.current = query
+      setAllMatchedHits([])
       setResults([])
+      setIsSearching(false)
       setSelectedIndex(0)
       return
     }
@@ -277,7 +299,8 @@ export function App() {
 
     const unlistenRefined = listenIpc<RefinedPayload>('search:refined', (event) => {
       if (event.payload.query === latestQueryRef.current) {
-        setResults(event.payload.results)
+        setAllMatchedHits(event.payload.results)
+        setResults(event.payload.results.slice(0, 3))
       }
     })
 
@@ -313,6 +336,7 @@ export function App() {
     const unlistenHidden = listenIpc('overlay:hidden', () => {
       setVoiceState('idle')
       setVoiceLevel(0.2)
+      setStagedFiles([])
     })
 
     const unlistenFolderAccess = listenIpc<{ blocked: boolean }>('overlay:folder-access', (event) => {
@@ -333,30 +357,85 @@ export function App() {
     }
   }, [runSearch, startVoice])
 
-  const handleCopyAndDismiss = useCallback(async (file: SearchResult) => {
-    setCopiedId(file.fileId)
-    window.setTimeout(async () => {
-      try {
-        await invokeIpc('copy_file_to_clipboard', { fileId: file.fileId })
-      } catch {
-        await invokeIpc('dismiss_overlay')
-      } finally {
-        setCopiedId(null)
-      }
-    }, 150)
+  const toggleStageFile = useCallback((file: SearchResult) => {
+    setStagedFiles((prev) => {
+      const exists = prev.some((f) => f.fileId === file.fileId)
+      return exists ? prev.filter((f) => f.fileId !== file.fileId) : [...prev, file]
+    })
   }, [])
+
+  const selectAllMatched = useCallback(() => {
+    const pool = allMatchedHits.length > 0 ? allMatchedHits : results
+    if (pool.length === 0) return
+    setStagedFiles((prev) => {
+      const next = [...prev]
+      for (const hit of pool) {
+        if (!next.some((f) => f.fileId === hit.fileId)) {
+          next.push(hit)
+        }
+      }
+      return next
+    })
+  }, [allMatchedHits, results])
+
+  const handleCopyAndDismiss = useCallback(
+    async (file: SearchResult) => {
+      const batch =
+        stagedFiles.length > 0
+          ? stagedFiles.some((f) => f.fileId === file.fileId)
+            ? stagedFiles
+            : [...stagedFiles, file]
+          : [file]
+      setCopiedId(file.fileId)
+      window.setTimeout(async () => {
+        try {
+          if (batch.length > 1) {
+            await invokeIpc('copy_files_to_clipboard', {
+              fileIds: batch.map((f) => f.fileId),
+            })
+          } else {
+            await invokeIpc('copy_file_to_clipboard', { fileId: batch[0].fileId })
+          }
+          setStagedFiles([])
+        } catch {
+          await invokeIpc('dismiss_overlay')
+        } finally {
+          setCopiedId(null)
+        }
+      }, 150)
+    },
+    [stagedFiles],
+  )
+
+  const handleCopyStagedAndDismiss = useCallback(async () => {
+    if (stagedFiles.length === 0) return
+    setCopiedId(stagedFiles[0].fileId)
+    try {
+      await invokeIpc('copy_files_to_clipboard', {
+        fileIds: stagedFiles.map((f) => f.fileId),
+      })
+      setStagedFiles([])
+    } catch {
+      await invokeIpc('dismiss_overlay')
+    } finally {
+      setCopiedId(null)
+    }
+  }, [stagedFiles])
 
   const launchNativeDragSync = useCallback(
     (file: SearchResult) => {
+      const isFileStaged = stagedFiles.some((f) => f.fileId === file.fileId)
+      const items = isFileStaged && stagedFiles.length > 0 ? stagedFiles.map((f) => f.uri) : [file.uri]
       setDraggingId(file.fileId)
       void invokeIpc('set_dragging', { dragging: true, dismiss: false })
       void startNativeDrag(
         {
-          item: [file.uri],
+          item: items,
           icon: dragIconPath,
         },
         () => {
           setFadingOut(true)
+          setStagedFiles([])
           window.setTimeout(() => {
             void invokeIpc('set_dragging', { dragging: false, dismiss: true })
           }, 100)
@@ -366,7 +445,7 @@ export function App() {
         void invokeIpc('set_dragging', { dragging: false, dismiss: false })
       })
     },
-    [dragIconPath],
+    [dragIconPath, stagedFiles],
   )
 
   useEffect(() => {
@@ -468,9 +547,17 @@ export function App() {
       }
       return
     }
+    if (e.key === 'a' && (e.metaKey || e.ctrlKey) && e.shiftKey && results.length > 0) {
+      e.preventDefault()
+      selectAllMatched()
+      return
+    }
     if (e.key === 'Enter' && results[selectedIndex]) {
       e.preventDefault()
       void handleCopyAndDismiss(results[selectedIndex])
+    } else if (e.key === 'Enter' && stagedFiles.length > 0) {
+      e.preventDefault()
+      void handleCopyStagedAndDismiss()
     }
   }
 
@@ -484,7 +571,7 @@ export function App() {
     }
   }
 
-  const showEmptyRow = results.length === 0 && query.trim().length > 0
+  const showEmptyRow = !isSearching && results.length === 0 && query.trim().length > 0
 
   return (
     <main
@@ -559,19 +646,22 @@ export function App() {
       </div>
 
       {showEmptyRow && (
-        <div className="flex h-[54px] items-center justify-between border-t border-[rgba(20,20,19,0.07)] px-5 text-[13px] text-[#57534E]">
-          <span>No matching files for &ldquo;{query.trim()}&rdquo;</span>
+        <div
+          data-testid="overlay-no-results"
+          className="flex h-[54px] items-center justify-between border-t border-[rgba(20,20,19,0.07)] px-5 text-[13px] text-[#57534E]"
+        >
+          <span>No results found for &ldquo;{query.trim()}&rdquo;</span>
           <button
             type="button"
             onClick={() => void invokeIpc('open_preferences_window')}
             className="text-[12px] text-[#1D4ED8] hover:underline"
           >
-            Add indexed folder
+            Check folders
           </button>
         </div>
       )}
 
-      {/* Results List (capped cleanly at 3 rows with highlighted inline snippet preview) */}
+      {/* Results List (capped cleanly at 3 rows with seamless multi-file check selection) */}
       {results.length > 0 && (
         <div
           data-testid="overlay-results-list"
@@ -579,6 +669,7 @@ export function App() {
         >
           {results.slice(0, 3).map((item, idx) => {
             const isSelected = idx === selectedIndex
+            const isStaged = stagedFiles.some((f) => f.fileId === item.fileId)
             const isDragging = draggingId === item.fileId
             const isCopied = copiedId === item.fileId
             const isCellMatch = item.matchType === 'cell'
@@ -592,6 +683,11 @@ export function App() {
                 data-testid={`overlay-result-row-${idx}`}
                 onMouseDown={(e) => {
                   if (e.button !== 0) return
+                  if (e.metaKey || e.ctrlKey) {
+                    e.preventDefault()
+                    toggleStageFile(item)
+                    return
+                  }
                   setSelectedIndex(idx)
                   dragStartRef.current = { x: e.clientX, y: e.clientY, file: item }
                   dragDispatchedRef.current = false
@@ -601,13 +697,35 @@ export function App() {
                 className={`group flex min-h-[56px] cursor-grab items-center justify-between gap-3 rounded-[10px] border px-3 py-2 transition-colors duration-100 active:cursor-grabbing ${
                   isDragging ? 'opacity-65' : ''
                 } ${
-                  isSelected
-                    ? 'border-[rgba(20,20,19,0.12)] bg-white shadow-[0_2px_8px_rgba(20,20,19,0.04)]'
-                    : 'border-transparent hover:bg-white/65'
+                  isStaged
+                    ? 'border-[#1D4ED8]/35 bg-[#EFF6FF]/65 shadow-[0_2px_8px_rgba(29,78,216,0.06)]'
+                    : isSelected
+                      ? 'border-[rgba(20,20,19,0.12)] bg-white shadow-[0_2px_8px_rgba(20,20,19,0.04)]'
+                      : 'border-transparent hover:bg-white/65'
                 }`}
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <FileIcon extension={item.extension} />
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid={`overlay-select-toggle-${idx}`}
+                    aria-label={isStaged ? `Unselect ${item.filename}` : `Select ${item.filename}`}
+                    aria-pressed={isStaged}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      toggleStageFile(item)
+                      inputRef.current?.focus()
+                    }}
+                    className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] transition ${
+                      isStaged
+                        ? 'bg-[#1D4ED8] text-white'
+                        : 'hover:ring-2 hover:ring-[#1D4ED8]/35'
+                    }`}
+                    title="Click to select multiple files across searches"
+                  >
+                    {isStaged ? <Check className="h-4 w-4" /> : <FileIcon extension={item.extension} />}
+                  </button>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="truncate text-[14px] font-medium text-[#141413]">
@@ -670,6 +788,70 @@ export function App() {
               </div>
             )
           })}
+        </div>
+      )}
+
+      {/* Multi-File Selection Basket (appears cleanly when files are staged or bulk matches exist) */}
+      {(stagedFiles.length > 0 || allMatchedHits.length > 1) && (
+        <div
+          data-testid="overlay-selection-bar"
+          className="flex h-[36px] items-center justify-between gap-3 border-t border-[rgba(20,20,19,0.07)] bg-[#FAF8F5] px-4 text-[12px]"
+        >
+          {stagedFiles.length > 0 ? (
+            <>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="inline-flex h-5 items-center rounded-full bg-[#1D4ED8] px-2 text-[11px] font-medium text-white">
+                  {stagedFiles.length} selected
+                </span>
+                <span className="truncate text-[#57534E]">
+                  {stagedFiles.map((f) => f.filename).join(', ')}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <span
+                  data-testid="overlay-drag-staged"
+                  onMouseDown={(e) => {
+                    if (e.button !== 0 || stagedFiles.length === 0) return
+                    dragStartRef.current = { x: e.clientX, y: e.clientY, file: stagedFiles[0] }
+                    dragDispatchedRef.current = false
+                  }}
+                  className="cursor-grab rounded-full border border-[#1D4ED8]/35 bg-[#EFF6FF] px-2.5 py-0.5 font-medium text-[#1D4ED8] active:cursor-grabbing"
+                >
+                  Drag {stagedFiles.length}
+                </span>
+                <button
+                  type="button"
+                  data-testid="overlay-copy-staged"
+                  onClick={() => void handleCopyStagedAndDismiss()}
+                  className="rounded-full bg-[#141413] px-2.5 py-0.5 font-medium text-[#FAF8F5] hover:bg-[#141413]/90"
+                >
+                  Copy {stagedFiles.length}
+                </button>
+                <button
+                  type="button"
+                  data-testid="overlay-clear-staged"
+                  onClick={() => setStagedFiles([])}
+                  className="text-[#8C877E] hover:text-[#141413]"
+                >
+                  Clear
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <span className="text-[#8C877E]">
+                Click file icons to pick across searches · {allMatchedHits.length} matching
+              </span>
+              <button
+                type="button"
+                data-testid="overlay-select-all"
+                onClick={selectAllMatched}
+                className="shrink-0 rounded-full border border-[rgba(20,20,19,0.12)] bg-white px-2.5 py-0.5 font-medium text-[#141413] hover:border-[rgba(20,20,19,0.28)]"
+              >
+                Select all ({allMatchedHits.length})
+              </button>
+            </>
+          )}
         </div>
       )}
 
