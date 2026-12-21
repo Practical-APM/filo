@@ -81,7 +81,7 @@ export function App() {
               Download
             </a>
             <span className="text-[12.5px] text-[#8C877E]">
-              Apple Silicon · Strictly read-only · Zero cloud uploads
+              Apple Silicon · Single &amp; multi-file drop · Folder access by your choice
             </span>
           </div>
 

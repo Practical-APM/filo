@@ -18,42 +18,42 @@ const BENCHMARK_ROWS: BenchmarkRow[] = [
   },
   {
     area: 'App download size',
-    currentResult: '20.1 MB download · 48 MB app',
+    currentResult: '22.0 MB download · 39 MB binary',
     northStar: 'Under 200 MB total',
     status: 'Beats Goal',
     whyItMatters: 'Downloads in seconds and stays light on your storage.',
   },
   {
     area: 'Keyword & spreadsheet search',
-    currentResult: '0.31 ms typical',
+    currentResult: '0.41 ms typical',
     northStar: 'Under 2 ms',
     status: 'Beats Goal',
     whyItMatters: 'Results appear instantly—even for one cell inside a 60,000-row sheet.',
   },
   {
     area: 'Typo forgiveness',
-    currentResult: '3.11 ms · 100% recall',
+    currentResult: '3.14 ms · 100% recall',
     northStar: 'Under 5 ms · 100%',
     status: 'Beats Goal',
     whyItMatters: 'Still finds the exact file even when you misspell the name.',
   },
   {
     area: 'Natural date & type queries',
-    currentResult: '0.12 ms · 100% Top-1',
+    currentResult: '0.13 ms · 100% Top-1',
     northStar: 'Under 2 ms · 100%',
     status: 'Beats Goal',
     whyItMatters: 'Ask "invoice from last Tuesday" and get the right file first.',
   },
   {
     area: 'Searching by meaning',
-    currentResult: '22.39 ms warm · 100% Top-1',
+    currentResult: '22.49 ms warm · 100% Top-1',
     northStar: 'Under 20 ms warm',
     status: 'On Target',
     whyItMatters: 'Finds what you meant even when you forgot the filename.',
   },
   {
     area: 'Reading text in images & scans',
-    currentResult: '282 ms per scanned page',
+    currentResult: '293 ms per scanned page',
     northStar: 'Under 500 ms per page',
     status: 'On Target',
     whyItMatters: 'Makes receipts and screenshots searchable with zero extra downloads.',
@@ -99,7 +99,7 @@ export default function PerformancePage() {
             <span className="text-[12px] font-semibold">Speed</span>
           </div>
           <p className="mt-2 text-[14.5px] leading-[1.55] text-[#141413]">
-            <strong>0.3 ms</strong> file lookup. <strong>0.13 s</strong> warm voice response.
+            <strong>0.4 ms</strong> file lookup. <strong>0.13 s</strong> warm voice response.
           </p>
         </div>
 

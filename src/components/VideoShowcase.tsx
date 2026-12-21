@@ -16,7 +16,7 @@ const WORKFLOW_CASES: WorkflowCaseSpec[] = [
     contextLabel: 'Emails',
     headline: 'Attach any file without leaving your draft.',
     followUp:
-      'Stop hunting through Downloads while someone waits on your reply. Press a key, type a single word, and drop the document straight into your email.',
+      'Stop hunting through Downloads while someone waits on your reply. Select one contract—or stage several files across folders—and drop them straight into your email.',
     shortcutNote: 'Press Option + Space anywhere',
   },
   {
@@ -40,7 +40,7 @@ const WORKFLOW_CASES: WorkflowCaseSpec[] = [
     contextLabel: 'AI Tools & Notes',
     headline: 'Hand your AI the right file from memory.',
     followUp:
-      'Describe what you remember in plain English—or let your editor fetch exact local files automatically without uploading anything to the cloud.',
+      'Describe what you remember in plain English—or connect our 5-tool Local MCP so your AI coworker reads spreadsheet rows and excerpts without uploading anything.',
     shortcutNote: 'Runs cleanly over local MCP',
   },
 ]

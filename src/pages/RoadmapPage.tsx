@@ -56,10 +56,10 @@ const ROADMAP_PHASES: RoadmapPhase[] = [
       'Find the exact file in a split second by typing, speaking naturally, or describing what you remember.',
     goal: 'Beat digging through folders or trying to remember exact filenames.',
     capabilities: [
-      'Finds exact filenames, typos, and single numbers hidden inside large spreadsheets instantly.',
-      'Understands everyday questions like "invoice from last Tuesday" or "screenshots from yesterday."',
-      'Works by voice even in busy or noisy rooms without sending audio to the cloud.',
-      'Lets you preview the matching line and drag the file straight into emails, chats, or AI tools.',
+      'Finds exact filenames, typos, and single numbers hidden inside large spreadsheets in under 1 ms.',
+      'Select single files or build a multi-file batch across different searches, then drag or copy them together.',
+      'Understands everyday questions like "invoice from last Tuesday" or "screenshots from yesterday" offline—even in noisy rooms.',
+      'Lets you choose Manual Folders or opt-in Full System Access, and exposes 5 read-only tools over Local MCP.',
     ],
     outcome: 'Locate and drop the right file into your work in under three seconds.',
   },
@@ -169,7 +169,7 @@ export default function RoadmapPage({
           </div>
           <div className="flex items-center gap-2 text-[#57534E]">
             <Clock className="h-4 w-4 text-[#8C877E]" />
-            <span>Up next: Direct App Handoff &amp; Windows</span>
+            <span>Up next: Direct App Handoff (Phase 3 Discovery) &amp; Signed Windows/Linux Releases</span>
           </div>
         </div>
       </div>
@@ -392,11 +392,12 @@ export default function RoadmapPage({
         <div className="max-w-[680px]">
           <div className="flex items-center gap-2 text-[#141413]">
             <Laptop className="h-4.5 w-4.5" />
-            <h3 className="text-[17px] font-semibold">Coming to Windows &amp; Linux</h3>
+            <h3 className="text-[17px] font-semibold">Windows &amp; Linux Engine Parity Wired</h3>
           </div>
           <p className="mt-1.5 text-[14.5px] leading-[1.6] text-[#57534E]">
-            Next up alongside Phase 3: bringing the exact same fast, private, offline experience to
-            Windows and Linux users—same speed, same tiny memory footprint.
+            Native WinRT OCR &amp; CF_HDROP multi-file paste on Windows plus Tesseract OCR &amp;
+            wl-copy/xclip on Linux are built into the engine—signed Windows and Linux installers
+            are next up alongside Phase 3.
           </p>
         </div>
         <button

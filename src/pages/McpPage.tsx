@@ -133,6 +133,32 @@ export default function McpPage({ onNavigate }: McpPageProps) {
           })}
         </div>
       </section>
+
+      <section className="mt-14 rounded-[22px] border border-[rgba(20,20,19,0.09)] bg-[#F4F0E8] p-7 sm:p-9">
+        <div className="flex flex-wrap items-center justify-between gap-6">
+          <div className="max-w-[680px]">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-[#1D4ED8]">
+              For Agent &amp; Coworker Builders
+            </p>
+            <h2 className="font-editorial mt-1.5 text-[28px] leading-[1.15] font-normal text-[#141413]">
+              Make Fi/o your team’s local file &amp; spreadsheet memory layer
+            </h2>
+            <p className="mt-2 text-[14.5px] leading-[1.6] text-[#57534E]">
+              Free forever for solo developers over stdio (`filo --mcp`). Teams and coworker
+              startups unlock per-client scoped folder policies, compliance read audit trails, and
+              cross-platform OEM SDK distribution—with zero file bytes leaving user laptops.
+            </p>
+          </div>
+          <a
+            href={DMG_DOWNLOAD_PATH}
+            download="Filo_0.2.0_aarch64.dmg"
+            className="inline-flex shrink-0 items-center gap-2 rounded-full bg-[#141413] px-5 py-2.5 text-[13.5px] font-medium text-[#FAF8F5] transition hover:bg-[#292826]"
+          >
+            <ArrowDownToLine className="h-4 w-4" />
+            Download &amp; Test Live MCP
+          </a>
+        </div>
+      </section>
     </main>
   )
 }
