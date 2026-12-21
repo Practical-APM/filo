@@ -153,24 +153,24 @@ export default function McpPage({ onNavigate }: McpPageProps) {
   }
 
   return (
-    <main data-testid="mcp-page" className="mx-auto w-full max-w-[1160px] flex-1 px-6 pb-28 pt-12 sm:px-10">
+    <main data-testid="mcp-page" className="mx-auto w-full max-w-[1160px] flex-1 px-4 pt-9 pb-20 sm:px-8 sm:pt-12 sm:pb-28 lg:px-10">
       <header className="mx-auto max-w-[780px] text-center">
-        <h1 className="font-editorial text-[42px] leading-[1.06] font-normal tracking-[-0.024em] text-[#141413] sm:text-[56px]">
+        <h1 className="font-editorial text-[34px] leading-[1.08] font-normal tracking-[-0.024em] text-[#141413] sm:text-[48px] md:text-[56px]">
           Give your AI tools{' '}
           <em className="italic text-[#1D4ED8]">instant local file memory.</em>
         </h1>
 
-        <p className="font-narrative mx-auto mt-5 max-w-[620px] text-[16.5px] leading-[1.6] text-[#57534E]">
+        <p className="font-narrative mx-auto mt-4 max-w-[620px] text-[15.5px] leading-[1.6] text-[#57534E] sm:mt-5 sm:text-[16.5px]">
           Let Claude, Cursor, or your own AI assistants find the exact PDF, receipt, or spreadsheet
           row sitting on your computer—privately, in milliseconds, without uploading your folders to
           the cloud.
         </p>
 
-        <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+        <div className="mt-7 flex flex-col items-stretch justify-center gap-2.5 sm:mt-8 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           <a
             href={DMG_DOWNLOAD_PATH}
             download="Filo_0.2.0_aarch64.dmg"
-            className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-2.5 text-[14px] font-medium text-white shadow-[0_10px_24px_rgba(29,78,216,0.22)] transition hover:bg-[#1E40AF]"
+            className="inline-flex items-center justify-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-2.5 text-[14px] font-medium text-white shadow-[0_10px_24px_rgba(29,78,216,0.22)] transition hover:bg-[#1E40AF]"
           >
             <ArrowDownToLine className="h-4 w-4" />
             Download Fi/o with Local MCP
@@ -179,7 +179,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
             href="/downloads/Filo_MCP_SDK_Bundle_v0.3.0.zip"
             download="Filo_MCP_SDK_Bundle_v0.3.0.zip"
             data-testid="mcp-download-sdk-btn"
-            className="inline-flex items-center gap-2 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-5 py-2.5 text-[14px] font-medium text-[#141413] transition hover:border-[rgba(20,20,19,0.3)]"
+            className="inline-flex items-center justify-center gap-2 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-5 py-2.5 text-[14px] font-medium text-[#141413] transition hover:border-[rgba(20,20,19,0.3)]"
           >
             <ArrowDownToLine className="h-3.5 w-3.5 text-[#1D4ED8]" />
             Download TS + Python SDKs (.zip)
@@ -187,7 +187,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
           <button
             type="button"
             onClick={() => onNavigate('help')}
-            className="inline-flex items-center gap-2 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-5 py-2.5 text-[14px] font-medium text-[#141413] transition hover:border-[rgba(20,20,19,0.3)]"
+            className="inline-flex items-center justify-center gap-2 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-5 py-2.5 text-[14px] font-medium text-[#141413] transition hover:border-[rgba(20,20,19,0.3)]"
           >
             Setup Help
             <ArrowRight className="h-3.5 w-3.5" />
@@ -196,9 +196,9 @@ export default function McpPage({ onNavigate }: McpPageProps) {
       </header>
 
       {/* Novice-Friendly Visual 3-Step Walkthrough */}
-      <section className="mt-14 rounded-[22px] border border-[rgba(20,20,19,0.09)] bg-white p-7 shadow-[0_18px_48px_rgba(20,20,19,0.04)] sm:p-9">
-        <div className="grid items-center gap-10 lg:grid-cols-12">
-          <div className="space-y-5 lg:col-span-5">
+      <section className="mt-10 rounded-[20px] border border-[rgba(20,20,19,0.09)] bg-white p-5 shadow-[0_18px_48px_rgba(20,20,19,0.04)] sm:mt-14 sm:rounded-[22px] sm:p-9">
+        <div className="grid items-center gap-8 sm:gap-10 lg:grid-cols-12">
+          <div className="min-w-0 space-y-5 lg:col-span-5">
             <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-[#1D4ED8]">
               Easy 3-Step Setup
             </p>
@@ -236,7 +236,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
             </ol>
           </div>
 
-          <div className="lg:col-span-7">
+          <div className="min-w-0 lg:col-span-7">
             <div className="overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.1)] bg-[#FAF8F5] p-3">
               <img
                 src="/images/guide-mcp-center.png"
@@ -295,7 +295,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
             })}
           </div>
 
-          <div className="p-6 sm:p-7">
+          <div className="p-4 sm:p-7">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-[17px] font-semibold text-[#141413]">{activeFw.filename}</h3>

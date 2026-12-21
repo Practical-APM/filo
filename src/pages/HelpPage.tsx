@@ -83,14 +83,14 @@ export default function HelpPage() {
   const active = PLATFORM_META[platform]
 
   return (
-    <main data-testid="help-page" className="mx-auto w-full max-w-[1160px] flex-1 px-6 pt-12 pb-28 sm:px-10">
+    <main data-testid="help-page" className="mx-auto w-full max-w-[1160px] flex-1 px-4 pt-9 pb-20 sm:px-8 sm:pt-12 sm:pb-28 lg:px-10">
       <header className="mx-auto max-w-[780px] text-center">
-        <h1 className="font-editorial text-[42px] leading-[1.06] font-normal tracking-[-0.024em] text-[#141413] sm:text-[56px]">
+        <h1 className="font-editorial text-[34px] leading-[1.08] font-normal tracking-[-0.024em] text-[#141413] sm:text-[48px] md:text-[56px]">
           Up and running in{' '}
           <em className="italic text-[#1D4ED8]">under two minutes.</em>
         </h1>
 
-        <p className="font-narrative mx-auto mt-5 max-w-[620px] text-[16.5px] leading-[1.6] text-[#57534E]">
+        <p className="font-narrative mx-auto mt-4 max-w-[620px] text-[15.5px] leading-[1.6] text-[#57534E] sm:mt-5 sm:text-[16.5px]">
           Follow a few simple steps to install Fi/o, pick the folders you want to search, and drop
           your files straight into emails, chats, or upload forms on Mac, Windows, or Linux.
         </p>
@@ -99,7 +99,7 @@ export default function HelpPage() {
         <div
           role="tablist"
           aria-label="Choose operating system guide"
-          className="mt-8 inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.1)] bg-white p-1.5 shadow-xs"
+          className="mt-7 grid w-full grid-cols-2 gap-1.5 rounded-[18px] border border-[rgba(20,20,19,0.1)] bg-white p-1.5 shadow-xs sm:mt-8 sm:inline-flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-center sm:rounded-full"
         >
           {(Object.keys(PLATFORM_META) as PlatformTab[]).map((key) => {
             const isSel = platform === key
@@ -127,15 +127,15 @@ export default function HelpPage() {
       {/* Active Platform Install Panel */}
       <section
         data-testid="help-platform-card"
-        className="mt-10 rounded-[22px] border border-[rgba(20,20,19,0.09)] bg-white p-7 shadow-[0_18px_48px_rgba(20,20,19,0.04)] sm:p-9"
+        className="mt-8 rounded-[20px] border border-[rgba(20,20,19,0.09)] bg-white p-5 shadow-[0_18px_48px_rgba(20,20,19,0.04)] sm:mt-10 sm:rounded-[22px] sm:p-9"
       >
-        <div className="flex flex-wrap items-center justify-between gap-6 border-b border-[rgba(20,20,19,0.08)] pb-6">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[rgba(20,20,19,0.08)] pb-6 sm:gap-6">
+          <div className="min-w-0">
             <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.1em] text-[#1D4ED8]">
               <Laptop className="h-4 w-4" />
               <span>{active.label} Guide</span>
             </div>
-            <h2 className="font-editorial mt-1.5 text-[30px] leading-[1.12] font-normal text-[#141413]">
+            <h2 className="font-editorial mt-1.5 text-[26px] leading-[1.15] font-normal text-[#141413] sm:text-[30px]">
               Install &amp; use Fi/o on {active.label}
             </h2>
             <p className="mt-1 text-[14px] text-[#57534E]">{active.note}</p>
@@ -144,7 +144,7 @@ export default function HelpPage() {
             href={active.downloadHref}
             download={active.downloadName}
             data-testid={`help-download-${platform}`}
-            className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-[13.5px] font-medium text-white shadow-[0_10px_22px_rgba(29,78,216,0.22)] transition hover:bg-[#1E40AF]"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-[13.5px] font-medium text-white shadow-[0_10px_22px_rgba(29,78,216,0.22)] transition hover:bg-[#1E40AF] sm:w-auto"
           >
             <ArrowDownToLine className="h-4 w-4" />
             {active.downloadLabel}
@@ -201,7 +201,7 @@ export default function HelpPage() {
 
         {platform === 'windows' && (
           <div className="mt-7 grid gap-8 md:grid-cols-2">
-            <div className="space-y-3">
+            <div className="min-w-0 space-y-3">
               <h3 className="text-[16px] font-semibold text-[#141413]">
                 1 · Getting Your Windows Installer (.exe)
               </h3>
@@ -253,7 +253,7 @@ powershell -ExecutionPolicy Bypass -File .\\BUILD_WINDOWS.ps1`}
 
         {platform === 'linux' && (
           <div className="mt-7 grid gap-8 md:grid-cols-2">
-            <div className="space-y-3">
+            <div className="min-w-0 space-y-3">
               <h3 className="text-[16px] font-semibold text-[#141413]">
                 1 · One-Command Linux Setup (.deb &amp; AppImage)
               </h3>
@@ -353,40 +353,40 @@ bash ./install_filo_linux.sh`}
       </section>
 
       {/* Everyday Mastery + Multi-File Overlay Visual */}
-      <section className="mt-12 grid items-center gap-10 rounded-[22px] border border-[rgba(20,20,19,0.08)] bg-[#F4F0E8] p-7 sm:p-10 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-5">
+      <section className="mt-10 grid items-center gap-8 rounded-[20px] border border-[rgba(20,20,19,0.08)] bg-[#F4F0E8] p-5 sm:mt-12 sm:gap-10 sm:rounded-[22px] sm:p-10 lg:grid-cols-12">
+        <div className="min-w-0 space-y-4 lg:col-span-5">
           <div className="inline-flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.1em] text-[#1D4ED8]">
             <Keyboard className="h-4 w-4" />
             <span>Shortcut Cheat Sheet</span>
           </div>
-          <h2 className="font-editorial text-[32px] leading-[1.1] font-normal text-[#141413]">
+          <h2 className="font-editorial text-[27px] leading-[1.12] font-normal text-[#141413] sm:text-[32px]">
             Pick multiple files, then drop or paste them together.
           </h2>
           <dl className="divide-y divide-[rgba(20,20,19,0.08)] border-t border-[rgba(20,20,19,0.08)] text-[13.5px]">
-            <div className="flex items-center justify-between py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <dt className="text-[#57534E]">Open Search Bar</dt>
               <dd className="font-mono font-semibold text-[#141413]">{active.hotkey}</dd>
             </div>
-            <div className="flex items-center justify-between py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <dt className="text-[#57534E]">Speak Your Search</dt>
               <dd className="font-mono font-semibold text-[#141413]">Hold / Tap Tab</dd>
             </div>
-            <div className="flex items-center justify-between py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <dt className="text-[#57534E]">Pick multiple files</dt>
               <dd className="font-mono font-semibold text-[#141413]">Click file icons</dd>
             </div>
-            <div className="flex items-center justify-between py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <dt className="text-[#57534E]">Copy &amp; return to app</dt>
               <dd className="font-mono font-semibold text-[#141413]">↵ Enter</dd>
             </div>
-            <div className="flex items-center justify-between py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <dt className="text-[#57534E]">Paste / Insert straight in</dt>
               <dd className="font-mono font-semibold text-[#1D4ED8]">{active.pasteHotkey}</dd>
             </div>
           </dl>
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="min-w-0 lg:col-span-7">
           <div className="rounded-[18px] border border-[rgba(20,20,19,0.1)] bg-white p-3.5 shadow-[0_18px_46px_rgba(20,20,19,0.08)]">
             <img
               src="/images/guide-overlay-handoff.png"

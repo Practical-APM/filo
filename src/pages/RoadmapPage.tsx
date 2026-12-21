@@ -146,15 +146,15 @@ export default function RoadmapPage({
   return (
     <main
       data-testid="roadmap-page"
-      className="mx-auto w-full max-w-[1160px] flex-1 px-6 pt-12 pb-28 sm:px-10 sm:pt-16"
+      className="mx-auto w-full max-w-[1160px] flex-1 px-4 pt-9 pb-20 sm:px-8 sm:pt-14 sm:pb-28 lg:px-10"
     >
       {/* Editorial Header */}
       <div className="max-w-[700px]">
-        <h1 className="font-editorial text-[42px] leading-[1.06] font-normal tracking-[-0.025em] text-[#141413] sm:text-[58px]">
+        <h1 className="font-editorial text-[34px] leading-[1.08] font-normal tracking-[-0.025em] text-[#141413] sm:text-[48px] md:text-[58px]">
           Where Fi/o stands today,{' '}
           <em className="italic text-[#1D4ED8]">and what comes next.</em>
         </h1>
-        <p className="font-narrative mt-4 text-[16.5px] leading-[1.6] text-[#57534E]">
+        <p className="font-narrative mt-4 text-[15.5px] leading-[1.6] text-[#57534E] sm:text-[16.5px]">
           Click any step in the flowchart below to see what Filo can do now and what we are building next.
         </p>
 
@@ -319,10 +319,10 @@ export default function RoadmapPage({
         <div
           key={activePhase.id}
           data-testid="roadmap-phase-detail"
-          className="filo-phase-enter mt-10 rounded-[22px] border border-[rgba(20,20,19,0.09)] bg-white p-7 shadow-[0_20px_54px_rgba(20,20,19,0.05)] sm:p-10"
+          className="filo-phase-enter mt-8 rounded-[20px] border border-[rgba(20,20,19,0.09)] bg-white p-5 shadow-[0_20px_54px_rgba(20,20,19,0.05)] sm:mt-10 sm:rounded-[22px] sm:p-10"
         >
-          <div className="grid gap-9 lg:grid-cols-12">
-            <div className="lg:col-span-5">
+          <div className="grid gap-7 sm:gap-9 lg:grid-cols-12">
+            <div className="min-w-0 lg:col-span-5">
               <div className="inline-flex items-center gap-2 rounded-full bg-[#F5F2EC] px-3 py-1 text-[12px] font-medium text-[#141413]">
                 {phaseIcon(activePhase.id, 'h-3.5 w-3.5')}
                 <span>
@@ -345,7 +345,7 @@ export default function RoadmapPage({
               </div>
             </div>
 
-            <div className="lg:col-span-7">
+            <div className="min-w-0 lg:col-span-7">
               <div className="flex items-center justify-between gap-3 border-b border-[rgba(20,20,19,0.08)] pb-3">
                 <span className="text-[14px] font-semibold text-[#141413]">
                   Key Capabilities

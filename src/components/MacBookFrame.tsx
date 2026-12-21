@@ -65,7 +65,7 @@ export function MacBookFrame({ children }: { children: ReactNode }) {
       </div>
 
       {/* Hinge Lip + Lower Aluminum Unibody Base */}
-      <div className="relative mx-auto w-[104%] -translate-x-[2%]">
+      <div className="relative mx-auto w-full sm:w-[104%] sm:-translate-x-[2%]">
         {/* Dark clutch hinge barrel */}
         <div className="mx-auto h-[4px] w-[90%] rounded-b-sm bg-[#0D0D0C]" />
         {/* Machined silver-anodized unibody deck profile */}

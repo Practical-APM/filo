@@ -190,19 +190,22 @@ export function VideoShowcase() {
         </div>
       </div>
 
-      {/* Mobile / Tablet fallback (natural vertical flow, still completely box-free) */}
-      <div className="space-y-14 lg:hidden">
+      {/* Mobile / Tablet experience (clean interactive scene cards + vertical stack) */}
+      <div className="space-y-12 sm:space-y-16 lg:hidden">
         {WORKFLOW_CASES.map((item) => (
-          <div key={item.id} className="space-y-5">
+          <div key={item.id} className="space-y-4">
             <div>
-              <div className="font-narrative text-[13.5px] font-semibold text-[#1D4ED8]">
+              <div className="font-narrative text-[12.5px] font-semibold tracking-[0.02em] text-[#1D4ED8] sm:text-[13.5px]">
                 {item.contextLabel}
               </div>
-              <h2 className="font-editorial mt-2 text-[30px] leading-[1.12] text-[#141413]">
+              <h2 className="font-editorial mt-1.5 text-[27px] leading-[1.12] text-[#141413] sm:text-[32px]">
                 {item.headline}
               </h2>
-              <p className="font-narrative mt-3 text-[16px] leading-[1.6] text-[#57534E]">
+              <p className="font-narrative mt-2.5 text-[15px] leading-[1.6] text-[#57534E] sm:text-[16px]">
                 {item.followUp}
+              </p>
+              <p className="font-narrative mt-2 text-[12.5px] font-medium text-[#8C877E]">
+                {item.shortcutNote}
               </p>
             </div>
             <MacBookFrame>

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, ChevronDown } from 'lucide-react'
+import { ArrowDownToLine, ChevronDown, Menu, X } from 'lucide-react'
 import { Wordmark } from './Wordmark'
 
-export type LandingRoute = 'home' | 'roadmap' | 'performance' | 'mcp' | 'help'
+export type LandingRoute = 'home' | 'roadmap' | 'performance' | 'mcp' | 'releases' | 'help'
 
 export const DMG_DOWNLOAD_PATH = '/downloads/Filo_0.2.0_aarch64.dmg'
 export const WIN_KIT_DOWNLOAD_PATH = '/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip'
@@ -18,11 +18,13 @@ const NAV_ITEMS: Array<{ id: LandingRoute; label: string; route: LandingRoute }>
   { id: 'roadmap', label: 'Roadmap', route: 'roadmap' },
   { id: 'performance', label: 'Performance', route: 'performance' },
   { id: 'mcp', label: 'Local MCP', route: 'mcp' },
+  { id: 'releases', label: 'Release Notes', route: 'releases' },
   { id: 'help', label: 'Help', route: 'help' },
 ]
 
 export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -32,7 +34,10 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
       }
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false)
+      if (e.key === 'Escape') {
+        setMenuOpen(false)
+        setMobileMenuOpen(false)
+      }
     }
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
@@ -42,24 +47,30 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
     }
   }, [])
 
+  const handleNavClick = (route: LandingRoute) => {
+    setMobileMenuOpen(false)
+    onNavigate(route)
+  }
+
   return (
     <header
       data-testid="site-header"
-      className="mx-auto w-full max-w-[1360px] px-6 pt-6 pb-3 sm:px-10"
+      className="relative mx-auto w-full max-w-[1360px] px-4 pt-5 pb-3 sm:px-8 lg:px-10 sm:pt-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-3 sm:gap-4">
         <button
           type="button"
-          onClick={() => onNavigate('home')}
+          onClick={() => handleNavClick('home')}
           aria-label="Fi/o Home"
-          className="inline-flex items-center gap-2.5 text-left transition-opacity hover:opacity-80"
+          className="inline-flex shrink-0 items-center gap-2.5 text-left transition-opacity hover:opacity-80"
         >
           <Wordmark size="lg" />
         </button>
 
+        {/* Desktop & Tablet Navigation */}
         <nav
           aria-label="Primary navigation"
-          className="order-3 flex w-full items-center justify-center gap-6 border-t border-[rgba(20,20,19,0.06)] pt-3 sm:order-2 sm:w-auto sm:gap-8 sm:border-t-0 sm:pt-0"
+          className="hidden items-center justify-center gap-5 md:flex lg:gap-7"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeRoute === item.id
@@ -68,8 +79,8 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
                 key={item.id}
                 type="button"
                 data-testid={`nav-${item.id}`}
-                onClick={() => onNavigate(item.route)}
-                className={`relative py-1.5 text-[14px] transition-colors ${
+                onClick={() => handleNavClick(item.route)}
+                className={`relative whitespace-nowrap py-1.5 text-[13.5px] lg:text-[14px] transition-colors ${
                   isActive
                     ? 'font-semibold text-[#141413]'
                     : 'font-medium text-[#57534E] hover:text-[#141413]'
@@ -87,29 +98,33 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
           })}
         </nav>
 
-        <div ref={dropdownRef} className="relative order-2 sm:order-3">
-          <button
-            type="button"
-            data-testid="header-download-dropdown"
-            aria-expanded={menuOpen}
-            aria-haspopup="menu"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-4 py-2 text-[13.5px] font-medium text-white shadow-[0_8px_20px_rgba(29,78,216,0.22)] transition hover:bg-[#1E40AF]"
-          >
-            <span>Download</span>
-            <ChevronDown
-              className={`h-3.5 w-3.5 transition-transform duration-150 ${
-                menuOpen ? 'rotate-180' : ''
-              }`}
-            />
-          </button>
-
-          {menuOpen && (
-            <div
-              role="menu"
-              data-testid="platform-download-menu"
-              className="absolute right-0 z-50 mt-2 w-[300px] rounded-[16px] border border-[rgba(20,20,19,0.09)] bg-white p-1.5 text-left shadow-[0_22px_50px_rgba(20,20,19,0.12)]"
+        <div className="flex items-center gap-2">
+          <div ref={dropdownRef} className="relative">
+            <button
+              type="button"
+              data-testid="header-download-dropdown"
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+              onClick={() => {
+                setMobileMenuOpen(false)
+                setMenuOpen((prev) => !prev)
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-3.5 py-2 text-[13px] font-medium text-white shadow-[0_8px_20px_rgba(29,78,216,0.22)] transition hover:bg-[#1E40AF] sm:gap-2 sm:px-4 sm:text-[13.5px]"
             >
+              <span>Download</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                  menuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {menuOpen && (
+              <div
+                role="menu"
+                data-testid="platform-download-menu"
+                className="absolute right-0 z-50 mt-2 w-[min(300px,calc(100vw-2rem))] rounded-[16px] border border-[rgba(20,20,19,0.09)] bg-white p-1.5 text-left shadow-[0_22px_50px_rgba(20,20,19,0.12)]"
+              >
               <a
                 role="menuitem"
                 href={DMG_DOWNLOAD_PATH}
@@ -171,10 +186,54 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
                   .zip
                 </span>
               </a>
-            </div>
-          )}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="mobile-menu-toggle"
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
+            onClick={() => {
+              setMenuOpen(false)
+              setMobileMenuOpen((prev) => !prev)
+            }}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[rgba(20,20,19,0.12)] bg-white text-[#141413] transition hover:bg-[#F5F2EC] md:hidden"
+          >
+            {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
         </div>
       </div>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <nav
+          aria-label="Mobile navigation"
+          data-testid="mobile-nav-drawer"
+          className="mt-3 grid grid-cols-2 gap-1.5 rounded-[18px] border border-[rgba(20,20,19,0.09)] bg-white p-2 shadow-[0_18px_40px_rgba(20,20,19,0.1)] md:hidden"
+        >
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeRoute === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`mobile-nav-${item.id}`}
+                onClick={() => handleNavClick(item.route)}
+                className={`flex min-h-[42px] items-center justify-between rounded-[12px] px-3.5 py-2 text-left text-[13.5px] transition ${
+                  isActive
+                    ? 'bg-[#141413] font-semibold text-[#FAF8F5]'
+                    : 'font-medium text-[#57534E] hover:bg-[#F5F2EC] hover:text-[#141413]'
+                }`}
+              >
+                <span>{item.label}</span>
+                {isActive && <span className="h-1.5 w-1.5 rounded-full bg-[#60A5FA]" />}
+              </button>
+            )
+          })}
+        </nav>
+      )}
     </header>
   )
 }

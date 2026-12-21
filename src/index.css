@@ -55,11 +55,13 @@
 }
 
 @layer base {
-  html {
+  html,
+  body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     background-color: var(--bg-canvas);
     color: var(--ink-primary);
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
   ::selection {

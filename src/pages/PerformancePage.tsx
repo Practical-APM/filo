@@ -336,15 +336,15 @@ export default function PerformancePage() {
   return (
     <main
       data-testid="performance-page"
-      className="mx-auto w-full max-w-[1160px] flex-1 px-6 pt-12 pb-28 sm:px-10 sm:pt-16"
+      className="mx-auto w-full max-w-[1160px] flex-1 px-4 pt-9 pb-20 sm:px-8 sm:pt-14 sm:pb-28 lg:px-10"
     >
       {/* Clean Editorial Header */}
       <div className="max-w-[680px]">
-        <h1 className="font-editorial text-[42px] leading-[1.06] font-normal tracking-[-0.025em] text-[#141413] sm:text-[58px]">
+        <h1 className="font-editorial text-[34px] leading-[1.08] font-normal tracking-[-0.025em] text-[#141413] sm:text-[48px] md:text-[58px]">
           Honest speed, quiet memory,{' '}
           <em className="italic text-[#1D4ED8]">zero cloud shortcuts.</em>
         </h1>
-        <p className="font-narrative mt-4 text-[16.5px] leading-[1.6] text-[#57534E]">
+        <p className="font-narrative mt-4 text-[15.5px] leading-[1.6] text-[#57534E] sm:text-[16.5px]">
           Every number here comes from our open benchmark suite—showing both measured hardware logs
           and platforms awaiting community runs.
         </p>
@@ -444,7 +444,50 @@ export default function PerformancePage() {
           </span>
         </div>
 
-        <div className="mt-5 overflow-hidden rounded-[20px] border border-[rgba(20,20,19,0.09)] bg-white shadow-[0_18px_48px_rgba(20,20,19,0.04)]">
+        {/* Mobile Stacked Metric Cards */}
+        <div data-testid="performance-metrics-cards" className="mt-5 space-y-3 md:hidden">
+          {current.rows.map((row) => (
+            <div
+              key={row.area}
+              className="rounded-[18px] border border-[rgba(20,20,19,0.09)] bg-white p-4 shadow-[0_10px_28px_rgba(20,20,19,0.04)]"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h3 className="text-[15px] font-semibold text-[#141413]">{row.area}</h3>
+                <span
+                  className={`inline-block shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                    row.status === 'Beats Goal'
+                      ? 'bg-[#EEF5F0] text-[#15803D]'
+                      : row.status === 'On Target'
+                        ? 'bg-[#EFF6FF] text-[#1D4ED8]'
+                        : row.status === 'Close'
+                          ? 'bg-[#FEF6E8] text-[#B45309]'
+                          : 'bg-[#F2EFE9] text-[#57534E]'
+                  }`}
+                >
+                  {row.status}
+                </span>
+              </div>
+
+              <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[rgba(20,20,19,0.07)] pt-3 text-[13px]">
+                <div>
+                  <div className="text-[11px] font-medium text-[#8C877E]">Fi/o Measured</div>
+                  <div className="mt-0.5 font-semibold text-[#141413]">{row.currentResult}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-medium text-[#8C877E]">North Star</div>
+                  <div className="mt-0.5 font-medium text-[#57534E]">{row.northStar}</div>
+                </div>
+              </div>
+
+              <p className="mt-2.5 border-t border-[rgba(20,20,19,0.06)] pt-2.5 text-[13px] leading-[1.55] text-[#57534E]">
+                {row.whyItMatters}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="mt-5 hidden overflow-hidden rounded-[20px] border border-[rgba(20,20,19,0.09)] bg-white shadow-[0_18px_48px_rgba(20,20,19,0.04)] md:block">
           <div className="overflow-x-auto">
             <table
               data-testid="performance-metrics-table"
@@ -534,18 +577,24 @@ export default function PerformancePage() {
           </div>
         </div>
 
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white px-4 py-3">
-          <div className="min-w-0 font-mono text-[12.5px] text-[#141413]">
-            <span className="text-[#8C877E]">Mac / Linux: </span>
-            <span>./scripts/benchmark_my_rig.sh</span>
-            <span className="mx-3 text-[#8C877E]">·</span>
-            <span className="text-[#8C877E]">Windows: </span>
-            <span>.\scripts\benchmark_my_rig.ps1</span>
+        <div className="mt-6 flex flex-col items-stretch justify-between gap-3 rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white px-4 py-3 sm:flex-row sm:items-center">
+          <div className="min-w-0 overflow-x-auto font-mono text-[12px] leading-[1.6] text-[#141413] sm:text-[12.5px]">
+            <div className="flex flex-col gap-1 sm:block">
+              <span>
+                <span className="text-[#8C877E]">Mac / Linux: </span>
+                <span className="break-all sm:break-normal">./scripts/benchmark_my_rig.sh</span>
+              </span>
+              <span className="mx-3 hidden text-[#8C877E] sm:inline">·</span>
+              <span>
+                <span className="text-[#8C877E]">Windows: </span>
+                <span className="break-all sm:break-normal">.\scripts\benchmark_my_rig.ps1</span>
+              </span>
+            </div>
           </div>
           <button
             type="button"
             onClick={() => void copyCommand()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-3 py-1 text-[12px] font-medium text-[#141413]"
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-3 py-1.5 text-[12px] font-medium text-[#141413] sm:py-1"
           >
             {copiedCmd ? (
               <>

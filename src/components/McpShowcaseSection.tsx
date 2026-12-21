@@ -123,9 +123,9 @@ export function McpShowcaseSection({ compactTop = false }: { compactTop?: boolea
           : 'mx-auto mt-28 max-w-[1220px] border-t border-[rgba(20,20,19,0.08)] pt-20 text-left'
       }
     >
-      <div className="grid items-start gap-12 lg:grid-cols-12">
-        <div className="lg:col-span-5">
-          <h2 className="font-editorial text-[36px] leading-[1.08] font-normal tracking-[-0.02em] text-[#141413] sm:text-[44px]">
+      <div className="grid items-start gap-8 sm:gap-12 lg:grid-cols-12">
+        <div className="min-w-0 lg:col-span-5">
+          <h2 className="font-editorial text-[30px] leading-[1.1] font-normal tracking-[-0.02em] text-[#141413] sm:text-[44px]">
             Plug into your AI tools{' '}
             <em className="italic text-[#1D4ED8]">in one click.</em>
           </h2>
@@ -180,7 +180,7 @@ export function McpShowcaseSection({ compactTop = false }: { compactTop?: boolea
           </dl>
         </div>
 
-        <div className="overflow-hidden rounded-[20px] border border-[rgba(20,20,19,0.09)] bg-white shadow-[0_20px_54px_rgba(20,20,19,0.06)] lg:col-span-7">
+        <div className="min-w-0 overflow-hidden rounded-[20px] border border-[rgba(20,20,19,0.09)] bg-white shadow-[0_20px_54px_rgba(20,20,19,0.06)] lg:col-span-7">
           <div className="flex flex-wrap items-center gap-1.5 border-b border-[rgba(20,20,19,0.07)] bg-[#F7F4EE] px-4 py-3">
             {MCP_PRESETS.map((preset) => {
               const selected = preset.id === active.id
@@ -205,7 +205,7 @@ export function McpShowcaseSection({ compactTop = false }: { compactTop?: boolea
             })}
           </div>
 
-          <div className="p-6 sm:p-7">
+          <div className="p-4 sm:p-7">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="text-[19px] font-semibold text-[#141413]">{active.name}</h3>
               <span className="text-[12.5px] font-medium text-[#15803D]">

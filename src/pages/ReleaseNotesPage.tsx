@@ -1,0 +1,359 @@
+import { useState } from 'react'
+import { ArrowRight, CheckCircle2, Sparkles, Wrench } from 'lucide-react'
+import { ReleaseDemoStage, type ReleaseDemoId } from '../components/ReleaseDemoStage'
+import type { LandingRoute } from '../components/SiteHeader'
+
+interface ReleaseHighlight {
+  badge: 'New' | 'Faster' | 'Fixed'
+  title: string
+  detail: string
+}
+
+interface ReleaseEntry {
+  id: ReleaseDemoId
+  version: string
+  kind: 'Major Update' | 'Feature Update' | 'Core Launch'
+  date: string
+  headline: string
+  pmStory: string
+  highlights: ReleaseHighlight[]
+}
+
+const RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v0.3.0',
+    version: 'v0.3.0',
+    kind: 'Major Update',
+    date: 'Current · Phase 3 Complete',
+    headline: 'Skip upload popups. Drop files straight into what you are doing.',
+    pmStory:
+      'Searching for a file was only half the chore—clicking through endless “Choose File” windows still broke your focus. This release teaches Fi/o to paste, inject, and hand files straight into open emails, web forms, and AI tools across Mac, Windows, and Linux.',
+    highlights: [
+      {
+        badge: 'New',
+        title: 'Direct paste & upload dialog handoff',
+        detail:
+          'Press ⌘↵ (or Ctrl+↵) to jump back to your open window and paste files right in—or fill open upload popups automatically.',
+      },
+      {
+        badge: 'New',
+        title: 'Chrome & Edge upload helper',
+        detail:
+          'Sites that block drag-and-drop now let you attach all staged Fi/o files in one click from the browser toolbar.',
+      },
+      {
+        badge: 'New',
+        title: 'Windows & Linux setup kits',
+        detail:
+          'The same offline search, spreadsheet lookup, multi-file batching, and quick paste workflow now works on Windows 10/11 and Linux.',
+      },
+      {
+        badge: 'Faster',
+        title: 'Public Open Benchmark Suite & smarter AI memory',
+        detail:
+          'AI assistants can now compare multiple files at once, inspect document outlines before reading, and anyone can run our speed tests locally.',
+      },
+    ],
+  },
+  {
+    id: 'v0.2.5',
+    version: 'v0.2.5',
+    kind: 'Feature Update',
+    date: 'User Feedback & Onboarding Release',
+    headline: 'Pick files across multiple folders at once—without surprise popups.',
+    pmStory:
+      'Real tasks rarely live inside one folder. Users needed to attach a contract from Documents alongside a spreadsheet from Downloads—and they told us getting hit by OS permission popups on launch felt jarring. We fixed both from the ground up.',
+    highlights: [
+      {
+        badge: 'New',
+        title: 'Multi-file batch selection',
+        detail:
+          'Click file icons across different searches to build a batch tray, then drag, copy, or paste the whole bundle together.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Calm, consent-first setup wizard',
+        detail:
+          'Pick exact folders (+ Desktop, + Documents, + Downloads) or full search yourself—system prompts only trigger after you flip a toggle on.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Zero unrelated Apple Music or Photos prompts',
+        detail:
+          'Fi/o skips personal music and photo libraries by default so you never see confusing media access requests.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Clear “No results found” state',
+        detail:
+          'If nothing matches what you typed or asked for, Fi/o tells you honestly instead of guessing unrelated files.',
+      },
+    ],
+  },
+  {
+    id: 'v0.2.0',
+    version: 'v0.2.0',
+    kind: 'Major Update',
+    date: 'Phase 2 · Voice & Meaning Release',
+    headline: 'Speak naturally to find files—even when people are talking nearby.',
+    pmStory:
+      'Half the time you don’t remember a filename—you only remember “the last Excel file I edited” or “vendor contract from Tuesday”. Version 0.2.0 gave Fi/o accurate offline speech and meaning search that keeps working reliably in noisy rooms.',
+    highlights: [
+      {
+        badge: 'Faster',
+        title: '97.89% accurate voice understanding in 0.13 seconds',
+        detail:
+          'Hold Tab to speak naturally; Fi/o skips muffled Bluetooth headset mics and cleans up room background chatter automatically.',
+      },
+      {
+        badge: 'New',
+        title: 'Search by meaning, date, or vague memory',
+        detail:
+          'Find files by plain descriptions or relative dates even when those words aren’t inside the filename.',
+      },
+      {
+        badge: 'New',
+        title: 'Custom shortcuts & 1-click Local AI setup',
+        detail:
+          'Choose separate keys for typing vs. speaking and connect Claude Desktop or Cursor in one click.',
+      },
+      {
+        badge: 'Faster',
+        title: '67 MB idle memory footprint',
+        detail:
+          'Voice and meaning helpers stay asleep until you ask for them, then release memory back to your laptop right after.',
+      },
+    ],
+  },
+  {
+    id: 'v0.1.5',
+    version: 'v0.1.5',
+    kind: 'Feature Update',
+    date: 'Phase 1 · Offline Reading Release',
+    headline: 'Every screenshot, receipt photo, and scanned PDF becomes searchable.',
+    pmStory:
+      'Desktop clutter is full of screenshots called IMG_4821.png and scanned contracts called scan_009.pdf. We added built-in offline reading so words printed inside images and scans are just as quick to find as regular text files.',
+    highlights: [
+      {
+        badge: 'New',
+        title: 'Reads text inside screenshots & photos offline',
+        detail:
+          'Find coffee receipts, ID photos, or whiteboard captures by typing any word printed inside the picture.',
+      },
+      {
+        badge: 'New',
+        title: 'Automatic background folder updates',
+        detail:
+          'New downloads, screenshots, and saved scans become searchable within seconds without touching original files.',
+      },
+    ],
+  },
+  {
+    id: 'v0.1.0',
+    version: 'v0.1.0',
+    kind: 'Core Launch',
+    date: 'Phase 0–1 · Initial Launch',
+    headline: 'Instant search bar with sub-millisecond Excel lookup & first-click drag.',
+    pmStory:
+      'The first release of Fi/o proved a simple idea: you shouldn’t have to leave Chrome, Mail, or Slack and click through five Finder folders just to attach one file or verify a single row inside a spreadsheet.',
+    highlights: [
+      {
+        badge: 'New',
+        title: 'Instant wake anywhere (Option + Space)',
+        detail:
+          'Appears cleanly over any active app in under 30 milliseconds and disappears the second you drop your file.',
+      },
+      {
+        badge: 'Faster',
+        title: '0.3 ms Excel cell search across huge workbooks',
+        detail:
+          'Type any invoice ID or cell value to jump straight to the right spreadsheet tab and row without opening Excel.',
+      },
+      {
+        badge: 'New',
+        title: '1-click drag & 100% read-only promise',
+        detail:
+          'Grab results on the very first click—zero accounts, zero cloud uploads, and zero edits to your files.',
+      },
+    ],
+  },
+]
+
+function badgeStyle(badge: ReleaseHighlight['badge']) {
+  if (badge === 'New') return 'bg-[#EFF6FF] text-[#1D4ED8]'
+  if (badge === 'Faster') return 'bg-[#EEF5F0] text-[#15803D]'
+  return 'bg-[#FEF6E8] text-[#B45309]'
+}
+
+export default function ReleaseNotesPage({
+  onNavigate,
+}: {
+  onNavigate: (route: LandingRoute, hash?: string) => void
+}) {
+  const [filter, setFilter] = useState<'all' | ReleaseDemoId>('all')
+
+  const visibleReleases =
+    filter === 'all' ? RELEASES : RELEASES.filter((item) => item.id === filter)
+
+  return (
+    <main
+      data-testid="releases-page"
+      className="mx-auto w-full max-w-[1160px] flex-1 px-4 pt-9 pb-20 sm:px-8 sm:pt-14 sm:pb-28 lg:px-10"
+    >
+      {/* Editorial Header */}
+      <header className="max-w-[720px]">
+        <h1 className="font-editorial text-[34px] leading-[1.08] font-normal tracking-[-0.025em] text-[#141413] sm:text-[48px] md:text-[58px]">
+          Every improvement,{' '}
+          <em className="italic text-[#1D4ED8]">explained simply.</em>
+        </h1>
+        <p className="font-narrative mt-4 text-[15.5px] leading-[1.6] text-[#57534E] sm:text-[16.5px]">
+          Follow along as Fi/o gets faster and easier to use. Each update includes plain-English
+          highlights and an interactive prototype showing what changed in practice.
+        </p>
+
+        {/* Version Filter Pills */}
+        <div
+          role="tablist"
+          aria-label="Filter release notes by version"
+          className="mt-7 flex flex-wrap items-center gap-2"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === 'all'}
+            data-testid="release-filter-all"
+            onClick={() => setFilter('all')}
+            className={`rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition ${
+              filter === 'all'
+                ? 'bg-[#141413] text-[#FAF8F5]'
+                : 'border border-[rgba(20,20,19,0.12)] bg-white text-[#57534E] hover:text-[#141413]'
+            }`}
+          >
+            All Updates ({RELEASES.length})
+          </button>
+
+          {RELEASES.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              role="tab"
+              aria-selected={filter === r.id}
+              data-testid={`release-filter-${r.id}`}
+              onClick={() => setFilter(r.id)}
+              className={`rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition ${
+                filter === r.id
+                  ? 'bg-[#1D4ED8] text-white'
+                  : 'border border-[rgba(20,20,19,0.12)] bg-white text-[#57534E] hover:text-[#141413]'
+              }`}
+            >
+              {r.version}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      {/* Release Feed */}
+      <div className="mt-10 space-y-8 sm:mt-12 sm:space-y-10">
+        {visibleReleases.map((release, idx) => (
+          <article
+            key={release.id}
+            data-testid={`release-card-${release.id}`}
+            className="rounded-[20px] border border-[rgba(20,20,19,0.09)] bg-white p-5 shadow-[0_18px_48px_rgba(20,20,19,0.04)] sm:rounded-[24px] sm:p-8 lg:p-10"
+          >
+            <div className="grid items-start gap-7 lg:grid-cols-12 lg:gap-10">
+              {/* Left: Plain-English PM Notes */}
+              <div className="min-w-0 lg:col-span-6">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ${
+                      idx === 0 && filter === 'all'
+                        ? 'bg-[#1D4ED8] text-white'
+                        : 'bg-[#141413] text-[#FAF8F5]'
+                    }`}
+                  >
+                    {idx === 0 && <Sparkles className="h-3 w-3" />}
+                    {release.version}
+                  </span>
+                  <span className="rounded-full bg-[#F2EFE9] px-3 py-1 text-[11.5px] font-medium text-[#57534E]">
+                    {release.kind}
+                  </span>
+                  <span className="text-[12px] font-medium text-[#8C877E]">{release.date}</span>
+                </div>
+
+                <h2 className="font-editorial mt-4 text-[26px] leading-[1.14] font-normal tracking-[-0.015em] text-[#141413] sm:text-[32px]">
+                  {release.headline}
+                </h2>
+
+                <p className="font-narrative mt-3 text-[15px] leading-[1.65] text-[#57534E]">
+                  {release.pmStory}
+                </p>
+
+                <ul className="mt-5 divide-y divide-[rgba(20,20,19,0.07)] border-t border-[rgba(20,20,19,0.07)]">
+                  {release.highlights.map((item) => (
+                    <li key={item.title} className="py-3.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${badgeStyle(
+                            item.badge,
+                          )}`}
+                        >
+                          {item.badge}
+                        </span>
+                        <span className="text-[14px] font-semibold text-[#141413]">
+                          {item.title}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[13.5px] leading-[1.55] text-[#57534E]">
+                        {item.detail}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Right: Live Interactive Prototype Visual */}
+              <div className="min-w-0 lg:sticky lg:top-6 lg:col-span-6">
+                <ReleaseDemoStage releaseId={release.id} />
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+
+      {/* Bottom Helpful Links Banner */}
+      <section className="mt-12 flex flex-col items-start justify-between gap-5 rounded-[20px] border border-[rgba(20,20,19,0.08)] bg-[#F4F0E8] p-6 sm:flex-row sm:items-center sm:p-8">
+        <div className="max-w-[640px]">
+          <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.1em] text-[#1D4ED8]">
+            <CheckCircle2 className="h-4 w-4" />
+            <span>Up next in v0.4</span>
+          </div>
+          <h3 className="font-editorial mt-1.5 text-[24px] leading-[1.15] font-normal text-[#141413] sm:text-[28px]">
+            Quick file conversions &amp; signed Windows / Linux builds
+          </h3>
+          <p className="mt-1.5 text-[14px] leading-[1.6] text-[#57534E]">
+            Want to see what we are building next or verify our speed on your own computer?
+          </p>
+        </div>
+
+        <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row">
+          <button
+            type="button"
+            onClick={() => onNavigate('roadmap')}
+            className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#141413] px-5 py-2.5 text-[13.5px] font-medium text-[#FAF8F5] transition hover:bg-[#292826]"
+          >
+            <span>View Roadmap</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('performance')}
+            className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.16)] bg-white px-5 py-2.5 text-[13.5px] font-medium text-[#141413] transition hover:border-[rgba(20,20,19,0.3)]"
+          >
+            <Wrench className="h-3.5 w-3.5 text-[#1D4ED8]" />
+            <span>Run Speed Test</span>
+          </button>
+        </div>
+      </section>
+    </main>
+  )
+}

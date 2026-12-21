@@ -127,6 +127,57 @@ test.describe('Fi/o Landing Page', () => {
     const suiteResp = await request.head(`${BASE}/downloads/Filo_Public_Benchmark_Suite_v0.3.0.zip`)
     expect(suiteResp.status()).toBe(200)
 
+    // Navigate to Release Notes page & verify plain-English PM entries + live interactive prototypes
+    await page.getByTestId('nav-releases').click()
+    await expect(page.getByTestId('releases-page')).toBeVisible()
+    await expect(page.getByTestId('release-card-v0.3.0')).toBeVisible()
+    await expect(page.getByTestId('release-card-v0.1.0')).toBeVisible()
+    await expect(page.getByTestId('release-demo-v0.3.0')).toBeVisible()
+    await page.getByTestId('release-filter-v0.2.0').click()
+    await expect(page.getByTestId('release-card-v0.2.0')).toBeVisible()
+    await expect(page.getByTestId('release-card-v0.3.0')).toHaveCount(0)
+
+    expect(errors).toEqual([])
+  })
+
+  test('renders cleanly on mobile devices with zero horizontal overflow and responsive navigation', async ({
+    page,
+  }) => {
+    const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text())
+    })
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(BASE)
+
+    const assertNoHorizontalOverflow = async () => {
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      )
+      expect(overflow).toBeLessThanOrEqual(1)
+    }
+
+    await assertNoHorizontalOverflow()
+    await expect(page.getByTestId('mobile-menu-toggle')).toBeVisible()
+    await page.getByTestId('mobile-menu-toggle').click()
+    await expect(page.getByTestId('mobile-nav-drawer')).toBeVisible()
+
+    const mobileRoutes = ['releases', 'performance', 'mcp', 'roadmap', 'help'] as const
+    for (const route of mobileRoutes) {
+      await page.getByTestId(`mobile-nav-${route}`).click()
+      await assertNoHorizontalOverflow()
+      if (route === 'performance') {
+        await expect(page.getByTestId('performance-metrics-cards')).toBeVisible()
+      }
+      if (route === 'releases') {
+        await expect(page.getByTestId('release-demo-v0.3.0')).toBeVisible()
+      }
+      await page.getByTestId('mobile-menu-toggle').click()
+      await expect(page.getByTestId('mobile-nav-drawer')).toBeVisible()
+    }
+
     expect(errors).toEqual([])
   })
 })
