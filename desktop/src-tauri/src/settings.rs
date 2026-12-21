@@ -77,6 +77,10 @@ pub struct AppSettings {
     #[serde(default = "default_mcp_port")]
     pub mcp_localhost_port: u16,
     #[serde(default)]
+    pub mcp_allowed_folders: Vec<String>,
+    #[serde(default)]
+    pub mcp_bridge_token: String,
+    #[serde(default)]
     pub onboarding_completed: bool,
     #[serde(default)]
     pub onboarding_version: u32,
@@ -107,12 +111,30 @@ impl Default for AppSettings {
             watched_folders: Vec::new(),
             mcp_localhost_enabled: false,
             mcp_localhost_port: default_mcp_port(),
+            mcp_allowed_folders: Vec::new(),
+            mcp_bridge_token: generate_local_bridge_token(),
             onboarding_completed: false,
             onboarding_version: 0,
             telemetry_opt_in: false,
             account: None,
         }
     }
+}
+
+fn generate_local_bridge_token() -> String {
+    use sha2::{Digest, Sha256};
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let pid = std::process::id();
+    let mut hasher = Sha256::new();
+    hasher.update(format!("filo-bridge-{pid}-{nanos}").as_bytes());
+    let digest = hasher.finalize();
+    digest[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>()
 }
 
 impl AppSettings {
@@ -142,6 +164,10 @@ impl AppSettings {
                     } else {
                         "manual".to_string()
                     };
+                }
+                if parsed.mcp_bridge_token.is_empty() {
+                    parsed.mcp_bridge_token = generate_local_bridge_token();
+                    let _ = parsed.save();
                 }
                 return parsed;
             }

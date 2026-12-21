@@ -24,6 +24,8 @@ import type {
   AppSettings,
   AudioInputDeviceInfo,
   IndexStatus,
+  McpAuditEntry,
+  McpBridgeInfo,
   McpClientStatus,
   ModelsStatus,
   McpTestResult,
@@ -75,6 +77,9 @@ export function Preferences() {
   const [copiedMcp, setCopiedMcp] = useState(false)
   const [testingMcp, setTestingMcp] = useState(false)
   const [mcpTestResult, setMcpTestResult] = useState<McpTestResult | null>(null)
+  const [mcpBridgeInfo, setMcpBridgeInfo] = useState<McpBridgeInfo | null>(null)
+  const [mcpAuditLogs, setMcpAuditLogs] = useState<McpAuditEntry[]>([])
+  const [copiedBridgeToken, setCopiedBridgeToken] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const [localName, setLocalName] = useState('')
@@ -96,6 +101,14 @@ export function Preferences() {
       void invokeIpc<McpClientStatus[]>('get_mcp_clients_status').then((list) => {
         if (Array.isArray(list)) setMcpClients(list)
       })
+      void invokeIpc<McpBridgeInfo>('get_mcp_bridge_info')
+        .then(setMcpBridgeInfo)
+        .catch(() => {})
+      void invokeIpc<McpAuditEntry[]>('get_mcp_audit_logs', { limit: 10 })
+        .then((rows) => {
+          if (Array.isArray(rows)) setMcpAuditLogs(rows)
+        })
+        .catch(() => {})
       void invokeIpc<AudioInputDeviceInfo[]>('list_audio_input_devices')
         .then((devs) => {
           if (Array.isArray(devs)) setAudioDevices(devs)
@@ -843,7 +856,64 @@ export function Preferences() {
                   {copiedMcp ? 'Copied' : 'Copy JSON'}
                 </button>
               </div>
+
+              {mcpBridgeInfo?.token && (
+                <div className="flex items-center justify-between gap-3 px-4 py-3 text-[12.5px]">
+                  <div className="min-w-0">
+                    <div className="font-medium text-[#141413]">
+                      Browser Extension Bridge Token
+                    </div>
+                    <div className="truncate font-mono text-[11px] text-[#8C877E]">
+                      Paste into Chrome/Edge MV3 popup when Localhost HTTP is enabled
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="cc-copy-bridge-token"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(mcpBridgeInfo.token)
+                      setCopiedBridgeToken(true)
+                      window.setTimeout(() => setCopiedBridgeToken(false), 1600)
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 font-mono text-[12px] text-[#1D4ED8] hover:underline"
+                  >
+                    {copiedBridgeToken ? (
+                      <Check className="h-3.5 w-3.5 text-[#15803D]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {copiedBridgeToken ? 'Copied' : 'Copy Token'}
+                  </button>
+                </div>
+              )}
             </div>
+
+            {mcpAuditLogs.length > 0 && (
+              <div
+                data-testid="cc-mcp-audit-log"
+                className="overflow-hidden rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white"
+              >
+                <div className="border-b border-[rgba(20,20,19,0.06)] bg-[#FAF8F5] px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#8C877E]">
+                  Recent Local MCP Audit Trail
+                </div>
+                <div className="divide-y divide-[rgba(20,20,19,0.05)]">
+                  {mcpAuditLogs.slice(0, 5).map((entry, idx) => (
+                    <div
+                      key={`${entry.timestampMs}-${idx}`}
+                      className="flex items-center justify-between gap-3 px-4 py-2 text-[12px]"
+                    >
+                      <span className="font-mono font-medium text-[#141413]">{entry.tool}</span>
+                      <span className="min-w-0 flex-1 truncate text-[#57534E]">
+                        {entry.summary}
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] text-[#15803D]">
+                        {entry.resultCount} hits
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         )}
 

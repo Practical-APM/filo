@@ -1,13 +1,23 @@
 //! Local Model Context Protocol (MCP) server (`filo --mcp` over `stdio` + opt-in `127.0.0.1`).
+//!
+//! Golden-Standard Coworker Layer:
+//! - 7 strictly read-only tools (`search_local_files`, `get_file_handle`, `read_file_excerpt`,
+//!   `read_spreadsheet_rows`, `list_recent_files`, `get_document_outline`, `read_files_batch`)
+//! - Structured provenance citations (`filename`, `sheet`, `row`, `chunkIndex`, `uri`)
+//! - Optional folder-scope least privilege (`allowed_folders`) & append-only JSONL audit trail
+//! - Cross-framework HTTP REST (`/v1/call`, `/manifest.json`, `/mcp`) + authenticated MV3 browser
+//!   extension handoff endpoint (`/v1/handoff/latest`).
 
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -15,6 +25,8 @@ use crate::db::Database;
 use crate::embeddings::EmbeddingEngine;
 use crate::platform::verify_readable;
 use crate::search::{search_hybrid, SearchMode};
+
+const MAX_EXTENSION_HANDOFF_FILE_BYTES: u64 = 25 * 1024 * 1024;
 
 /// Primary MCP transport uses `filo --mcp` over `stdio`.
 /// An optional `127.0.0.1` listener may be enabled in tray settings (off by default).
@@ -31,6 +43,52 @@ impl Default for McpConfig {
             stdio_enabled: true,
             localhost_listener_enabled: false,
             localhost_port: 3791,
+        }
+    }
+}
+
+/// Optional least-privilege policy and audit trail configuration for an MCP server instance.
+#[derive(Debug, Clone, Default)]
+pub struct McpPolicy {
+    pub allowed_folders: Vec<String>,
+    pub audit_log_path: Option<PathBuf>,
+}
+
+/// One staged local file queued for Track C Chrome/Edge MV3 browser extension injection.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedBrowserFile {
+    pub file_id: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub local_path: String,
+}
+
+/// Pending Track C handoff batch waiting on localhost for the browser extension.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedHandoffBatch {
+    pub batch_id: String,
+    pub created_at_ms: u64,
+    pub target_app: Option<String>,
+    pub files: Vec<StagedBrowserFile>,
+}
+
+/// Shared runtime state held by the optional `127.0.0.1` listener.
+#[derive(Debug)]
+pub struct McpHttpSharedState {
+    pub policy: Mutex<McpPolicy>,
+    pub bridge_token: String,
+    pub pending_handoff: Mutex<Option<StagedHandoffBatch>>,
+}
+
+impl McpHttpSharedState {
+    pub fn new(policy: McpPolicy, bridge_token: String) -> Self {
+        Self {
+            policy: Mutex::new(policy),
+            bridge_token,
+            pending_handoff: Mutex::new(None),
         }
     }
 }
@@ -55,7 +113,83 @@ struct JsonRpcResponse {
     error: Option<Value>,
 }
 
-/// Canonical MCP tool definitions matching `docs/CONTRACTS.md` + read-only agent coworker primitives.
+fn normalize_path_prefix(raw: &str) -> String {
+    let trimmed = raw.trim().replace('\\', "/");
+    trimmed.trim_end_matches('/').to_ascii_lowercase()
+}
+
+/// Check whether an indexed file URI falls within the configured MCP folder policy.
+/// Empty `allowed_folders` permits all indexed folders.
+pub fn is_uri_in_scope(uri: &str, allowed_folders: &[String]) -> bool {
+    if allowed_folders.is_empty() {
+        return true;
+    }
+    let norm_uri = normalize_path_prefix(uri);
+    allowed_folders.iter().any(|folder| {
+        let prefix = normalize_path_prefix(folder);
+        if prefix.is_empty() {
+            return true;
+        }
+        norm_uri == prefix || norm_uri.starts_with(&format!("{prefix}/"))
+    })
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn append_audit_event(
+    policy: &McpPolicy,
+    tool: &str,
+    summary: &str,
+    file_ids: &[String],
+    result_count: usize,
+) {
+    let Some(ref path) = policy.audit_log_path else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let entry = json!({
+        "timestampMs": now_ms(),
+        "tool": tool,
+        "summary": summary,
+        "fileIds": file_ids,
+        "resultCount": result_count,
+    });
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{entry}");
+    }
+}
+
+/// Read the latest MCP audit trail events (newest first) for Command Center compliance inspection.
+pub fn read_mcp_audit_logs(path: &Path, limit: usize) -> Vec<Value> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<Value> = raw
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect();
+    rows.reverse();
+    rows.truncate(limit.clamp(1, 200));
+    rows
+}
+
+fn format_citation(filename: &str, detail: &str) -> String {
+    if detail.trim().is_empty() {
+        filename.to_string()
+    } else {
+        format!("{filename} · {}", detail.trim())
+    }
+}
+
+/// Canonical 7-tool MCP definition catalog (strictly read-only).
 pub fn mcp_tools_list() -> Value {
     json!({
         "tools": [
@@ -86,7 +220,7 @@ pub fn mcp_tools_list() -> Value {
             },
             {
                 "name": "get_file_handle",
-                "description": "Return the verified, read-only local path and metadata for a file ID returned by search_local_files.",
+                "description": "Return the verified, read-only local path, size, and metadata for a file ID returned by search_local_files.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -97,7 +231,7 @@ pub fn mcp_tools_list() -> Value {
             },
             {
                 "name": "read_file_excerpt",
-                "description": "Read paginated indexed text/PDF/OCR chunks for a file ID safely in read-only mode without loading huge files into context.",
+                "description": "Read paginated indexed text/PDF/OCR chunks for a file ID safely in read-only mode with chunk provenance citations.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -110,7 +244,7 @@ pub fn mcp_tools_list() -> Value {
             },
             {
                 "name": "read_spreadsheet_rows",
-                "description": "Inspect matching sheet, row, and column cell values inside an indexed Excel/CSV file.",
+                "description": "Inspect matching sheet tabs, rows, and column cell values inside an indexed Excel/CSV workbook with row citations.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -132,16 +266,94 @@ pub fn mcp_tools_list() -> Value {
                         "folder": { "type": "string" }
                     }
                 }
+            },
+            {
+                "name": "get_document_outline",
+                "description": "Inspect a file's structure (Excel sheet tabs & row counts, or document chunk count & section headings) in one fast call before reading excerpts.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "file_id": { "type": "string" }
+                    },
+                    "required": ["file_id"]
+                }
+            },
+            {
+                "name": "read_files_batch",
+                "description": "Read concise excerpts or matching spreadsheet rows across 1 to 5 file IDs in one turn for multi-document cross-checking.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "file_ids": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "minItems": 1,
+                            "maxItems": 5
+                        },
+                        "max_chunks_per_file": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 5,
+                            "default": 2
+                        }
+                    },
+                    "required": ["file_ids"]
+                }
             }
         ]
     })
 }
 
-/// Process a single MCP JSON-RPC 2.0 request against the local SQLite index.
+/// Machine-readable standalone MCP manifest (`filo --mcp-manifest` & `GET /manifest.json`).
+pub fn mcp_manifest(http_port: u16) -> Value {
+    json!({
+        "name": "filo-mcp",
+        "displayName": "Fi/o Local Context Server",
+        "version": env!("CARGO_PKG_VERSION"),
+        "protocolVersion": "2024-11-05",
+        "readOnly": true,
+        "cloudUploads": false,
+        "transports": {
+            "stdio": {
+                "command": "filo",
+                "args": ["--mcp"],
+                "optionalFlags": ["--scope <folder_path>", "--http [port]"]
+            },
+            "http": {
+                "baseUrl": format!("http://127.0.0.1:{http_port}"),
+                "health": "/health",
+                "manifest": "/manifest.json",
+                "jsonRpc": "/mcp",
+                "restCall": "/v1/call"
+            }
+        },
+        "resources": {
+            "uriScheme": "filo://file/{file_id}",
+            "methods": ["resources/list", "resources/read"]
+        },
+        "sdks": {
+            "typescript": "@filo/mcp-client",
+            "python": "filo-mcp"
+        },
+        "tools": mcp_tools_list()["tools"]
+    })
+}
+
+/// Process a single MCP JSON-RPC 2.0 request using default unrestricted indexed scope.
 pub fn handle_mcp_request(
     raw_line: &str,
     db: &Database,
     embedder: Option<&EmbeddingEngine>,
+) -> Option<String> {
+    handle_mcp_request_with_policy(raw_line, db, embedder, &McpPolicy::default())
+}
+
+/// Process a single MCP JSON-RPC 2.0 request enforcing `McpPolicy` (folder scope + audit log).
+pub fn handle_mcp_request_with_policy(
+    raw_line: &str,
+    db: &Database,
+    embedder: Option<&EmbeddingEngine>,
+    policy: &McpPolicy,
 ) -> Option<String> {
     let req: JsonRpcRequest = match serde_json::from_str(raw_line) {
         Ok(r) => r,
@@ -190,9 +402,11 @@ pub fn handle_mcp_request(
         },
         "resources/list" => {
             let items = db
-                .list_recent_files(15, None, None)
+                .list_recent_files(30, None, None)
                 .unwrap_or_default()
                 .into_iter()
+                .filter(|r| is_uri_in_scope(&r.uri, &policy.allowed_folders))
+                .take(15)
                 .map(|r| {
                     json!({
                         "uri": format!("filo://file/{}", r.id),
@@ -216,7 +430,16 @@ pub fn handle_mcp_request(
                 db.get_file_by_id(file_id),
                 db.read_file_chunks(file_id, 0, 10),
             ) {
-                (Ok(Some(rec)), Ok((_total, chunks))) => {
+                (Ok(Some(rec)), Ok((_total, chunks)))
+                    if is_uri_in_scope(&rec.uri, &policy.allowed_folders) =>
+                {
+                    append_audit_event(
+                        policy,
+                        "resources/read",
+                        &rec.filename,
+                        std::slice::from_ref(&rec.id),
+                        chunks.len(),
+                    );
                     let body = chunks
                         .into_iter()
                         .map(|(_, c)| c)
@@ -235,6 +458,14 @@ pub fn handle_mcp_request(
                         error: None,
                     }
                 }
+                (Ok(Some(_)), _) => JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: None,
+                    error: Some(
+                        json!({ "code": -32001, "message": "file outside allowed MCP folder scope" }),
+                    ),
+                },
                 _ => JsonRpcResponse {
                     jsonrpc: "2.0",
                     id,
@@ -245,7 +476,7 @@ pub fn handle_mcp_request(
                 },
             }
         }
-        "tools/call" => handle_tool_call(id, &req.params, db, embedder),
+        "tools/call" => handle_tool_call(id, &req.params, db, embedder, policy),
         other => JsonRpcResponse {
             jsonrpc: "2.0",
             id,
@@ -257,11 +488,24 @@ pub fn handle_mcp_request(
     serde_json::to_string(&response).ok()
 }
 
+fn scope_denied_response(id: Value, file_id: &str) -> JsonRpcResponse {
+    JsonRpcResponse {
+        jsonrpc: "2.0",
+        id,
+        result: Some(json!({
+            "isError": true,
+            "content": [{ "type": "text", "text": format!("Access denied: {file_id} is outside allowed MCP folders") }]
+        })),
+        error: None,
+    }
+}
+
 fn handle_tool_call(
     id: Value,
     params: &Value,
     db: &Database,
     embedder: Option<&EmbeddingEngine>,
+    policy: &McpPolicy,
 ) -> JsonRpcResponse {
     let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params
@@ -291,10 +535,30 @@ fn handle_tool_call(
                 .and_then(Value::as_u64)
                 .unwrap_or(5)
                 .clamp(1, 20) as usize;
+            let raw_limit = if policy.allowed_folders.is_empty() {
+                limit
+            } else {
+                (limit * 3).min(40)
+            };
 
-            match search_hybrid(db.conn(), query, mode, embedder, limit) {
-                Ok(results) => {
-                    let payload = json!({ "results": results });
+            match search_hybrid(db.conn(), query, mode, embedder, raw_limit) {
+                Ok(mut results) => {
+                    results.retain(|r| is_uri_in_scope(&r.uri, &policy.allowed_folders));
+                    results.truncate(limit);
+                    let ids: Vec<String> = results.iter().map(|r| r.file_id.clone()).collect();
+                    append_audit_event(policy, "search_local_files", query, &ids, results.len());
+                    let citations: Vec<Value> = results
+                        .iter()
+                        .map(|r| {
+                            json!({
+                                "fileId": r.file_id,
+                                "citation": format_citation(&r.filename, &r.snippet),
+                                "uri": r.uri,
+                                "modifiedAt": r.modified_at
+                            })
+                        })
+                        .collect();
+                    let payload = json!({ "results": results, "citations": citations });
                     let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
                     JsonRpcResponse {
                         jsonrpc: "2.0",
@@ -328,11 +592,21 @@ fn handle_tool_call(
 
             match db.get_file_by_id(file_id) {
                 Ok(Some(record)) => {
+                    if !is_uri_in_scope(&record.uri, &policy.allowed_folders) {
+                        return scope_denied_response(id, file_id);
+                    }
                     let local_path = record
                         .local_cache_path
                         .clone()
                         .unwrap_or_else(|| record.uri.clone());
                     let readable = verify_readable(Path::new(&local_path));
+                    append_audit_event(
+                        policy,
+                        "get_file_handle",
+                        &record.filename,
+                        std::slice::from_ref(&record.id),
+                        1,
+                    );
                     let payload = json!({
                         "fileId": record.id,
                         "filename": record.filename,
@@ -398,13 +672,28 @@ fn handle_tool_call(
                 db.read_file_chunks(file_id, offset, max_chunks),
             ) {
                 (Ok(Some(rec)), Ok((total, chunks))) => {
+                    if !is_uri_in_scope(&rec.uri, &policy.allowed_folders) {
+                        return scope_denied_response(id, file_id);
+                    }
+                    append_audit_event(
+                        policy,
+                        "read_file_excerpt",
+                        &rec.filename,
+                        std::slice::from_ref(&rec.id),
+                        chunks.len(),
+                    );
+                    let fname = rec.filename.clone();
                     let payload = json!({
                         "fileId": rec.id,
-                        "filename": rec.filename,
+                        "filename": fname,
                         "uri": rec.uri,
                         "totalChunks": total,
                         "chunkOffset": offset,
-                        "chunks": chunks.into_iter().map(|(idx, content)| json!({ "index": idx, "content": content })).collect::<Vec<_>>()
+                        "chunks": chunks.into_iter().map(|(idx, content)| json!({
+                            "index": idx,
+                            "citation": format!("{fname} · chunk #{idx}"),
+                            "content": content
+                        })).collect::<Vec<_>>()
                     });
                     let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
                     JsonRpcResponse {
@@ -451,11 +740,51 @@ fn handle_tool_call(
                 .and_then(Value::as_u64)
                 .unwrap_or(15)
                 .clamp(1, 50) as usize;
+            let rec = match db.get_file_by_id(file_id) {
+                Ok(Some(r)) => {
+                    if !is_uri_in_scope(&r.uri, &policy.allowed_folders) {
+                        return scope_denied_response(id, file_id);
+                    }
+                    r
+                }
+                Ok(None) => {
+                    return JsonRpcResponse {
+                        jsonrpc: "2.0",
+                        id,
+                        result: Some(json!({
+                            "isError": true,
+                            "content": [{ "type": "text", "text": format!("File not found: {file_id}") }]
+                        })),
+                        error: None,
+                    };
+                }
+                Err(err) => {
+                    return JsonRpcResponse {
+                        jsonrpc: "2.0",
+                        id,
+                        result: None,
+                        error: Some(json!({ "code": -32000, "message": err.to_string() })),
+                    };
+                }
+            };
             match db.read_spreadsheet_rows(file_id, filter, limit) {
                 Ok(rows) => {
+                    append_audit_event(
+                        policy,
+                        "read_spreadsheet_rows",
+                        &rec.filename,
+                        std::slice::from_ref(&rec.id),
+                        rows.len(),
+                    );
                     let payload = json!({
                         "fileId": file_id,
-                        "rows": rows.into_iter().map(|(location, cells)| json!({ "location": location, "cells": cells })).collect::<Vec<_>>()
+                        "filename": rec.filename,
+                        "uri": rec.uri,
+                        "rows": rows.into_iter().map(|(location, cells)| json!({
+                            "location": location,
+                            "citation": format_citation(&rec.filename, &location),
+                            "cells": cells
+                        })).collect::<Vec<_>>()
                     });
                     let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
                     JsonRpcResponse {
@@ -484,8 +813,23 @@ fn handle_tool_call(
                 .clamp(1, 50) as usize;
             let extension = args.get("extension").and_then(Value::as_str);
             let folder = args.get("folder").and_then(Value::as_str);
-            match db.list_recent_files(limit, extension, folder) {
-                Ok(records) => {
+            let fetch_limit = if policy.allowed_folders.is_empty() {
+                limit
+            } else {
+                50
+            };
+            match db.list_recent_files(fetch_limit, extension, folder) {
+                Ok(mut records) => {
+                    records.retain(|r| is_uri_in_scope(&r.uri, &policy.allowed_folders));
+                    records.truncate(limit);
+                    let ids: Vec<String> = records.iter().map(|r| r.id.clone()).collect();
+                    append_audit_event(
+                        policy,
+                        "list_recent_files",
+                        extension.unwrap_or("all"),
+                        &ids,
+                        records.len(),
+                    );
                     let payload = json!({ "files": records });
                     let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
                     JsonRpcResponse {
@@ -506,6 +850,138 @@ fn handle_tool_call(
                 },
             }
         }
+        "get_document_outline" => {
+            let Some(file_id) = args.get("file_id").and_then(Value::as_str) else {
+                return JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: None,
+                    error: Some(
+                        json!({ "code": -32602, "message": "missing required parameter: file_id" }),
+                    ),
+                };
+            };
+            match db.get_document_outline(file_id) {
+                Ok(Some(outline)) => {
+                    if !is_uri_in_scope(&outline.record.uri, &policy.allowed_folders) {
+                        return scope_denied_response(id, file_id);
+                    }
+                    append_audit_event(
+                        policy,
+                        "get_document_outline",
+                        &outline.record.filename,
+                        std::slice::from_ref(&outline.record.id),
+                        1,
+                    );
+                    let payload = serde_json::to_value(&outline).unwrap_or_default();
+                    let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
+                    JsonRpcResponse {
+                        jsonrpc: "2.0",
+                        id,
+                        result: Some(json!({
+                            "content": [{ "type": "text", "text": text }],
+                            "structuredContent": payload
+                        })),
+                        error: None,
+                    }
+                }
+                Ok(None) => JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: Some(json!({
+                        "isError": true,
+                        "content": [{ "type": "text", "text": format!("File not found: {file_id}") }]
+                    })),
+                    error: None,
+                },
+                Err(err) => JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: None,
+                    error: Some(json!({ "code": -32000, "message": err.to_string() })),
+                },
+            }
+        }
+        "read_files_batch" => {
+            let Some(file_ids_val) = args.get("file_ids").and_then(Value::as_array) else {
+                return JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: None,
+                    error: Some(
+                        json!({ "code": -32602, "message": "missing required array parameter: file_ids" }),
+                    ),
+                };
+            };
+            let max_chunks = args
+                .get("max_chunks_per_file")
+                .and_then(Value::as_u64)
+                .unwrap_or(2)
+                .clamp(1, 5) as usize;
+            let file_ids: Vec<String> = file_ids_val
+                .iter()
+                .filter_map(Value::as_str)
+                .take(5)
+                .map(ToString::to_string)
+                .collect();
+
+            let mut documents = Vec::with_capacity(file_ids.len());
+            let mut accessed_ids = Vec::new();
+            for fid in &file_ids {
+                if let Ok(Some(rec)) = db.get_file_by_id(fid) {
+                    if !is_uri_in_scope(&rec.uri, &policy.allowed_folders) {
+                        documents.push(json!({ "fileId": fid, "error": "outside_scope" }));
+                        continue;
+                    }
+                    accessed_ids.push(rec.id.clone());
+                    let chunks = db
+                        .read_file_chunks(fid, 0, max_chunks)
+                        .map(|(_, c)| c)
+                        .unwrap_or_default();
+                    let sheet_rows = if chunks.is_empty() {
+                        db.read_spreadsheet_rows(fid, None, 10).unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    let fname = rec.filename.clone();
+                    documents.push(json!({
+                        "fileId": rec.id,
+                        "filename": fname,
+                        "uri": rec.uri,
+                        "chunks": chunks.into_iter().map(|(idx, content)| json!({
+                            "index": idx,
+                            "citation": format!("{fname} · chunk #{idx}"),
+                            "content": content
+                        })).collect::<Vec<_>>(),
+                        "spreadsheetRows": sheet_rows.into_iter().map(|(loc, cells)| json!({
+                            "location": loc,
+                            "citation": format_citation(&fname, &loc),
+                            "cells": cells
+                        })).collect::<Vec<_>>()
+                    }));
+                } else {
+                    documents.push(json!({ "fileId": fid, "error": "not_found" }));
+                }
+            }
+            append_audit_event(
+                policy,
+                "read_files_batch",
+                &format!("{} files", accessed_ids.len()),
+                &accessed_ids,
+                documents.len(),
+            );
+            let payload = json!({ "documents": documents });
+            let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
+            JsonRpcResponse {
+                jsonrpc: "2.0",
+                id,
+                result: Some(json!({
+                    "content": [{ "type": "text", "text": text }],
+                    "structuredContent": payload
+                })),
+                error: None,
+            }
+        }
         unknown => JsonRpcResponse {
             jsonrpc: "2.0",
             id,
@@ -517,6 +993,15 @@ fn handle_tool_call(
 
 /// Run the blocking `filo --mcp` JSON-RPC server over `stdio`.
 pub fn run_mcp_stdio(db_path: &Path, models_dir: &Path) -> crate::Result<()> {
+    run_mcp_stdio_with_policy(db_path, models_dir, McpPolicy::default())
+}
+
+/// Run `filo --mcp` over `stdio` enforcing an explicit folder-scope & audit policy.
+pub fn run_mcp_stdio_with_policy(
+    db_path: &Path,
+    models_dir: &Path,
+    policy: McpPolicy,
+) -> crate::Result<()> {
     let db = Database::open(db_path)?;
     let _ = db.configure_read_only();
     let embedder = EmbeddingEngine::new(models_dir);
@@ -536,7 +1021,8 @@ pub fn run_mcp_stdio(db_path: &Path, models_dir: &Path) -> crate::Result<()> {
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(reply) = handle_mcp_request(trimmed, &db, Some(&embedder)) {
+        if let Some(reply) = handle_mcp_request_with_policy(trimmed, &db, Some(&embedder), &policy)
+        {
             writeln!(writer, "{reply}")?;
             writer.flush()?;
         }
@@ -544,22 +1030,56 @@ pub fn run_mcp_stdio(db_path: &Path, models_dir: &Path) -> crate::Result<()> {
     Ok(())
 }
 
-/// Handle for the opt-in local-only `127.0.0.1` MCP listener.
+/// Run standalone blocking HTTP/REST/MCP listener (`filo --mcp --http [port]`).
+pub fn run_mcp_http_blocking(
+    db_path: PathBuf,
+    models_dir: PathBuf,
+    port: u16,
+    policy: McpPolicy,
+    bridge_token: String,
+) -> crate::Result<()> {
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let shared = Arc::new(McpHttpSharedState::new(policy, bridge_token));
+    let db = Database::open(&db_path)?;
+    let _ = db.configure_read_only();
+    let embedder = EmbeddingEngine::new(&models_dir);
+    for stream in listener.incoming().flatten() {
+        let _ = handle_http_connection(stream, &db, &embedder, port, &shared);
+    }
+    Ok(())
+}
+
+/// Handle for the opt-in local-only `127.0.0.1` MCP + Track C extension listener.
 pub struct McpHttpHandle {
     stop_flag: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    shared: Arc<McpHttpSharedState>,
 }
 
 impl McpHttpHandle {
-    pub fn start(
-        db_path: std::path::PathBuf,
-        models_dir: std::path::PathBuf,
+    pub fn start(db_path: PathBuf, models_dir: PathBuf, port: u16) -> crate::Result<Self> {
+        Self::start_with_policy(
+            db_path,
+            models_dir,
+            port,
+            McpPolicy::default(),
+            String::new(),
+        )
+    }
+
+    pub fn start_with_policy(
+        db_path: PathBuf,
+        models_dir: PathBuf,
         port: u16,
+        policy: McpPolicy,
+        bridge_token: String,
     ) -> crate::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", port))?;
         listener.set_nonblocking(true)?;
         let stop_flag = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop_flag);
+        let shared = Arc::new(McpHttpSharedState::new(policy, bridge_token));
+        let worker_shared = Arc::clone(&shared);
 
         let worker = thread::Builder::new()
             .name("filo-mcp-localhost".to_string())
@@ -572,7 +1092,13 @@ impl McpHttpHandle {
                 while !worker_stop.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let _ = handle_http_connection(stream, &db, &embedder);
+                            let _ = handle_http_connection(
+                                stream,
+                                &db,
+                                &embedder,
+                                port,
+                                &worker_shared,
+                            );
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                             thread::sleep(Duration::from_millis(40));
@@ -585,7 +1111,20 @@ impl McpHttpHandle {
         Ok(Self {
             stop_flag,
             worker: Some(worker),
+            shared,
         })
+    }
+
+    pub fn update_policy(&self, policy: McpPolicy) {
+        if let Ok(mut g) = self.shared.policy.lock() {
+            *g = policy;
+        }
+    }
+
+    pub fn stage_handoff_batch(&self, batch: StagedHandoffBatch) {
+        if let Ok(mut g) = self.shared.pending_handoff.lock() {
+            *g = Some(batch);
+        }
     }
 }
 
@@ -598,10 +1137,26 @@ impl Drop for McpHttpHandle {
     }
 }
 
+fn write_http_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &str,
+) -> std::io::Result<()> {
+    let resp = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, X-Filo-Token\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    stream.write_all(resp.as_bytes())
+}
+
 fn handle_http_connection(
     mut stream: TcpStream,
     db: &Database,
     embedder: &EmbeddingEngine,
+    port: u16,
+    shared: &McpHttpSharedState,
 ) -> std::io::Result<()> {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
@@ -612,6 +1167,7 @@ fn handle_http_connection(
     }
 
     let mut content_length = 0usize;
+    let mut provided_token = String::new();
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header)? == 0 {
@@ -624,19 +1180,97 @@ fn handle_http_connection(
         if let Some((k, v)) = trimmed.split_once(':') {
             if k.eq_ignore_ascii_case("content-length") {
                 content_length = v.trim().parse().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("x-filo-token") {
+                provided_token = v.trim().to_string();
             }
         }
     }
 
-    if request_line.starts_with("GET /health") {
-        let body = r#"{"status":"ok","server":"filo-mcp"}"#;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        stream.write_all(resp.as_bytes())?;
-        return Ok(());
+    if request_line.starts_with("OPTIONS ") {
+        return write_http_response(&mut stream, "204 No Content", "text/plain", "");
+    }
+
+    let path = request_line
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("/")
+        .split('?')
+        .next()
+        .unwrap_or("/");
+
+    if request_line.starts_with("GET ") && path == "/health" {
+        let body = json!({
+            "status": "ok",
+            "server": "filo-mcp",
+            "version": env!("CARGO_PKG_VERSION"),
+            "toolsCount": 7
+        })
+        .to_string();
+        return write_http_response(&mut stream, "200 OK", "application/json", &body);
+    }
+
+    if request_line.starts_with("GET ") && path == "/manifest.json" {
+        let body = mcp_manifest(port).to_string();
+        return write_http_response(&mut stream, "200 OK", "application/json", &body);
+    }
+
+    if path == "/v1/handoff/latest" || path == "/v1/handoff/consume" {
+        if !shared.bridge_token.is_empty() && provided_token != shared.bridge_token {
+            return write_http_response(
+                &mut stream,
+                "401 Unauthorized",
+                "application/json",
+                r#"{"error":"invalid X-Filo-Token"}"#,
+            );
+        }
+        if request_line.starts_with("POST ") && path == "/v1/handoff/consume" {
+            if let Ok(mut g) = shared.pending_handoff.lock() {
+                *g = None;
+            }
+            return write_http_response(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                r#"{"ok":true}"#,
+            );
+        }
+        let batch_opt = shared.pending_handoff.lock().ok().and_then(|g| g.clone());
+        let Some(batch) = batch_opt else {
+            return write_http_response(
+                &mut stream,
+                "200 OK",
+                "application/json",
+                r#"{"pending":false,"files":[]}"#,
+            );
+        };
+        let mut encoded_files = Vec::new();
+        for f in &batch.files {
+            let p = Path::new(&f.local_path);
+            if !p.exists() || f.size_bytes > MAX_EXTENSION_HANDOFF_FILE_BYTES {
+                continue;
+            }
+            if let Ok(mut fh) = File::open(p) {
+                let mut bytes = Vec::new();
+                if fh.read_to_end(&mut bytes).is_ok() {
+                    encoded_files.push(json!({
+                        "fileId": f.file_id,
+                        "filename": f.filename,
+                        "mimeType": f.mime_type,
+                        "sizeBytes": f.size_bytes,
+                        "base64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+                    }));
+                }
+            }
+        }
+        let body = json!({
+            "pending": !encoded_files.is_empty(),
+            "batchId": batch.batch_id,
+            "createdAtMs": batch.created_at_ms,
+            "targetApp": batch.target_app,
+            "files": encoded_files,
+        })
+        .to_string();
+        return write_http_response(&mut stream, "200 OK", "application/json", &body);
     }
 
     let mut body_buf = vec![0u8; content_length.min(1024 * 1024)];
@@ -644,16 +1278,35 @@ fn handle_http_connection(
         reader.read_exact(&mut body_buf)?;
     }
     let body_str = String::from_utf8_lossy(&body_buf);
-    let reply =
-        handle_mcp_request(body_str.trim(), db, Some(embedder)).unwrap_or_else(|| "{}".to_string());
+    let policy = shared.policy.lock().map(|g| g.clone()).unwrap_or_default();
 
-    let resp = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        reply.len(),
-        reply
-    );
-    stream.write_all(resp.as_bytes())?;
-    Ok(())
+    if path == "/v1/call" {
+        let parsed: Value = serde_json::from_str(body_str.trim()).unwrap_or_else(|_| json!({}));
+        let tool = parsed
+            .get("name")
+            .or_else(|| parsed.get("tool"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let args = parsed
+            .get("arguments")
+            .or_else(|| parsed.get("args"))
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let rpc_wrap = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": tool, "arguments": args }
+        })
+        .to_string();
+        let reply = handle_mcp_request_with_policy(&rpc_wrap, db, Some(embedder), &policy)
+            .unwrap_or_else(|| "{}".to_string());
+        return write_http_response(&mut stream, "200 OK", "application/json", &reply);
+    }
+
+    let reply = handle_mcp_request_with_policy(body_str.trim(), db, Some(embedder), &policy)
+        .unwrap_or_else(|| "{}".to_string());
+    write_http_response(&mut stream, "200 OK", "application/json", &reply)
 }
 
 #[cfg(test)]
@@ -664,7 +1317,7 @@ mod tests {
     use crate::search::SourceType;
 
     #[test]
-    fn handles_mcp_initialize_list_and_tool_calls() {
+    fn handles_mcp_initialize_list_and_all_seven_tool_calls() {
         let mut db = Database::open_in_memory().expect("open db");
         let tmp = tempfile::NamedTempFile::new().expect("temp file");
         let uri = tmp.path().to_string_lossy().to_string();
@@ -707,7 +1360,8 @@ mod tests {
         )
         .expect("list reply");
         assert!(list_reply.contains("search_local_files"));
-        assert!(list_reply.contains("get_file_handle"));
+        assert!(list_reply.contains("get_document_outline"));
+        assert!(list_reply.contains("read_files_batch"));
 
         let search_reply = handle_mcp_request(
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_local_files","arguments":{"query":"8849","mode":"exact","limit":5}}}"#,
@@ -716,7 +1370,7 @@ mod tests {
         )
         .expect("search reply");
         assert!(search_reply.contains(&file_id));
-        assert!(search_reply.contains("Q4_Vendor_Ledger.xlsx"));
+        assert!(search_reply.contains("citations"));
 
         let handle_req = format!(
             r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"get_file_handle","arguments":{{"file_id":"{file_id}"}}}}}}"#
@@ -729,9 +1383,23 @@ mod tests {
         );
         let sheet_reply = handle_mcp_request(&sheet_req, &db, None).expect("sheet reply");
         assert!(sheet_reply.contains("Row 412"));
+        assert!(sheet_reply.contains("citation"));
+
+        let outline_req = format!(
+            r#"{{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{{"name":"get_document_outline","arguments":{{"file_id":"{file_id}"}}}}}}"#
+        );
+        let outline_reply = handle_mcp_request(&outline_req, &db, None).expect("outline reply");
+        assert!(outline_reply.contains("Sheet1"));
+        assert!(outline_reply.contains("totalSpreadsheetRows"));
+
+        let batch_req = format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{{"name":"read_files_batch","arguments":{{"file_ids":["{file_id}"]}}}}}}"#
+        );
+        let batch_reply = handle_mcp_request(&batch_req, &db, None).expect("batch reply");
+        assert!(batch_reply.contains("Q4_Vendor_Ledger.xlsx"));
 
         let recent_reply = handle_mcp_request(
-            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_recent_files","arguments":{"limit":5}}}"#,
+            r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"list_recent_files","arguments":{"limit":5}}}"#,
             &db,
             None,
         )
@@ -739,11 +1407,75 @@ mod tests {
         assert!(recent_reply.contains("Q4_Vendor_Ledger.xlsx"));
 
         let res_reply = handle_mcp_request(
-            r#"{"jsonrpc":"2.0","id":7,"method":"resources/list","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":9,"method":"resources/list","params":{}}"#,
             &db,
             None,
         )
         .expect("resources reply");
         assert!(res_reply.contains("filo://file/"));
+    }
+
+    #[test]
+    fn enforces_folder_scope_policy_and_records_audit_trail() {
+        let mut db = Database::open_in_memory().expect("open db");
+        let audit_tmp = tempfile::NamedTempFile::new().expect("audit file");
+        let meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Private/Taxes.pdf".to_string(),
+            filename: "Taxes.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 1024,
+            modified_at: 1_700_000_000,
+            content_hash: None,
+            local_cache_path: None,
+        };
+        let doc = ParsedDocument {
+            chunks: vec!["tax return confidential".to_string()],
+            tabular_cells: vec![],
+            warnings: vec![],
+        };
+        let file_id = db.upsert_indexed_file(&meta, &doc).expect("upsert");
+
+        let policy = McpPolicy {
+            allowed_folders: vec!["/Users/sakar/Work".to_string()],
+            audit_log_path: Some(audit_tmp.path().to_path_buf()),
+        };
+        let denied = handle_mcp_request_with_policy(
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"get_file_handle","arguments":{{"file_id":"{file_id}"}}}}}}"#
+            ),
+            &db,
+            None,
+            &policy,
+        )
+        .expect("scope reply");
+        assert!(denied.contains("outside allowed MCP folders"));
+
+        let allowed_policy = McpPolicy {
+            allowed_folders: vec!["/Users/sakar/Private".to_string()],
+            audit_log_path: Some(audit_tmp.path().to_path_buf()),
+        };
+        let allowed = handle_mcp_request_with_policy(
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"get_file_handle","arguments":{{"file_id":"{file_id}"}}}}}}"#
+            ),
+            &db,
+            None,
+            &allowed_policy,
+        )
+        .expect("allowed reply");
+        assert!(allowed.contains("Taxes.pdf"));
+
+        let logs = read_mcp_audit_logs(audit_tmp.path(), 10);
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0]["tool"], "get_file_handle");
+    }
+
+    #[test]
+    fn generates_machine_readable_manifest() {
+        let m = mcp_manifest(3791);
+        assert_eq!(m["tools"].as_array().map_or(0, Vec::len), 7);
+        assert_eq!(m["transports"]["http"]["restCall"], "/v1/call");
     }
 }

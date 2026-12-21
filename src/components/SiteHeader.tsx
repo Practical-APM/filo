@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, ChevronDown } from 'lucide-react'
 import { Wordmark } from './Wordmark'
 
-export type LandingRoute = 'home' | 'roadmap' | 'performance' | 'mcp'
+export type LandingRoute = 'home' | 'roadmap' | 'performance' | 'mcp' | 'help'
 
 export const DMG_DOWNLOAD_PATH = '/downloads/Filo_0.2.0_aarch64.dmg'
+export const WIN_KIT_DOWNLOAD_PATH = '/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip'
+export const LINUX_KIT_DOWNLOAD_PATH = '/downloads/Filo_Linux_Setup_Kit_v0.3.0.zip'
 
 interface SiteHeaderProps {
   activeRoute: LandingRoute
@@ -16,6 +18,7 @@ const NAV_ITEMS: Array<{ id: LandingRoute; label: string; route: LandingRoute }>
   { id: 'roadmap', label: 'Roadmap', route: 'roadmap' },
   { id: 'performance', label: 'Performance', route: 'performance' },
   { id: 'mcp', label: 'Local MCP', route: 'mcp' },
+  { id: 'help', label: 'Help', route: 'help' },
 ]
 
 export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
@@ -127,39 +130,47 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
 
               <div className="my-1 border-t border-[rgba(20,20,19,0.06)]" />
 
-              <button
-                type="button"
+              <a
                 role="menuitem"
-                disabled
-                aria-disabled="true"
+                href={WIN_KIT_DOWNLOAD_PATH}
+                download="Filo_Windows_Setup_Kit_v0.3.0.zip"
                 data-testid="platform-option-windows"
-                className="flex w-full cursor-not-allowed items-center justify-between gap-3 rounded-[11px] px-3 py-2.5 text-left opacity-70"
+                onClick={() => {
+                  setMenuOpen(false)
+                  onNavigate('help', '#windows')
+                }}
+                className="flex items-center justify-between gap-3 rounded-[11px] px-3 py-2.5 transition hover:bg-[#F5F2EC]"
               >
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium text-[#141413]">Windows</div>
-                  <div className="text-[11.5px] text-[#8C877E]">x64 &amp; ARM64 native build</div>
+                  <div className="text-[11.5px] text-[#57534E]">WinRT OCR · Setup &amp; SDK Kit</div>
                 </div>
-                <span className="shrink-0 whitespace-nowrap rounded-full bg-[#F2EFE9] px-2.5 py-1 text-[11px] font-medium text-[#57534E]">
-                  Coming soon
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8]">
+                  <ArrowDownToLine className="h-3 w-3" />
+                  .zip
                 </span>
-              </button>
+              </a>
 
-              <button
-                type="button"
+              <a
                 role="menuitem"
-                disabled
-                aria-disabled="true"
+                href={LINUX_KIT_DOWNLOAD_PATH}
+                download="Filo_Linux_Setup_Kit_v0.3.0.zip"
                 data-testid="platform-option-linux"
-                className="flex w-full cursor-not-allowed items-center justify-between gap-3 rounded-[11px] px-3 py-2.5 text-left opacity-70"
+                onClick={() => {
+                  setMenuOpen(false)
+                  onNavigate('help', '#linux')
+                }}
+                className="flex items-center justify-between gap-3 rounded-[11px] px-3 py-2.5 transition hover:bg-[#F5F2EC]"
               >
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium text-[#141413]">Linux</div>
-                  <div className="text-[11.5px] text-[#8C877E]">AppImage &amp; .deb package</div>
+                  <div className="text-[11.5px] text-[#57534E]">Tesseract OCR · Setup &amp; SDK Kit</div>
                 </div>
-                <span className="shrink-0 whitespace-nowrap rounded-full bg-[#F2EFE9] px-2.5 py-1 text-[11px] font-medium text-[#57534E]">
-                  Coming soon
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8]">
+                  <ArrowDownToLine className="h-3 w-3" />
+                  .zip
                 </span>
-              </button>
+              </a>
             </div>
           )}
         </div>

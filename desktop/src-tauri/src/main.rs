@@ -2,17 +2,77 @@
 
 use std::path::PathBuf;
 
+use filo_core::mcp::{mcp_manifest, run_mcp_http_blocking, run_mcp_stdio_with_policy, McpPolicy};
 use filo_core::{BUNDLE_ID, DB_FILENAME};
+
+fn parse_scope_flags(args: &[String]) -> Vec<String> {
+    let mut scopes = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--scope" {
+            if let Some(dir) = args.get(i + 1) {
+                if !dir.starts_with('-') {
+                    scopes.push(dir.clone());
+                }
+            }
+        } else if let Some(val) = args[i].strip_prefix("--scope=") {
+            if !val.trim().is_empty() {
+                scopes.push(val.trim().to_string());
+            }
+        }
+        i += 1;
+    }
+    scopes
+}
+
+fn parse_http_port(args: &[String]) -> Option<u16> {
+    for i in 0..args.len() {
+        if args[i] == "--http" {
+            let port = args
+                .get(i + 1)
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or(3791);
+            return Some(port);
+        } else if let Some(val) = args[i].strip_prefix("--http=") {
+            return Some(val.parse::<u16>().unwrap_or(3791));
+        }
+    }
+    None
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+
+    if args.iter().any(|arg| arg == "--mcp-manifest") {
+        let port = parse_http_port(&args).unwrap_or(3791);
+        let manifest = mcp_manifest(port);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&manifest).unwrap_or_default()
+        );
+        return;
+    }
+
     if args.iter().any(|arg| arg == "--mcp") {
         let app_dir = dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join(BUNDLE_ID);
         let db_path = app_dir.join(DB_FILENAME);
         let models_dir = app_dir.join("models");
-        if let Err(err) = filo_core::mcp::run_mcp_stdio(&db_path, &models_dir) {
+        let policy = McpPolicy {
+            allowed_folders: parse_scope_flags(&args),
+            audit_log_path: Some(app_dir.join("mcp_audit.jsonl")),
+        };
+
+        if let Some(port) = parse_http_port(&args) {
+            eprintln!("Fi/o MCP listening on http://127.0.0.1:{port} (POST /mcp, POST /v1/call)");
+            if let Err(err) =
+                run_mcp_http_blocking(db_path, models_dir, port, policy, String::new())
+            {
+                eprintln!("filo --mcp --http exited with error: {err}");
+                std::process::exit(1);
+            }
+        } else if let Err(err) = run_mcp_stdio_with_policy(&db_path, &models_dir, policy) {
             eprintln!("filo --mcp exited with error: {err}");
             std::process::exit(1);
         }

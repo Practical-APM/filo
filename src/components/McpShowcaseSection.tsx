@@ -157,7 +157,9 @@ export function McpShowcaseSection({ compactTop = false }: { compactTop?: boolea
                   Exposes <code className="font-mono text-[12px]">search_local_files</code>,{' '}
                   <code className="font-mono text-[12px]">get_file_handle</code>,{' '}
                   <code className="font-mono text-[12px]">read_file_excerpt</code>,{' '}
-                  <code className="font-mono text-[12px]">read_spreadsheet_rows</code>, and{' '}
+                  <code className="font-mono text-[12px]">read_spreadsheet_rows</code>,{' '}
+                  <code className="font-mono text-[12px]">get_document_outline</code>,{' '}
+                  <code className="font-mono text-[12px]">read_files_batch</code>, and{' '}
                   <code className="font-mono text-[12px]">list_recent_files</code>. Never edits or
                   uploads files on its own.
                 </dd>
@@ -240,10 +242,9 @@ export function McpShowcaseSection({ compactTop = false }: { compactTop?: boolea
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[rgba(20,20,19,0.07)] pt-4 text-[12.5px] text-[#57534E]">
               <span>
                 Tools: <code className="font-mono text-[#141413]">search_local_files</code> ·{' '}
-                <code className="font-mono text-[#141413]">get_file_handle</code> ·{' '}
-                <code className="font-mono text-[#141413]">read_file_excerpt</code> ·{' '}
                 <code className="font-mono text-[#141413]">read_spreadsheet_rows</code> ·{' '}
-                <code className="font-mono text-[#141413]">list_recent_files</code>
+                <code className="font-mono text-[#141413]">get_document_outline</code> ·{' '}
+                <code className="font-mono text-[#141413]">read_files_batch</code> · +3 more
               </span>
               <span className="font-mono text-[11.5px] text-[#8C877E]">
                 protocol 2024-11-05 · stdio

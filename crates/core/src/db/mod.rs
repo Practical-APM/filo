@@ -112,6 +112,33 @@ pub struct FileRecord {
     pub local_cache_path: Option<String>,
 }
 
+/// Summary of one sheet tab inside a spreadsheet file.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutlineSheetSummary {
+    pub name: String,
+    pub row_count: usize,
+}
+
+/// First-line preview of an indexed text/OCR chunk.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutlineChunkPreview {
+    pub index: usize,
+    pub preview: String,
+}
+
+/// Structural overview of a local document or workbook returned by `get_document_outline`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentOutline {
+    pub record: FileRecord,
+    pub total_chunks: usize,
+    pub total_spreadsheet_rows: usize,
+    pub sheets: Vec<OutlineSheetSummary>,
+    pub chunk_previews: Vec<OutlineChunkPreview>,
+}
+
 fn source_type_str(st: SourceType) -> &'static str {
     match st {
         SourceType::Local => "local",
@@ -722,6 +749,78 @@ impl Database {
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
             .map_err(Into::into)
+    }
+
+    /// Summarize a file's structure (sheet tabs + row counts or chunk headings/previews)
+    /// so AI coworkers inspect document layout before pulling excerpts.
+    pub fn get_document_outline(&self, file_id: &str) -> Result<Option<DocumentOutline>> {
+        let Some(record) = self.get_file_by_id(file_id)? else {
+            return Ok(None);
+        };
+
+        let total_chunks: usize = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM chunks WHERE file_id = ?1",
+                params![file_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            .max(0) as usize;
+
+        let mut chunk_stmt = self.conn.prepare(
+            "SELECT chunk_index, content FROM chunks
+             WHERE file_id = ?1
+             ORDER BY chunk_index ASC
+             LIMIT 12",
+        )?;
+        let chunk_previews = chunk_stmt
+            .query_map(params![file_id], |row| {
+                let idx = row.get::<_, i64>(0)?.max(0) as usize;
+                let text: String = row.get(1)?;
+                let first_line = text
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("")
+                    .trim();
+                let preview: String = first_line.chars().take(140).collect();
+                Ok(OutlineChunkPreview {
+                    index: idx,
+                    preview,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let mut cell_stmt = self.conn.prepare(
+            "SELECT context_meta FROM fts_index
+             WHERE file_id = ?1 AND entity_type = 'cell'",
+        )?;
+        let mut sheet_counts = std::collections::BTreeMap::<String, usize>::new();
+        let mut total_spreadsheet_rows = 0usize;
+        let meta_rows = cell_stmt.query_map(params![file_id], |row| row.get::<_, String>(0))?;
+        for meta in meta_rows.flatten() {
+            total_spreadsheet_rows += 1;
+            let sheet = meta
+                .split(" · ")
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Sheet1")
+                .to_string();
+            *sheet_counts.entry(sheet).or_insert(0) += 1;
+        }
+        let sheets = sheet_counts
+            .into_iter()
+            .map(|(name, row_count)| OutlineSheetSummary { name, row_count })
+            .collect();
+
+        Ok(Some(DocumentOutline {
+            record,
+            total_chunks,
+            total_spreadsheet_rows,
+            sheets,
+            chunk_previews,
+        }))
     }
 
     /// Fetch chunks not yet embedded in `vec_chunks` for Stage 2 background indexing,

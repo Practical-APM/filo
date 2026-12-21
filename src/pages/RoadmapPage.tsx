@@ -67,16 +67,16 @@ const ROADMAP_PHASES: RoadmapPhase[] = [
     id: 3,
     shortName: 'Phase 3',
     title: 'Direct App Handoff',
-    badge: 'Track A & B Live',
-    status: 'next',
-    statusLabel: 'In Progress · Extension Next',
+    badge: 'Complete · Track A, B & C',
+    status: 'shipped',
+    statusLabel: 'Complete · All Platforms',
     summary:
-      'Skip file-picker popups completely by auto-pasting or injecting chosen files straight into open apps and upload dialogs.',
+      'Skip file-picker popups completely by auto-pasting, injecting into upload dialogs, or handing staged batches straight into browser dropzones.',
     goal: 'Remove the last bit of friction when attaching or uploading files.',
     capabilities: [
-      'Live now: copies single or multi-file handles cleanly, restores exact window focus, and supports opt-in ⌘↵ Auto-Paste.',
-      'Live now: detects active Upload/Open dialogs and injects single files or multi-folder read-only staged batches from /tmp/filo-cache/.',
-      'Next up: optional Chrome & Edge browser extension for strict web dropzones that block clipboard paste.',
+      'Track A: copies single or multi-file handles cleanly, restores exact window focus, and supports opt-in ⌘↵ / Ctrl↵ Auto-Paste.',
+      'Track B: detects active Open/Upload dialogs across macOS (AXUIElement), Windows (#32770), and Linux (xdotool) with read-only /tmp/filo-cache/ multi-folder staging.',
+      'Track C: Chrome & Edge MV3 browser extension attaches staged files straight into web <input type="file"> upload boxes over 127.0.0.1.',
     ],
     outcome: 'Seamless file delivery from your desk straight into any web form or app.',
   },
@@ -136,8 +136,8 @@ export default function RoadmapPage({
 }: {
   onGoHomeDownload: () => void
 }) {
-  const [selectedPhaseId, setSelectedPhaseId] = useState<number>(2)
-  const activePhase = ROADMAP_PHASES.find((p) => p.id === selectedPhaseId) ?? ROADMAP_PHASES[1]
+  const [selectedPhaseId, setSelectedPhaseId] = useState<number>(3)
+  const activePhase = ROADMAP_PHASES.find((p) => p.id === selectedPhaseId) ?? ROADMAP_PHASES[2]
 
   const phase1 = ROADMAP_PHASES[0]
   const phase2 = ROADMAP_PHASES[1]
@@ -161,15 +161,15 @@ export default function RoadmapPage({
         <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2 border-y border-[rgba(20,20,19,0.08)] py-3.5 text-[13.5px]">
           <div className="flex items-center gap-2 font-medium text-[#15803D]">
             <CheckCircle2 className="h-4 w-4" />
-            <span>2 of 5 phases shipped</span>
+            <span>3 of 5 phases shipped</span>
           </div>
           <div className="flex items-center gap-2 font-medium text-[#1D4ED8]">
             <ArrowRight className="h-4 w-4" />
-            <span>Live now: Phase 2</span>
+            <span>Live now: Phase 3 + 7-Tool Local MCP</span>
           </div>
           <div className="flex items-center gap-2 text-[#57534E]">
             <Clock className="h-4 w-4 text-[#8C877E]" />
-            <span>Up next: Direct App Handoff (Phase 3 Discovery) &amp; Signed Windows/Linux Releases</span>
+            <span>Up next: Quick In-Place File Actions (Phase 4)</span>
           </div>
         </div>
       </div>
@@ -469,7 +469,7 @@ function FlowNode({
                   : 'bg-[#F2EFE9] text-[#57534E]'
           }`}
         >
-          {phase.id === 2 && (
+          {phase.id === 3 && (
             <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
           )}
           {isShipped ? 'Complete' : isNext ? 'Up Next' : 'Planned'}
@@ -482,7 +482,7 @@ function FlowNode({
         }`}
       >
         {phase.shortName}
-        {phase.id === 2 ? ' · You are here' : ''}
+        {phase.id === 3 ? ' · You are here' : ''}
       </div>
       <div className="mt-1 text-[17px] leading-[1.25] font-semibold">{phase.title}</div>
       <p

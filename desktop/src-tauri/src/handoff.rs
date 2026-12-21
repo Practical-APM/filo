@@ -710,14 +710,76 @@ mod linux_handoff {
 
     pub fn restore_target_focus(_ctx: Option<&TargetAppContext>) {}
 
+    fn copy_plain_text_linux(text: &str) -> bool {
+        use std::io::Write;
+        use std::process::Stdio;
+        if let Ok(mut child) = Command::new("wl-copy").stdin(Stdio::piped()).spawn() {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if child.wait().is_ok_and(|s| s.success()) {
+                return true;
+            }
+        }
+        if let Ok(mut child) = Command::new("xclip")
+            .args(["-selection", "clipboard"])
+            .stdin(Stdio::piped())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if child.wait().is_ok_and(|s| s.success()) {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn dispatch_handoff_keys(
-        _paths: &[PathBuf],
+        paths: &[PathBuf],
         _target: Option<&TargetAppContext>,
-        _mode: &str,
-        _staged_target: Option<&DialogInjectionTarget>,
+        mode: &str,
+        staged_target: Option<&DialogInjectionTarget>,
     ) -> Result<&'static str, String> {
+        use std::thread;
+        if mode == "dialog_inject" {
+            if let Some(dt) = staged_target {
+                let (goto_path, select_all_after) = match dt {
+                    DialogInjectionTarget::SingleFile(p) => {
+                        (p.to_string_lossy().to_string(), false)
+                    }
+                    DialogInjectionTarget::SameFolder { dir, .. }
+                    | DialogInjectionTarget::StagedBatch { dir, .. } => {
+                        (dir.to_string_lossy().to_string(), true)
+                    }
+                };
+                if copy_plain_text_linux(&goto_path) {
+                    let _ = Command::new("xdotool").args(["key", "ctrl+l"]).status();
+                    thread::sleep(Duration::from_millis(110));
+                    let _ = Command::new("xdotool").args(["key", "ctrl+v"]).status();
+                    thread::sleep(Duration::from_millis(55));
+                    let _ = Command::new("xdotool").args(["key", "Return"]).status();
+                    thread::sleep(Duration::from_millis(100));
+                    if select_all_after {
+                        let _ = Command::new("xdotool").args(["key", "ctrl+a"]).status();
+                        thread::sleep(Duration::from_millis(45));
+                    }
+                    let _ = copy_files_to_pasteboard(paths);
+                    return Ok("injected");
+                }
+            }
+        }
+
         if Command::new("xdotool")
             .args(["key", "ctrl+v"])
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return Ok("pasted");
+        }
+        if Command::new("wtype")
+            .args(["-M", "ctrl", "v", "-m", "ctrl"])
             .status()
             .is_ok_and(|s| s.success())
         {

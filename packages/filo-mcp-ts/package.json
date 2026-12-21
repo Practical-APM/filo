@@ -1,0 +1,16 @@
+{
+  "name": "@filo/mcp-client",
+  "version": "0.3.0",
+  "description": "Zero-dependency local MCP client & agent tool adapter for Fi/o (stdio + 127.0.0.1 HTTP).",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    }
+  },
+  "keywords": ["filo", "mcp", "agents", "local-first", "rag", "excel"],
+  "license": "MIT"
+}

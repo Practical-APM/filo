@@ -3,6 +3,7 @@ import { ArrowDownToLine } from 'lucide-react'
 import { DMG_DOWNLOAD_PATH, SiteHeader, type LandingRoute } from './components/SiteHeader'
 import { VideoShowcase } from './components/VideoShowcase'
 import { Wordmark } from './components/Wordmark'
+import HelpPage from './pages/HelpPage'
 import McpPage from './pages/McpPage'
 import PerformancePage from './pages/PerformancePage'
 import RoadmapPage from './pages/RoadmapPage'
@@ -14,6 +15,8 @@ function resolveRouteFromLocation(): LandingRoute {
   if (path === '/roadmap' || hash === '#roadmap') return 'roadmap'
   if (path === '/performance' || hash === '#performance') return 'performance'
   if (path === '/mcp' || hash === '#mcp') return 'mcp'
+  if (path === '/help' || hash === '#windows' || hash === '#linux' || hash === '#extension')
+    return 'help'
   return 'home'
 }
 
@@ -58,6 +61,8 @@ export function App() {
         <PerformancePage />
       ) : route === 'mcp' ? (
         <McpPage onNavigate={navigate} />
+      ) : route === 'help' ? (
+        <HelpPage />
       ) : (
         <main className="mx-auto w-full max-w-[1360px] flex-1 px-6 pt-12 pb-24 text-center sm:px-10 sm:pt-16">
           <h1 className="font-editorial mx-auto max-w-[780px] text-[46px] leading-[1.04] font-normal tracking-[-0.025em] text-[#141413] sm:text-[66px]">
@@ -126,6 +131,13 @@ export function App() {
               className="transition hover:text-[#141413]"
             >
               Local MCP
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('help')}
+              className="transition hover:text-[#141413]"
+            >
+              Help
             </button>
             <a
               href={DMG_DOWNLOAD_PATH}

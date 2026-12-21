@@ -35,18 +35,22 @@ test.describe('Fi/o Landing Page', () => {
     const dmgSize = Number(dmgResp.headers()['content-length'] ?? 0)
     expect(dmgSize).toBeGreaterThan(1_000_000)
 
-    // Header platform dropdown: macOS downloads .dmg, Windows & Linux are Coming soon & never link .dmg
+    // Header platform dropdown: macOS .dmg, Windows Setup Kit .zip, Linux Setup Kit .zip all return 200 OK
     await page.getByTestId('header-download-dropdown').click()
     const macOption = page.getByTestId('platform-option-macos')
     await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.2.0_aarch64.dmg')
     const winOption = page.getByTestId('platform-option-windows')
-    await expect(winOption).toBeDisabled()
-    await expect(winOption).toContainText('Coming soon')
-    await expect(winOption).not.toHaveAttribute('href', /dmg/)
+    await expect(winOption).toHaveAttribute('href', '/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip')
     const linuxOption = page.getByTestId('platform-option-linux')
-    await expect(linuxOption).toBeDisabled()
-    await expect(linuxOption).toContainText('Coming soon')
-    await expect(linuxOption).not.toHaveAttribute('href', /dmg/)
+    await expect(linuxOption).toHaveAttribute('href', '/downloads/Filo_Linux_Setup_Kit_v0.3.0.zip')
+    const winResp = await request.head(`${BASE}/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip`)
+    expect(winResp.status()).toBe(200)
+    const linuxResp = await request.head(`${BASE}/downloads/Filo_Linux_Setup_Kit_v0.3.0.zip`)
+    expect(linuxResp.status()).toBe(200)
+    const extResp = await request.head(`${BASE}/downloads/Filo_Chrome_Edge_Extension_v0.3.0.zip`)
+    expect(extResp.status()).toBe(200)
+    const sdkResp = await request.head(`${BASE}/downloads/Filo_MCP_SDK_Bundle_v0.3.0.zip`)
+    expect(sdkResp.status()).toBe(200)
     await page.keyboard.press('Escape')
 
     // Showcase videos/tabs
@@ -79,12 +83,26 @@ test.describe('Fi/o Landing Page', () => {
     await expect(page.getByTestId('mcp-tool-card-search_local_files')).toBeVisible()
     await expect(page.getByTestId('mcp-tool-card-read_file_excerpt')).toBeVisible()
     await expect(page.getByTestId('mcp-tool-card-read_spreadsheet_rows')).toBeVisible()
+    await expect(page.getByTestId('mcp-tool-card-get_document_outline')).toBeVisible()
+    await expect(page.getByTestId('mcp-tool-card-read_files_batch')).toBeVisible()
     await expect(page.getByTestId('mcp-tool-card-list_recent_files')).toBeVisible()
+    await page.getByTestId('mcp-fw-tab-python').click()
+    await expect(page.getByTestId('mcp-page')).toContainText('from filo_mcp import FiloMcpClient')
+
+    // Navigate to Help page & verify platform tabs + downloads
+    await page.getByTestId('nav-help').click()
+    await expect(page.getByTestId('help-page')).toBeVisible()
+    await page.getByTestId('help-tab-windows').click()
+    await expect(page.getByTestId('help-download-windows')).toBeVisible()
+    await page.getByTestId('help-tab-linux').click()
+    await expect(page.getByTestId('help-download-linux')).toBeVisible()
+    await page.getByTestId('help-tab-extension').click()
+    await expect(page.getByTestId('help-download-extension')).toBeVisible()
 
     // Navigate to Roadmap page & verify interactive flowchart + progress state
     await page.getByTestId('nav-roadmap').click()
     await expect(page.getByTestId('roadmap-page')).toBeVisible()
-    await expect(page.getByTestId('roadmap-page')).toContainText('2 of 5 phases shipped')
+    await expect(page.getByTestId('roadmap-page')).toContainText('3 of 5 phases shipped')
     await page.getByTestId('roadmap-step-4').click()
     await expect(page.getByTestId('roadmap-phase-detail')).toContainText('Quick In-Place Actions')
 

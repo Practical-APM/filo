@@ -51,12 +51,21 @@ Add the snippet below to your client's config file:
 }
 ```
 
-### Optional Localhost HTTP Mode (`127.0.0.1`)
-For browser extensions or custom local scripts, toggle **Localhost HTTP Listener** ON inside **Command Center → MCP** (off by default, bound strictly to `127.0.0.1:3791`). Health check: `GET http://127.0.0.1:3791/health`.
+### Optional Localhost HTTP Mode (`127.0.0.1`) & Standalone CLI Flags
+For browser extensions or custom Python/TypeScript workflows:
+- Toggle **Localhost HTTP Listener** ON inside **Command Center → MCP** (`http://127.0.0.1:3791`), OR launch standalone headless HTTP directly via:
+  ```bash
+  /Applications/Filo.app/Contents/MacOS/filo --mcp --http 3791 --scope ~/Documents/Finance
+  ```
+- Inspect machine-readable tool schemas at any time:
+  ```bash
+  /Applications/Filo.app/Contents/MacOS/filo --mcp-manifest
+  ```
+- Health check: `GET http://127.0.0.1:3791/health` · Direct REST tool call: `POST http://127.0.0.1:3791/v1/call`.
 
 ---
 
-## Available MCP Tools
+## Available MCP Tools (7 Read-Only Tools)
 
 ### 1. `search_local_files`
 Searches indexed filenames, Excel/CSV row cells, PDF text, OCR receipt/screenshot text, and semantic embeddings.

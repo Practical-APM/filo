@@ -1,20 +1,34 @@
 import { useEffect, useState } from 'react'
 import {
+  Bell,
+  Bold,
   Check,
+  ChevronDown,
+  FileCode2,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
   GripVertical,
   Hash,
   Image as ImageIcon,
   Inbox,
+  Italic,
   Lock,
   Mail,
+  Menu,
   Mic,
   Paperclip,
+  Plus,
   RotateCw,
+  Search,
   Send,
+  Settings,
+  SlidersHorizontal,
   Sparkles,
+  Star,
   Terminal,
+  UploadCloud,
+  Wifi,
 } from 'lucide-react'
 import { Wordmark } from './Wordmark'
 
@@ -63,13 +77,13 @@ const SCENE_RESULTS: Record<'gmail' | 'excel' | 'ocr', MockHit[]> = {
       id: 'o1',
       filename: 'IMG_4821.png',
       ext: 'png',
-      meta: 'Desktop/Receipts · OCR · STARBUCKS COFFEE · RECEIPT 6194',
+      meta: 'Desktop/Receipts · OCR · STARBUCKS #6194 · $18.40',
     },
     {
       id: 'o2',
       filename: 'scan_009.pdf',
       ext: 'pdf',
-      meta: 'Downloads · Page 1 (OCR) · VENDOR CONTRACT 7742',
+      meta: 'Downloads · Page 1 OCR · VENDOR CONTRACT 7742',
     },
   ],
 }
@@ -88,7 +102,7 @@ function HitIcon({ ext, small = false }: { ext: MockHit['ext']; small?: boolean 
   return <FileText className={cls} />
 }
 
-/** Realistic macOS Dock modeled cleanly after Apple's native Sonoma/Sequoia Dock. */
+/** Realistic translucent macOS Dock floating cleanly over full-screen active windows. */
 function MacDockBar({
   scene,
   onSelectScene,
@@ -97,12 +111,12 @@ function MacDockBar({
   onSelectScene?: (id: DemoSceneId) => void
 }) {
   const appCls =
-    'relative flex h-[38px] w-[38px] items-center justify-center rounded-[9.5px] shadow-[0_4px_10px_rgba(0,0,0,0.42),inset_0_1px_0.5px_rgba(255,255,255,0.45)] transition-transform duration-200'
+    'relative flex h-[36px] w-[36px] items-center justify-center rounded-[9px] shadow-[0_4px_12px_rgba(0,0,0,0.45),inset_0_1px_0.5px_rgba(255,255,255,0.45)] transition-transform duration-200'
 
   return (
     <div
       data-testid="macos-dock-bar"
-      className="absolute bottom-2 left-1/2 z-20 flex -translate-x-1/2 items-end gap-[7px] rounded-[18px] border border-white/22 bg-[#1D1C1E]/76 px-2.5 pt-1.5 pb-[10px] backdrop-blur-2xl shadow-[0_14px_34px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.16)]"
+      className="absolute bottom-2 left-1/2 z-30 flex -translate-x-1/2 items-end gap-[7px] rounded-[17px] border border-white/25 bg-[#1C1B1E]/78 px-2.5 pt-1.5 pb-[9px] backdrop-blur-2xl shadow-[0_14px_34px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.18)]"
     >
       {/* Finder */}
       <div className={`${appCls} overflow-hidden bg-gradient-to-b from-[#6CC4FF] to-[#136EE6]`}>
@@ -116,7 +130,7 @@ function MacDockBar({
 
       {/* Safari */}
       <div className={`${appCls} bg-gradient-to-b from-white to-[#EAEFF5]`}>
-        <svg viewBox="0 0 38 38" className="h-[30px] w-[30px]">
+        <svg viewBox="0 0 38 38" className="h-[28px] w-[28px]">
           <defs>
             <linearGradient id="safariBg" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#3AB7FF" />
@@ -130,47 +144,23 @@ function MacDockBar({
         </svg>
       </div>
 
-      {/* Messages */}
-      <div className={`${appCls} bg-gradient-to-b from-[#69F07E] to-[#1EB639]`}>
-        <svg viewBox="0 0 38 38" className="h-[24px] w-[24px]">
-          <path
-            d="M19 7C11.3 7 5 11.9 5 18c0 3.2 1.7 6.1 4.4 8.1-.4 2.1-1.3 3.7-2 4.6 2.5-.2 5-1.1 6.7-2.2 1.5.4 3.2.6 4.9.6 7.7 0 14-4.9 14-11S26.7 7 19 7Z"
-            fill="#FFFFFF"
-          />
-        </svg>
+      {/* Mail */}
+      <div className={`${appCls} bg-gradient-to-b from-[#69B4FF] to-[#1D6CE6]`}>
+        <Mail className="h-5 w-5 text-white" />
       </div>
 
-      {/* Calendar (Fri 18) */}
-      <div className={`${appCls} flex-col overflow-hidden bg-white`}>
-        <span className="flex h-[10px] w-full items-center justify-center bg-[#EF4444] text-[6.5px] font-bold tracking-[0.06em] text-white">
-          FRI
-        </span>
-        <span className="flex flex-1 items-center justify-center text-[17px] leading-none font-semibold text-[#18181B]">
-          18
-        </span>
-      </div>
+      <span className="mx-[2px] h-[26px] w-[1px] self-center bg-white/25" />
 
-      {/* System Settings */}
-      <div className={`${appCls} bg-gradient-to-b from-[#D4D6DC] to-[#8C9099]`}>
-        <svg viewBox="0 0 38 38" className="h-[26px] w-[26px]">
-          <circle cx="19" cy="19" r="10.5" fill="none" stroke="#3F424A" strokeWidth="3.5" strokeDasharray="3.2 2.2" />
-          <circle cx="19" cy="19" r="6" fill="#555861" />
-          <circle cx="19" cy="19" r="3" fill="#CBD0D8" />
-        </svg>
-      </div>
-
-      <span className="mx-[2px] h-[28px] w-[1px] self-center bg-white/22" />
-
-      {/* 1. Chrome (Emails) */}
+      {/* 1. Chrome (Gmail) */}
       <button
         type="button"
         onClick={() => onSelectScene?.('gmail')}
-        title="Emails"
+        title="Google Chrome — Gmail"
         className={`${appCls} bg-white ${
           scene === 'gmail' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
         }`}
       >
-        <svg viewBox="0 0 38 38" className="h-[30px] w-[30px]">
+        <svg viewBox="0 0 38 38" className="h-[28px] w-[28px]">
           <path d="M19 4a15 15 0 0 1 13.6 8.7H19Z" fill="#EA4335" />
           <path d="M32.6 12.7A15 15 0 0 1 19 34l6.5-11.3H19Z" fill="#FBBC05" />
           <path d="M19 34A15 15 0 0 1 5.4 12.7L12.5 24l6.5-11.3Z" fill="#34A853" />
@@ -188,12 +178,12 @@ function MacDockBar({
       <button
         type="button"
         onClick={() => onSelectScene?.('excel')}
-        title="Team Chats"
+        title="Slack — #finance-ops"
         className={`${appCls} bg-white ${
           scene === 'excel' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
         }`}
       >
-        <svg viewBox="0 0 38 38" className="h-[25px] w-[25px]">
+        <svg viewBox="0 0 38 38" className="h-[24px] w-[24px]">
           <rect x="8" y="13" width="9" height="4" rx="2" fill="#36C5F0" />
           <rect x="13" y="6" width="4" height="9" rx="2" fill="#36C5F0" />
           <rect x="21" y="6" width="4" height="9" rx="2" fill="#2EB67D" />
@@ -210,20 +200,20 @@ function MacDockBar({
         />
       </button>
 
-      {/* 3. Notes & Scans (Screenshots & Scans) */}
+      {/* 3. Expense Upload / Receipts */}
       <button
         type="button"
         onClick={() => onSelectScene?.('ocr')}
-        title="Screenshots & Scans"
-        className={`${appCls} flex-col overflow-hidden bg-white ${
+        title="Expenses Portal — OCR & Multi-File Upload"
+        className={`${appCls} flex-col overflow-hidden bg-gradient-to-b from-[#FFFDF8] to-[#F3EDE0] ${
           scene === 'ocr' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
         }`}
       >
         <span className="h-[9px] w-full bg-gradient-to-b from-[#FCD34D] to-[#F59E0B]" />
-        <span className="flex w-full flex-1 flex-col justify-center gap-[3.5px] bg-[#FFFDF8] px-1.5">
-          <span className="h-[1px] w-full bg-[#E5E0D5]" />
-          <span className="h-[1px] w-full bg-[#E5E0D5]" />
-          <span className="h-[1px] w-3/4 bg-[#E5E0D5]" />
+        <span className="flex w-full flex-1 flex-col justify-center gap-[3px] px-1.5">
+          <span className="h-[1px] w-full bg-[#D6D3CD]" />
+          <span className="h-[1px] w-full bg-[#D6D3CD]" />
+          <span className="h-[1px] w-3/4 bg-[#D6D3CD]" />
         </span>
         <span
           className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${
@@ -232,16 +222,16 @@ function MacDockBar({
         />
       </button>
 
-      {/* 4. Cursor / Code Editor (AI Tools & Notes) */}
+      {/* 4. Cursor IDE (Local MCP) */}
       <button
         type="button"
         onClick={() => onSelectScene?.('mcp')}
-        title="AI Tools & Notes"
+        title="Cursor — Local MCP Coworker"
         className={`${appCls} bg-gradient-to-b from-[#27272B] to-[#111114] ring-1 ring-white/15 ${
           scene === 'mcp' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
         }`}
       >
-        <svg viewBox="0 0 38 38" className="h-[24px] w-[24px]">
+        <svg viewBox="0 0 38 38" className="h-[22px] w-[22px]">
           <polygon points="19,6 30,12.5 30,25.5 19,32 8,25.5 8,12.5" fill="#1F2937" stroke="#93C5FD" strokeWidth="1.2" />
           <polygon points="19,6 30,12.5 19,19 8,12.5" fill="#60A5FA" fillOpacity="0.85" />
           <polygon points="19,19 30,12.5 30,25.5 19,32" fill="#2563EB" fillOpacity="0.9" />
@@ -253,9 +243,9 @@ function MacDockBar({
         />
       </button>
 
-      {/* Microsoft Excel */}
+      {/* Excel */}
       <div className={`${appCls} bg-gradient-to-b from-[#E8F5EE] to-[#CBEAD7]`}>
-        <svg viewBox="0 0 38 38" className="h-[26px] w-[26px]">
+        <svg viewBox="0 0 38 38" className="h-[24px] w-[24px]">
           <rect x="11" y="6" width="21" height="26" rx="3" fill="#21A366" />
           <rect x="11" y="19" width="21" height="13" rx="2" fill="#107C41" />
           <rect x="5" y="11" width="15" height="16" rx="2.5" fill="#185C37" />
@@ -265,11 +255,11 @@ function MacDockBar({
         </svg>
       </div>
 
-      <span className="mx-[2px] h-[28px] w-[1px] self-center bg-white/22" />
+      <span className="mx-[2px] h-[26px] w-[1px] self-center bg-white/25" />
 
-      {/* macOS Trash */}
+      {/* Trash */}
       <div className={`${appCls} bg-gradient-to-b from-white/15 to-white/5 ring-1 ring-white/18`}>
-        <svg viewBox="0 0 38 38" className="h-[28px] w-[28px]">
+        <svg viewBox="0 0 38 38" className="h-[26px] w-[26px]">
           <ellipse cx="19" cy="10" rx="8.5" ry="2.2" fill="#D1D5DB" fillOpacity="0.85" />
           <path d="M10.5 10l1.8 19.5c.2 1.4 3.2 2.3 6.7 2.3s6.5-.9 6.7-2.3L27.5 10Z" fill="#9CA3AF" fillOpacity="0.55" stroke="#E5E7EB" strokeOpacity="0.7" strokeWidth="1" />
           <path d="M15 14l.8 14M19 14v14M23 14l-.8 14" stroke="#E5E7EB" strokeOpacity="0.45" strokeWidth="1.2" strokeLinecap="round" />
@@ -296,6 +286,7 @@ export function DemoRecorderStage({
   const [voiceActive, setVoiceActive] = useState(false)
   const [voicePolishing, setVoicePolishing] = useState(false)
   const [selectedIdx, setSelectedIdx] = useState(0)
+  const [multiStagedCount, setMultiStagedCount] = useState(0)
   const [draggingFile, setDraggingFile] = useState<MockHit | null>(null)
   const [cursorPos, setCursorPos] = useState({ x: 840, y: 420 })
   const [cursorClicking, setCursorClicking] = useState(false)
@@ -308,145 +299,156 @@ export function DemoRecorderStage({
     ;(window as unknown as Record<string, unknown>).__DEMO_API__ = {
       flashHotkey: (combo: string) => {
         setHotkeyHud(combo)
-        window.setTimeout(() => setHotkeyHud(null), 850)
+        window.setTimeout(() => setHotkeyHud(null), 900)
       },
-      openOverlay: () => setOverlayOpen(true),
-      closeOverlay: () => {
-        setOverlayOpen(false)
-        setDraggingFile(null)
-        setDropHover(false)
+      openOverlay: () => {
+        setOverlayOpen(true)
+        setSelectedIdx(0)
       },
-      setQuery: (q: string) => setQuery(q),
-      setVoiceState: (listening: boolean, polishing = false) => {
-        setVoiceActive(listening)
+      closeOverlay: () => setOverlayOpen(false),
+      setQuery,
+      setVoice: (active: boolean, polishing = false) => {
+        setVoiceActive(active)
         setVoicePolishing(polishing)
       },
-      setSelectedIdx: (idx: number) => setSelectedIdx(idx),
-      startDragFile: (file: MockHit | null) => setDraggingFile(file),
-      setDropHover: (hover: boolean) => setDropHover(hover),
-      attachFile: (name: string | null) => setAttachedFile(name),
-      setMcpStep: (step: 0 | 1 | 2 | 3) => setMcpStep(step),
+      setSelectedIndex: setSelectedIdx,
+      moveCursor: (x: number, y: number, clicking = false) => {
+        setCursorPos({ x, y })
+        setCursorClicking(clicking)
+      },
+      startDragFile: (idx: number) => {
+        const list = SCENE_RESULTS[scene === 'gmail' ? 'gmail' : scene === 'excel' ? 'excel' : 'ocr']
+        if (list[idx]) setDraggingFile(list[idx])
+      },
+      endDragAndAttach: (filename: string) => {
+        setDraggingFile(null)
+        setOverlayOpen(false)
+        setDropHover(false)
+        setAttachedFile(filename)
+      },
+      setDropHover,
+      setMcpStep,
     }
-  }, [])
+  }, [scene])
 
-  // Clean repeating workflow loop for whichever scroll chapter is active
   useEffect(() => {
-    if (!autoPlay) return
-
-    const timers: number[] = []
-    const at = (ms: number, fn: () => void) => {
-      timers.push(window.setTimeout(fn, ms))
-    }
-
     setHotkeyHud(null)
     setOverlayOpen(false)
     setQuery('')
     setVoiceActive(false)
     setVoicePolishing(false)
     setSelectedIdx(0)
+    setMultiStagedCount(0)
     setDraggingFile(null)
-    setCursorClicking(false)
     setDropHover(false)
     setAttachedFile(null)
     setMcpStep(0)
 
-    if (paused) {
-      if (scene === 'mcp') {
-        setMcpStep(3)
-      } else {
-        setOverlayOpen(true)
-        setQuery(scene === 'gmail' ? 'vendor' : scene === 'excel' ? '8849' : 'starbucks 6194')
-      }
-      return () => timers.forEach(window.clearTimeout)
+    if (!autoPlay || paused) return
+    const timers: number[] = []
+    const after = (ms: number, fn: () => void) => {
+      timers.push(window.setTimeout(fn, ms))
     }
 
     if (scene === 'gmail') {
-      setCursorPos({ x: 780, y: 430 })
-      at(200, () => setHotkeyHud('⌥ Space'))
-      at(480, () => setOverlayOpen(true))
-      at(900, () => setHotkeyHud(null))
-      at(950, () => setQuery('ven'))
-      at(1180, () => setQuery('vendor'))
-      at(1750, () => setCursorPos({ x: 470, y: 222 }))
-      at(2250, () => {
+      setCursorPos({ x: 760, y: 480 })
+      after(500, () => {
+        setHotkeyHud('⌥ Space')
+        setOverlayOpen(true)
+      })
+      after(1000, () => setHotkeyHud(null))
+      const word = 'vendor'
+      for (let i = 1; i <= word.length; i += 1) {
+        after(1100 + i * 95, () => setQuery(word.slice(0, i)))
+      }
+      after(2150, () => setCursorPos({ x: 540, y: 215 }))
+      after(2450, () => {
         setCursorClicking(true)
         setDraggingFile(SCENE_RESULTS.gmail[0])
       })
-      at(2450, () => setCursorPos({ x: 645, y: 475 }))
-      at(2850, () => setDropHover(true))
-      at(3350, () => {
+      after(2950, () => {
+        setCursorPos({ x: 760, y: 500 })
+        setDropHover(true)
+      })
+      after(3450, () => {
         setCursorClicking(false)
         setDraggingFile(null)
         setDropHover(false)
         setOverlayOpen(false)
-        setAttachedFile(SCENE_RESULTS.gmail[0].filename)
+        setAttachedFile('Signed_Vendor_Agreement_2026.pdf')
       })
-      at(5100, () => setCycle((c) => c + 1))
+      after(6400, () => setCycle((c) => c + 1))
     } else if (scene === 'excel') {
-      setCursorPos({ x: 740, y: 460 })
-      at(200, () => setHotkeyHud('⌥ ⇧ Space'))
-      at(480, () => {
+      setCursorPos({ x: 720, y: 460 })
+      after(500, () => {
+        setHotkeyHud('⌥ ⇧ Space')
         setOverlayOpen(true)
         setVoiceActive(true)
       })
-      at(920, () => setHotkeyHud(null))
-      at(1450, () => {
+      after(1100, () => setHotkeyHud(null))
+      after(1550, () => setQuery('invoice'))
+      after(2100, () => setQuery('invoice 8849'))
+      after(2450, () => {
         setVoiceActive(false)
         setVoicePolishing(true)
       })
-      at(1750, () => {
-        setVoicePolishing(false)
-        setQuery('8849')
-      })
-      at(2150, () => setCursorPos({ x: 470, y: 222 }))
-      at(2550, () => {
+      after(2850, () => setVoicePolishing(false))
+      after(3200, () => setCursorPos({ x: 520, y: 215 }))
+      after(3500, () => {
         setCursorClicking(true)
         setDraggingFile(SCENE_RESULTS.excel[0])
       })
-      at(2750, () => setCursorPos({ x: 520, y: 495 }))
-      at(3100, () => setDropHover(true))
-      at(3550, () => {
+      after(3950, () => {
+        setCursorPos({ x: 540, y: 560 })
+        setDropHover(true)
+      })
+      after(4450, () => {
         setCursorClicking(false)
         setDraggingFile(null)
         setDropHover(false)
         setOverlayOpen(false)
-        setAttachedFile(SCENE_RESULTS.excel[0].filename)
+        setAttachedFile('Q4_Vendor_Ledger.xlsx')
       })
-      at(5200, () => setCycle((c) => c + 1))
+      after(7200, () => setCycle((c) => c + 1))
     } else if (scene === 'ocr') {
-      setCursorPos({ x: 760, y: 480 })
-      at(200, () => setHotkeyHud('⌥ Space'))
-      at(480, () => setOverlayOpen(true))
-      at(900, () => setHotkeyHud(null))
-      at(950, () => setQuery('starb'))
-      at(1180, () => setQuery('starbucks 6194'))
-      at(1780, () => setCursorPos({ x: 470, y: 222 }))
-      at(2280, () => {
+      setCursorPos({ x: 700, y: 470 })
+      after(500, () => {
+        setHotkeyHud('⌥ Space')
+        setOverlayOpen(true)
+      })
+      after(1000, () => setHotkeyHud(null))
+      const word = 'receipt 6194'
+      for (let i = 1; i <= word.length; i += 1) {
+        after(1100 + i * 70, () => setQuery(word.slice(0, i)))
+      }
+      after(2250, () => setMultiStagedCount(2))
+      after(2550, () => setCursorPos({ x: 640, y: 225 }))
+      after(2850, () => {
         setCursorClicking(true)
         setDraggingFile(SCENE_RESULTS.ocr[0])
       })
-      at(2480, () => setCursorPos({ x: 590, y: 485 }))
-      at(2880, () => setDropHover(true))
-      at(3380, () => {
+      after(3350, () => {
+        setCursorPos({ x: 580, y: 495 })
+        setDropHover(true)
+      })
+      after(3850, () => {
         setCursorClicking(false)
         setDraggingFile(null)
         setDropHover(false)
         setOverlayOpen(false)
-        setAttachedFile(SCENE_RESULTS.ocr[0].filename)
+        setAttachedFile('IMG_4821.png + scan_009.pdf')
       })
-      at(5150, () => setCycle((c) => c + 1))
-    } else {
-      setCursorPos({ x: 820, y: 420 })
-      at(260, () => setHotkeyHud('filo --mcp'))
-      at(620, () => setMcpStep(1))
-      at(1050, () => setHotkeyHud(null))
-      at(1500, () => setMcpStep(2))
-      at(2350, () => setMcpStep(3))
-      at(5100, () => setCycle((c) => c + 1))
+      after(6800, () => setCycle((c) => c + 1))
+    } else if (scene === 'mcp') {
+      setCursorPos({ x: 880, y: 380 })
+      after(700, () => setMcpStep(1))
+      after(1650, () => setMcpStep(2))
+      after(2650, () => setMcpStep(3))
+      after(6800, () => setCycle((c) => c + 1))
     }
 
-    return () => timers.forEach(window.clearTimeout)
-  }, [scene, cycle, autoPlay, paused])
+    return () => timers.forEach((t) => window.clearTimeout(t))
+  }, [scene, autoPlay, paused, cycle])
 
   const allHits =
     scene === 'mcp' ? [] : SCENE_RESULTS[scene === 'gmail' ? 'gmail' : scene === 'excel' ? 'excel' : 'ocr']
@@ -462,142 +464,225 @@ export function DemoRecorderStage({
 
   const appName =
     scene === 'gmail'
-      ? 'Mail & Chrome'
+      ? 'Google Chrome'
       : scene === 'excel'
-        ? 'Team Chat'
+        ? 'Slack'
         : scene === 'ocr'
-          ? 'Notes & Scans'
-          : 'Code Editor'
+          ? 'Google Chrome'
+          : 'Cursor'
+
+  const menuBarDark = scene === 'mcp' || scene === 'excel'
 
   return (
     <div
       data-testid="demo-recorder-stage"
-      className="relative h-[680px] w-[1120px] overflow-hidden bg-gradient-to-br from-[#2C2824] via-[#221F1C] to-[#171513] select-none"
+      className="relative h-[680px] w-[1120px] overflow-hidden bg-[#141413] select-none"
     >
-      {/* Subtle Desktop Ambient Glow */}
+      {/* Edge-to-Edge macOS Menu Bar (Left & Right of Physical Camera Notch) */}
       <div
-        className="pointer-events-none absolute -top-24 -left-24 h-[480px] w-[480px] rounded-full opacity-25 blur-3xl"
-        style={{ background: 'radial-gradient(circle, #1D4ED8 0%, transparent 70%)' }}
-      />
-      <div
-        className="pointer-events-none absolute -right-24 -bottom-24 h-[420px] w-[420px] rounded-full opacity-20 blur-3xl"
-        style={{ background: 'radial-gradient(circle, #DBEAFE 0%, transparent 70%)' }}
-      />
-
-      {/* macOS Top Menu Bar */}
-      <div className="relative z-20 flex h-7 items-center justify-between bg-[#141413]/92 px-4 text-[12px] text-[#FAF8F5]/85 backdrop-blur-md">
+        className={`relative z-30 flex h-[26px] w-full items-center justify-between px-4 text-[12px] ${
+          menuBarDark
+            ? 'border-b border-white/10 bg-[#18181B] text-[#F4F4F5]/90'
+            : 'border-b border-black/10 bg-[#DDE2EB] text-[#1F2937]'
+        }`}
+      >
         <div className="flex items-center gap-4">
           <span className="text-[13px] font-semibold"></span>
           <span className="font-semibold tracking-[-0.01em]">{appName}</span>
-          <span className="text-[#FAF8F5]/55">File</span>
-          <span className="text-[#FAF8F5]/55">Edit</span>
-          <span className="text-[#FAF8F5]/55">View</span>
-          <span className="text-[#FAF8F5]/55">Window</span>
+          <span className="opacity-70">File</span>
+          <span className="opacity-70">Edit</span>
+          <span className="opacity-70">View</span>
+          <span className="opacity-70">History</span>
+          <span className="opacity-70">Window</span>
         </div>
-        <div className="flex items-center gap-3.5 text-[12px]">
+        <div className="flex items-center gap-3 text-[11.5px]">
           <img
             src="/filo-logo.png"
             alt="Fi/o"
-            className="h-3.5 w-3.5 brightness-0 invert opacity-90"
+            className={`h-3.5 w-3.5 ${menuBarDark ? 'brightness-0 invert opacity-90' : 'opacity-85'}`}
           />
-          <span className="text-[#FAF8F5]/65">Fri 11:29 AM</span>
+          <Wifi className="h-3.5 w-3.5 opacity-80" />
+          <span className="font-medium opacity-85">Fri 11:29 AM</span>
         </div>
       </div>
 
-      {/* Main Active Application Window */}
-      <div
-        key={scene}
-        className="relative z-10 mx-auto mt-3 h-[568px] w-[1044px] overflow-hidden rounded-[14px] border border-white/15 bg-white shadow-[0_30px_84px_rgba(0,0,0,0.45)]"
-      >
-        {/* Scene 1: Emails */}
+      {/* Edge-to-Edge Active Full-Screen App Canvas (1120 x 654 — ZERO side/bottom gaps) */}
+      <div key={scene} className="relative h-[654px] w-full overflow-hidden">
+        {/* Scene 1: Real Full-Screen Google Chrome + Gmail */}
         {scene === 'gmail' && (
-          <div className="flex h-full flex-col bg-[#F6F8FC]">
-            <div className="flex h-10 items-center justify-between border-b border-[#E1E3E1] bg-[#DFE3EA] px-3">
-              <div className="flex items-center gap-2">
+          <div className="flex h-full w-full flex-col bg-[#F6F8FC] text-[#1F1F1F]">
+            {/* Chrome Tab Bar */}
+            <div className="flex h-[36px] items-end gap-1.5 bg-[#DDE2EB] px-3 pt-1.5">
+              <div className="flex items-center gap-1.5 self-center pr-2">
                 <span className="h-3 w-3 rounded-full bg-[#FF5F57]" />
                 <span className="h-3 w-3 rounded-full bg-[#FEBC2E]" />
                 <span className="h-3 w-3 rounded-full bg-[#28C840]" />
-                <div className="ml-3 flex items-center gap-2 rounded-t-[8px] bg-[#F6F8FC] px-3.5 py-1.5 text-[12.5px] font-medium text-[#1F1F1F]">
-                  <Mail className="h-3.5 w-3.5 text-[#1D4ED8]" />
-                  Inbox — Vendor Contract Renewal
-                </div>
               </div>
-              <div className="flex w-[380px] items-center gap-2 rounded-full bg-white px-3.5 py-1 text-[12px] text-[#5F6368]">
-                <Lock className="h-3 w-3 text-[#15803D]" />
-                <span>mail.northwind.io/inbox</span>
+              <div className="flex h-[30px] w-[240px] items-center justify-between rounded-t-[10px] bg-white px-3 text-[12px] font-medium text-[#1F1F1F] shadow-xs">
+                <span className="flex items-center gap-2 truncate">
+                  <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-xs bg-[#EA4335] text-[9px] font-bold text-white">
+                    M
+                  </span>
+                  Inbox (14) – Gmail
+                </span>
+                <span className="text-[11px] text-[#5F6368]">×</span>
               </div>
-              <RotateCw className="mr-2 h-3.5 w-3.5 text-[#5F6368]" />
+              <div className="flex h-[28px] w-[180px] items-center gap-2 rounded-t-[8px] px-3 text-[12px] text-[#5F6368]">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#1D4ED8]/70" />
+                <span className="truncate">Northwind Contract Hub</span>
+              </div>
+              <Plus className="ml-1 mb-1.5 h-3.5 w-3.5 text-[#5F6368]" />
             </div>
 
+            {/* Chrome Address & Bookmark Bar */}
+            <div className="flex h-[38px] items-center gap-3 border-b border-[#E1E3E1] bg-white px-3">
+              <div className="flex items-center gap-2 text-[#5F6368]">
+                <RotateCw className="h-3.5 w-3.5" />
+              </div>
+              <div className="flex flex-1 items-center gap-2 rounded-full bg-[#EFF3F8] px-3.5 py-1 text-[12.5px] text-[#1F1F1F]">
+                <Lock className="h-3 w-3 text-[#15803D]" />
+                <span>mail.google.com</span>
+                <span className="text-[#5F6368]">/mail/u/0/#inbox</span>
+              </div>
+              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-[#1D4ED8] text-[10.5px] font-semibold text-white">
+                SB
+              </div>
+            </div>
+
+            {/* Gmail Top Bar + Sidebar + Inbox */}
             <div className="flex flex-1 overflow-hidden">
-              <div className="w-[180px] border-r border-[#E8EAED] bg-[#F6F8FC] p-4 text-[13px] text-[#444746]">
-                <div className="mb-4 inline-flex items-center gap-2 rounded-[14px] bg-[#DBEAFE] px-4 py-2.5 font-medium text-[#1E3A8A]">
-                  Compose
+              {/* Gmail Left Nav */}
+              <div className="flex w-[216px] flex-col bg-[#F6F8FC] p-3 text-[13px]">
+                <div className="mb-3 flex items-center gap-3 px-2 py-1 text-[#444746]">
+                  <Menu className="h-4 w-4" />
+                  <span className="text-[16px] font-semibold tracking-[-0.02em] text-[#1F1F1F]">
+                    Gmail
+                  </span>
                 </div>
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between rounded-full bg-[#EFF6FF] px-3 py-1.5 font-medium text-[#1D4ED8]">
-                    <span className="flex items-center gap-2">
+                <div className="mb-4 inline-flex w-fit items-center gap-2.5 rounded-[16px] bg-[#C2E7FF] px-4 py-3 text-[13.5px] font-medium text-[#001D35] shadow-xs">
+                  <span>Compose</span>
+                </div>
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between rounded-full bg-[#D3E3FD] px-3.5 py-1.5 font-semibold text-[#001D35]">
+                    <span className="flex items-center gap-2.5">
                       <Inbox className="h-3.5 w-3.5" /> Inbox
                     </span>
-                    <span className="text-[11px]">14</span>
+                    <span className="text-[12px]">14</span>
                   </div>
-                  <div className="px-3 py-1 text-[#5F6368]">Starred</div>
-                  <div className="px-3 py-1 text-[#5F6368]">Sent</div>
-                  <div className="px-3 py-1 text-[#5F6368]">Drafts</div>
+                  <div className="flex items-center gap-2.5 px-3.5 py-1.5 text-[#444746]">
+                    <Star className="h-3.5 w-3.5" /> Starred
+                  </div>
+                  <div className="flex items-center gap-2.5 px-3.5 py-1.5 text-[#444746]">
+                    <Send className="h-3.5 w-3.5" /> Sent
+                  </div>
+                  <div className="flex items-center gap-2.5 px-3.5 py-1.5 text-[#444746]">
+                    <FileText className="h-3.5 w-3.5" /> Drafts
+                  </div>
                 </div>
               </div>
 
-              <div className="relative flex-1 bg-white p-5">
-                <div className="space-y-2.5 text-[13px] text-[#5F6368] opacity-55">
-                  <div className="flex justify-between border-b border-[#F1F3F4] pb-2">
-                    <span className="font-medium text-[#1F1F1F]">Maya Chen</span>
-                    <span>Can you send over the signed vendor agreement today?</span>
-                    <span>10:42 AM</span>
-                  </div>
-                  <div className="flex justify-between border-b border-[#F1F3F4] pb-2">
-                    <span className="font-medium text-[#1F1F1F]">Finance Ops</span>
-                    <span>Q4 Ledger Reconciliation — Northwind invoice ID</span>
-                    <span>9:15 AM</span>
-                  </div>
+              {/* Gmail Inbox Thread List + Compose Overlay */}
+              <div className="relative flex flex-1 flex-col bg-[#F6F8FC] pr-4 pb-4">
+                <div className="my-2 flex h-[38px] max-w-[620px] items-center justify-between rounded-full bg-[#EAF1FB] px-4 text-[13px] text-[#5F6368]">
+                  <span className="flex items-center gap-2.5">
+                    <Search className="h-3.5 w-3.5" /> Search mail
+                  </span>
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
                 </div>
 
+                <div className="flex-1 overflow-hidden rounded-[16px] border border-[#E1E5EB] bg-white">
+                  {[
+                    {
+                      sender: 'Maya Chen',
+                      subject: 'Re: Signed Vendor Agreement 2026',
+                      snippet: ' — Can you attach the countersigned PDF before legal closes at 4?',
+                      time: '11:18 AM',
+                      unread: true,
+                    },
+                    {
+                      sender: 'Finance Ops',
+                      subject: 'Q4 Vendor Ledger Reconciliation',
+                      snippet: ' — Northwind invoice #8849 cleared wire validation',
+                      time: '10:42 AM',
+                      unread: true,
+                    },
+                    {
+                      sender: 'SOC2 Audit Team',
+                      subject: 'Vendor Security Questionnaire Sign-off',
+                      snippet: ' — Uploaded latest workbook copy for partner review',
+                      time: '9:15 AM',
+                      unread: false,
+                    },
+                    {
+                      sender: 'GitHub',
+                      subject: '[Practical-APM/filo] Release workflow check passed',
+                      snippet: ' — macOS universal DMG build completed cleanly',
+                      time: 'Yesterday',
+                      unread: false,
+                    },
+                    {
+                      sender: 'Brex Receipts',
+                      subject: 'Monthly corporate card reconciliation',
+                      snippet: ' — 3 missing receipt images from travel folder',
+                      time: 'Dec 19',
+                      unread: false,
+                    },
+                  ].map((row) => (
+                    <div
+                      key={row.sender}
+                      className={`flex items-center gap-4 border-b border-[#F1F3F4] px-4 py-2.5 text-[13px] ${
+                        row.unread ? 'bg-white font-semibold text-[#1F1F1F]' : 'bg-[#F8FAFC] text-[#5F6368]'
+                      }`}
+                    >
+                      <span className="w-[150px] truncate">{row.sender}</span>
+                      <span className="min-w-0 flex-1 truncate">
+                        <span>{row.subject}</span>
+                        <span className="font-normal text-[#5F6368]">{row.snippet}</span>
+                      </span>
+                      <span className="shrink-0 text-[11.5px]">{row.time}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Gmail Floating Compose Box Bottom-Right */}
                 <div
                   data-testid="gmail-compose-dropzone"
-                  className={`absolute right-6 bottom-5 w-[560px] overflow-hidden rounded-[12px] border bg-white shadow-[0_12px_36px_rgba(20,20,19,0.14)] transition-all duration-150 ${
+                  className={`absolute right-8 bottom-[72px] w-[540px] overflow-hidden rounded-t-[12px] border bg-white shadow-[0_18px_46px_rgba(20,20,19,0.2)] transition-all duration-150 ${
                     dropHover
-                      ? 'border-2 border-[#1D4ED8] ring-4 ring-[#1D4ED8]/15'
+                      ? 'border-2 border-[#1D4ED8] ring-4 ring-[#1D4ED8]/18'
                       : 'border-[#DADCE0]'
                   }`}
                 >
-                  <div className="flex items-center justify-between bg-[#F2F6FC] px-4 py-2.5 text-[13px] font-medium text-[#1F1F1F]">
-                    <span>New Reply</span>
-                    <span className="text-[11.5px] text-[#5F6368]">Draft saved</span>
+                  <div className="flex items-center justify-between bg-[#F2F6FC] px-4 py-2 text-[12.5px] font-semibold text-[#1F1F1F]">
+                    <span>New Message</span>
+                    <span className="text-[11px] font-normal text-[#5F6368]">Draft saved</span>
                   </div>
-                  <div className="divide-y divide-[#F1F3F4] px-4 text-[13px]">
-                    <div className="py-2 text-[#5F6368]">
-                      To <span className="ml-2 text-[#1F1F1F]">maya@northwind.io</span>
+                  <div className="divide-y divide-[#F1F3F4] px-4 text-[12.5px]">
+                    <div className="flex items-center gap-2 py-1.5 text-[#5F6368]">
+                      <span>To</span>
+                      <span className="rounded-full bg-[#EFF3F8] px-2.5 py-0.5 font-medium text-[#1F1F1F]">
+                        maya@northwind.io
+                      </span>
                     </div>
-                    <div className="py-2 font-medium text-[#1F1F1F]">
-                      Q4 Vendor Agreement — Signed Copy
+                    <div className="py-1.5 font-medium text-[#1F1F1F]">
+                      Q4 Vendor Agreement — Countersigned PDF
                     </div>
                   </div>
-                  <div className="min-h-[144px] px-4 py-3 text-[13.5px] leading-[1.6] text-[#1F1F1F]">
+                  <div className="min-h-[126px] px-4 py-3 text-[13px] leading-[1.55] text-[#1F1F1F]">
                     <p>Hi Maya,</p>
-                    <p className="mt-1.5">
-                      Attaching the countersigned 2026 vendor agreement right below:
+                    <p className="mt-1">
+                      Attached is the countersigned 2026 vendor agreement for legal review.
                     </p>
-
-                    <div className="mt-4">
+                    <div className="mt-3.5">
                       {attachedFile ? (
-                        <div className="inline-flex items-center gap-2.5 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3.5 py-2 text-[13px] font-medium text-[#141413]">
+                        <div className="inline-flex items-center gap-2.5 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3 py-1.5 text-[12.5px] font-medium text-[#141413]">
                           <FileText className="h-4 w-4 text-[#1D4ED8]" />
                           <span>{attachedFile}</span>
-                          <span className="font-mono text-[11px] text-[#15803D]">1.4 MB · Attached</span>
-                          <Check className="h-3.5 w-3.5 text-[#15803D]" />
+                          <span className="font-mono text-[11px] text-[#15803D]">1,412 KB ✓</span>
                         </div>
                       ) : (
                         <div
-                          className={`flex h-11 items-center gap-2 rounded-[8px] border border-dashed px-3.5 text-[13px] transition ${
+                          className={`flex h-10 items-center gap-2 rounded-[8px] border border-dashed px-3 text-[12.5px] transition ${
                             dropHover
                               ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
                               : 'border-[#DADCE0] bg-[#FAFBFD] text-[#8C877E]'
@@ -606,16 +691,21 @@ export function DemoRecorderStage({
                           <Paperclip className="h-3.5 w-3.5" />
                           {dropHover
                             ? 'Release to attach Signed_Vendor_Agreement_2026.pdf'
-                            : 'Drop file here to attach…'}
+                            : 'Drop file from Fi/o here to attach…'}
                         </div>
                       )}
                     </div>
                   </div>
-                  <div className="flex items-center justify-between border-t border-[#F1F3F4] px-4 py-2.5">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 text-[13px] font-medium text-white">
-                      <Send className="h-3 w-3" /> Send
-                    </span>
-                    <Paperclip className="h-4 w-4 text-[#5F6368]" />
+                  <div className="flex items-center justify-between border-t border-[#F1F3F4] px-4 py-2">
+                    <div className="flex items-center gap-3">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0B57D0] px-4 py-1 text-[12.5px] font-medium text-white">
+                        Send
+                      </span>
+                      <Bold className="h-3.5 w-3.5 text-[#5F6368]" />
+                      <Italic className="h-3.5 w-3.5 text-[#5F6368]" />
+                      <Paperclip className="h-3.5 w-3.5 text-[#5F6368]" />
+                    </div>
+                    <span className="text-[11px] text-[#5F6368]">Saved just now</span>
                   </div>
                 </div>
               </div>
@@ -623,72 +713,225 @@ export function DemoRecorderStage({
           </div>
         )}
 
-        {/* Scene 2: Team Chats */}
+        {/* Scene 2: Real Full-Screen Slack Desktop */}
         {scene === 'excel' && (
-          <div className="flex h-full bg-white text-[#1D1C1D]">
-            <div className="w-[215px] bg-[#1E293B] p-4 text-[#CBD5E1]">
-              <div className="mb-5 text-[15.5px] font-semibold text-white">Northwind Team</div>
-              <div className="text-[11px] uppercase tracking-[0.06em] text-white/50">Channels</div>
-              <div className="mt-2 space-y-1 text-[13.5px]">
-                <div className="flex items-center gap-1.5 rounded-[6px] bg-[#1D4ED8] px-2.5 py-1.5 font-medium text-white">
-                  <Hash className="h-3.5 w-3.5" /> finance-ops
-                </div>
-                <div className="flex items-center gap-1.5 px-2.5 py-1 opacity-75">
-                  <Hash className="h-3.5 w-3.5" /> legal-reviews
-                </div>
-                <div className="flex items-center gap-1.5 px-2.5 py-1 opacity-75">
-                  <Hash className="h-3.5 w-3.5" /> product-launch
-                </div>
+          <div className="flex h-full w-full flex-col bg-[#1A1D21] text-[#D1D2D3]">
+            {/* Slack Top Search Header */}
+            <div className="flex h-[38px] items-center justify-between bg-[#350D36] px-3 text-[12px]">
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded-full bg-[#FF5F57]" />
+                <span className="h-3 w-3 rounded-full bg-[#FEBC2E]" />
+                <span className="h-3 w-3 rounded-full bg-[#28C840]" />
+              </div>
+              <div className="flex w-[440px] items-center justify-between rounded-[6px] bg-white/15 px-3 py-1 text-white/85">
+                <span className="flex items-center gap-2">
+                  <Search className="h-3 w-3" /> Search Northwind Workspace
+                </span>
+                <span className="font-mono text-[10.5px] text-white/60">⌘G</span>
+              </div>
+              <div className="flex h-6 w-6 items-center justify-center rounded-[5px] bg-[#15803D] text-[10.5px] font-semibold text-white">
+                SB
               </div>
             </div>
 
-            <div className="flex flex-1 flex-col">
-              <div className="flex h-12 items-center justify-between border-b border-[#E8E8E8] px-5">
-                <div className="flex items-center gap-1.5 text-[15.5px] font-semibold">
-                  <Hash className="h-4 w-4 text-[#616061]" /> finance-ops
+            <div className="flex flex-1 overflow-hidden">
+              {/* Left Workspace Icon Rail */}
+              <div className="flex w-[56px] flex-col items-center gap-3 bg-[#350D36] py-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-white text-[14px] font-bold text-[#350D36] ring-2 ring-white/40">
+                  N
                 </div>
-                <span className="text-[12.5px] text-[#616061]">8 members</span>
+                <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-white/15 text-white">
+                  <Inbox className="h-4 w-4" />
+                </div>
+                <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-white/10 text-white/75">
+                  <Bell className="h-4 w-4" />
+                </div>
               </div>
 
-              <div className="flex-1 space-y-4 p-6 text-[14.5px]">
-                <div className="flex gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[7px] bg-[#EEF5F0] text-[12.5px] font-semibold text-[#15803D]">
-                    AL
+              {/* Slack Channel Sidebar */}
+              <div className="w-[224px] border-r border-white/10 bg-[#3F0E40] p-3 text-[#E2D4E4]">
+                <div className="mb-4 flex items-center justify-between px-1.5 text-[15px] font-bold text-white">
+                  <span className="flex items-center gap-1">
+                    Northwind <ChevronDown className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <div className="text-[11.5px] font-medium text-white/65 px-2">Channels</div>
+                <div className="mt-1.5 space-y-0.5 text-[13.5px]">
+                  <div className="flex items-center gap-2 rounded-[6px] px-2.5 py-1 opacity-80">
+                    <Hash className="h-3.5 w-3.5" /> general
                   </div>
-                  <div>
-                    <div className="font-semibold">
-                      Alex Lin <span className="ml-1.5 text-[11.5px] font-normal text-[#616061]">11:24 AM</span>
+                  <div className="flex items-center justify-between rounded-[6px] bg-[#1164A3] px-2.5 py-1 font-semibold text-white">
+                    <span className="flex items-center gap-2">
+                      <Hash className="h-3.5 w-3.5" /> finance-ops
+                    </span>
+                    <span className="rounded-full bg-white/20 px-1.5 text-[10.5px]">2</span>
+                  </div>
+                  <div className="flex items-center gap-2 rounded-[6px] px-2.5 py-1 opacity-80">
+                    <Hash className="h-3.5 w-3.5" /> legal-reviews
+                  </div>
+                </div>
+                <div className="mt-5 text-[11.5px] font-medium text-white/65 px-2">Direct messages</div>
+                <div className="mt-1.5 space-y-1 text-[13px]">
+                  <div className="flex items-center gap-2 px-2.5 py-1">
+                    <span className="h-2 w-2 rounded-full bg-[#2EB67D]" /> Alex Lin
+                  </div>
+                  <div className="flex items-center gap-2 px-2.5 py-1">
+                    <span className="h-2 w-2 rounded-full bg-[#2EB67D]" /> Maya Chen
+                  </div>
+                </div>
+              </div>
+
+              {/* Slack Channel Content (Light Crisp Thread Area) */}
+              <div className="flex flex-1 flex-col bg-white text-[#1D1C1D]">
+                <div className="flex h-[46px] items-center justify-between border-b border-[#E5E5E5] px-5">
+                  <div className="flex items-center gap-1.5 text-[15.5px] font-bold">
+                    <Hash className="h-4 w-4 text-[#616061]" /> finance-ops
+                  </div>
+                  <span className="text-[12px] text-[#616061]">8 members · Q4 Close</span>
+                </div>
+
+                <div className="flex-1 space-y-5 p-6 text-[14.5px]">
+                  <div className="flex gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[7px] bg-[#0B57D0] text-[12px] font-semibold text-white">
+                      AL
                     </div>
-                    <p className="mt-1 text-[#1D1C1D]">
-                      Which spreadsheet holds invoice <code className="rounded bg-[#F2EFE9] px-1.5 py-0.5 font-mono text-[13px]">8849</code> from December? Audit needs the file.
-                    </p>
+                    <div>
+                      <div className="font-bold">
+                        Alex Lin <span className="ml-1.5 text-[11.5px] font-normal text-[#616061]">11:24 AM</span>
+                      </div>
+                      <p className="mt-1 text-[#1D1C1D]">
+                        Can anyone drop the Excel ledger with invoice{' '}
+                        <code className="rounded bg-[#F8F6F2] px-1.5 py-0.5 font-mono text-[13px] text-[#1D4ED8]">
+                          8849
+                        </code>
+                        ? Auditors are waiting on the row breakdown.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-6 pb-[74px]">
+                  <div
+                    data-testid="slack-composer-dropzone"
+                    className={`rounded-[10px] border p-3.5 transition-all ${
+                      dropHover
+                        ? 'border-2 border-[#1D4ED8] bg-[#EFF6FF]/45'
+                        : 'border-[#C7C7C7] bg-white'
+                    }`}
+                  >
+                    <div className="text-[14px] text-[#1D1C1D]">
+                      Here is the workbook — invoice 8849 is on Sheet1, Row 412:
+                    </div>
+                    <div className="mt-2.5">
+                      {attachedFile ? (
+                        <div className="inline-flex items-center gap-2 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3 py-1.5 text-[13px] font-medium text-[#141413]">
+                          <FileSpreadsheet className="h-4 w-4 text-[#15803D]" />
+                          <span>{attachedFile}</span>
+                          <span className="font-mono text-[11px] text-[#15803D]">Sheet1 · Row 412 ✓</span>
+                        </div>
+                      ) : (
+                        <div className="flex h-10 items-center gap-2 rounded-[8px] border border-dashed border-[#D0D0D0] px-3 text-[13px] text-[#8C877E]">
+                          <Paperclip className="h-3.5 w-3.5" />
+                          {dropHover ? 'Drop Q4_Vendor_Ledger.xlsx into #finance-ops' : 'Message #finance-ops or drop spreadsheet…'}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
+            </div>
+          </div>
+        )}
 
-              <div className="p-6 pt-0">
-                <div
-                  data-testid="slack-composer-dropzone"
-                  className={`rounded-[12px] border p-4 transition-all ${
-                    dropHover
-                      ? 'border-2 border-[#1D4ED8] bg-[#EFF6FF]/45'
-                      : 'border-[#C7C7C7] bg-white'
-                  }`}
-                >
-                  <div className="text-[14px] text-[#1D1C1D]">
-                    Here is the workbook — invoice 8849 is right on Sheet1, Row 412:
+        {/* Scene 3: Real Full-Screen Chrome Expense Upload Portal (OCR + Multi-File Batch) */}
+        {scene === 'ocr' && (
+          <div className="flex h-full w-full flex-col bg-[#F7F8FA] text-[#141413]">
+            {/* Chrome Strip */}
+            <div className="flex h-[36px] items-end gap-1.5 bg-[#DDE2EB] px-3 pt-1.5">
+              <div className="flex items-center gap-1.5 self-center pr-2">
+                <span className="h-3 w-3 rounded-full bg-[#FF5F57]" />
+                <span className="h-3 w-3 rounded-full bg-[#FEBC2E]" />
+                <span className="h-3 w-3 rounded-full bg-[#28C840]" />
+              </div>
+              <div className="flex h-[30px] w-[240px] items-center justify-between rounded-t-[10px] bg-white px-3 text-[12px] font-medium text-[#1F1F1F] shadow-xs">
+                <span className="flex items-center gap-2 truncate">
+                  <UploadCloud className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                  Expense Submit · Northwind
+                </span>
+                <span className="text-[11px] text-[#5F6368]">×</span>
+              </div>
+            </div>
+            <div className="flex h-[38px] items-center gap-3 border-b border-[#E1E3E1] bg-white px-3">
+              <RotateCw className="h-3.5 w-3.5 text-[#5F6368]" />
+              <div className="flex flex-1 items-center gap-2 rounded-full bg-[#EFF3F8] px-3.5 py-1 text-[12.5px] text-[#1F1F1F]">
+                <Lock className="h-3 w-3 text-[#15803D]" />
+                <span>expenses.northwind.io/claims/new</span>
+              </div>
+            </div>
+
+            {/* Expense Portal Layout */}
+            <div className="flex flex-1 overflow-hidden">
+              <div className="w-[220px] border-r border-[#E6E8EC] bg-white p-4 text-[13px]">
+                <div className="mb-5 font-semibold text-[#141413]">Northwind Finance</div>
+                <div className="space-y-1">
+                  <div className="rounded-[8px] bg-[#EFF6FF] px-3 py-2 font-medium text-[#1D4ED8]">
+                    Submit Receipt &amp; Proof
                   </div>
-                  <div className="mt-3">
+                  <div className="px-3 py-1.5 text-[#57534E]">Corporate Card</div>
+                  <div className="px-3 py-1.5 text-[#57534E]">Vendor Contracts</div>
+                </div>
+              </div>
+
+              <div className="flex flex-1 flex-col justify-center px-16 pb-16">
+                <div className="mx-auto w-full max-w-[680px] rounded-[16px] border border-[#E2E4E9] bg-white p-7 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#1D4ED8]">
+                        Claim #NW-2041
+                      </div>
+                      <h3 className="mt-1 text-[22px] font-semibold tracking-[-0.015em]">
+                        Attach receipt photo &amp; signed backup scan
+                      </h3>
+                    </div>
+                    <span className="rounded-full bg-[#EEF5F0] px-3 py-1 text-[12px] font-medium text-[#15803D]">
+                      $18.40 · Starbucks #6194
+                    </span>
+                  </div>
+
+                  <div
+                    data-testid="claude-composer-dropzone"
+                    className={`mt-5 rounded-[14px] border-2 border-dashed p-6 transition-all ${
+                      dropHover
+                        ? 'border-[#1D4ED8] bg-[#EFF6FF]'
+                        : 'border-[#D0D5DD] bg-[#FAFBFD]'
+                    }`}
+                  >
                     {attachedFile ? (
-                      <div className="inline-flex items-center gap-2 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3.5 py-2 text-[13px] font-medium text-[#141413]">
-                        <FileSpreadsheet className="h-4 w-4 text-[#15803D]" />
-                        <span>{attachedFile}</span>
-                        <span className="font-mono text-[11px] text-[#15803D]">Sheet1 · Row 412 · Ready</span>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="inline-flex items-center gap-2 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3 py-2 text-[13px] font-medium text-[#141413]">
+                          <ImageIcon className="h-4 w-4 text-[#B45309]" />
+                          <span>IMG_4821.png</span>
+                          <span className="font-mono text-[11px] text-[#15803D]">OCR · Attached</span>
+                        </div>
+                        <div className="inline-flex items-center gap-2 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3 py-2 text-[13px] font-medium text-[#141413]">
+                          <FileText className="h-4 w-4 text-[#1D4ED8]" />
+                          <span>scan_009.pdf</span>
+                          <span className="font-mono text-[11px] text-[#15803D]">Attached ✓</span>
+                        </div>
                       </div>
                     ) : (
-                      <div className="flex h-11 items-center gap-2 rounded-[8px] border border-dashed border-[#D0D0D0] px-3.5 text-[13px] text-[#8C877E]">
-                        <Paperclip className="h-3.5 w-3.5" />
-                        {dropHover ? 'Drop Q4_Vendor_Ledger.xlsx into chat' : 'Drop spreadsheet here to share in #finance-ops'}
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3 text-[13.5px] text-[#57534E]">
+                          <UploadCloud className="h-5 w-5 text-[#1D4ED8]" />
+                          <span>
+                            {dropHover
+                              ? 'Release 2 files (IMG_4821.png + scan_009.pdf)'
+                              : 'Drop receipt screenshots or scanned PDFs from Fi/o…'}
+                          </span>
+                        </div>
+                        <span className="rounded-full border border-[#D0D5DD] bg-white px-3.5 py-1.5 text-[12px] font-medium text-[#141413]">
+                          Choose File
+                        </span>
                       </div>
                     )}
                   </div>
@@ -698,120 +941,109 @@ export function DemoRecorderStage({
           </div>
         )}
 
-        {/* Scene 3: Screenshots & Scans */}
-        {scene === 'ocr' && (
-          <div className="flex h-full bg-[#FAF8F5] text-[#141413]">
-            <div className="w-[215px] border-r border-[rgba(20,20,19,0.08)] bg-[#F2EFE9]/75 p-4">
-              <div className="mb-5 flex items-center gap-2 text-[14.5px] font-semibold">
-                <Sparkles className="h-4 w-4 text-[#1D4ED8]" /> Expenses &amp; Scans
+        {/* Scene 4: Real Full-Screen Cursor IDE + AI Coworker MCP */}
+        {scene === 'mcp' && (
+          <div className="flex h-full w-full flex-col bg-[#18181B] text-[#E4E4E7]">
+            {/* IDE Title Bar */}
+            <div className="flex h-[34px] items-center justify-between border-b border-white/10 bg-[#141416] px-3 text-[12px]">
+              <div className="flex items-center gap-2">
+                <span className="h-3 w-3 rounded-full bg-[#FF5F57]" />
+                <span className="h-3 w-3 rounded-full bg-[#FEBC2E]" />
+                <span className="h-3 w-3 rounded-full bg-[#28C840]" />
+                <span className="ml-3 text-[#A1A1AA]">northwind-finance-agent — Cursor</span>
               </div>
-              <div className="space-y-1.5 text-[13px] text-[#57534E]">
-                <div className="rounded-[8px] bg-white px-3 py-2 font-medium text-[#141413] shadow-xs">
-                  December coffee receipt
-                </div>
-                <div className="px-3 py-1.5">Signed paper scan</div>
-                <div className="px-3 py-1.5">Travel reimbursement</div>
+              <div className="flex items-center gap-2 rounded-full border border-[#15803D]/35 bg-[#15803D]/15 px-2.5 py-0.5 font-mono text-[11px] text-[#86EFAC]">
+                ● MCP: filo --mcp (7 tools connected)
               </div>
             </div>
 
-            <div className="flex flex-1 flex-col justify-between p-8">
-              <div className="mx-auto w-full max-w-[600px] space-y-2 text-center">
-                <h3 className="font-editorial text-[34px] leading-[1.1] text-[#141413]">
-                  Find photos by words inside them.
-                </h3>
-                <p className="text-[14px] text-[#57534E]">
-                  Even unnamed screenshots like IMG_4821.png match from printed text.
-                </p>
+            <div className="flex flex-1 overflow-hidden">
+              {/* Explorer */}
+              <div className="w-[210px] border-r border-white/10 bg-[#18181B] p-3 font-mono text-[12px]">
+                <div className="mb-2 flex items-center gap-1.5 text-[11px] uppercase tracking-[0.06em] text-[#71717A]">
+                  <FolderOpen className="h-3.5 w-3.5" /> Workspace
+                </div>
+                <div className="space-y-1 text-[#A1A1AA]">
+                  <div className="flex items-center gap-1.5 rounded-[5px] bg-white/8 px-2 py-1 text-white">
+                    <FileCode2 className="h-3.5 w-3.5 text-[#60A5FA]" /> reconcile.ts
+                  </div>
+                  <div className="flex items-center gap-1.5 px-2 py-1">
+                    <Terminal className="h-3.5 w-3.5 text-[#86EFAC]" /> filo-mcp.json
+                  </div>
+                  <div className="flex items-center gap-1.5 px-2 py-1">
+                    <Settings className="h-3.5 w-3.5" /> scope_policy.json
+                  </div>
+                </div>
               </div>
 
-              <div
-                data-testid="claude-composer-dropzone"
-                className={`mx-auto w-full max-w-[650px] rounded-[16px] border bg-white p-5 shadow-sm transition-all ${
-                  dropHover
-                    ? 'border-2 border-[#1D4ED8] ring-4 ring-[#1D4ED8]/12'
-                    : 'border-[rgba(20,20,19,0.12)]'
-                }`}
-              >
-                <div className="text-[14.5px] text-[#141413]">
-                  Add the receipt photo from Starbucks #6194 to my expense report:
+              {/* Code Pane */}
+              <div className="flex-1 border-r border-white/10 bg-[#1E1E22] p-5 font-mono text-[12.5px] leading-[1.65] text-[#D4D4D8]">
+                <div className="text-[#6B7280]">{'// Connects any custom agent to Filo local memory'}</div>
+                <div>
+                  <span className="text-[#C084FC]">import</span> {'{ FiloMcpClient }'}{' '}
+                  <span className="text-[#C084FC]">from</span>{' '}
+                  <span className="text-[#86EFAC]">&apos;@filo/mcp-client&apos;</span>
                 </div>
-                <div className="mt-3.5">
-                  {attachedFile ? (
-                    <div className="inline-flex items-center gap-2.5 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3.5 py-2 text-[13px] font-medium text-[#141413]">
-                      <ImageIcon className="h-4 w-4 text-[#B45309]" />
-                      <span>{attachedFile}</span>
-                      <span className="font-mono text-[11px] text-[#15803D]">OCR matched · Attached</span>
-                      <Check className="h-3.5 w-3.5 text-[#15803D]" />
-                    </div>
-                  ) : (
-                    <div className="flex h-11 items-center gap-2 rounded-[8px] border border-dashed border-[rgba(20,20,19,0.15)] px-3.5 text-[13px] text-[#8C877E]">
-                      <Paperclip className="h-3.5 w-3.5" />
-                      {dropHover ? 'Drop IMG_4821.png here' : 'Drop receipt photo or scanned PDF here…'}
+                <div className="mt-3">
+                  <span className="text-[#C084FC]">const</span> filo ={' '}
+                  <span className="text-[#C084FC]">new</span>{' '}
+                  <span className="text-[#60A5FA]">FiloMcpClient</span>({'{'}
+                </div>
+                <div className="pl-4 text-[#A1A1AA]">allowedFolders: [&apos;~/Finance&apos;]</div>
+                <div>{'}'})</div>
+                <div className="mt-3">
+                  <span className="text-[#C084FC]">const</span> hits ={' '}
+                  <span className="text-[#C084FC]">await</span> filo.
+                  <span className="text-[#60A5FA]">searchLocalFiles</span>(
+                  <span className="text-[#86EFAC]">&apos;8849&apos;</span>)
+                </div>
+                <div>
+                  <span className="text-[#C084FC]">const</span> rows ={' '}
+                  <span className="text-[#C084FC]">await</span> filo.
+                  <span className="text-[#60A5FA]">readSpreadsheetRows</span>(hits.results[0].fileId)
+                </div>
+              </div>
+
+              {/* Right Side Coworker Agent Chat */}
+              <div className="flex w-[420px] flex-col justify-between bg-[#161618] p-4 pb-[76px]">
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 text-[12px] font-semibold text-[#A1A1AA]">
+                    <Sparkles className="h-3.5 w-3.5 text-[#60A5FA]" /> AI Coworker (Local MCP)
+                  </div>
+                  <div className="ml-auto max-w-[340px] rounded-[10px] bg-[#27272A] px-3.5 py-2.5 text-[13px] text-white">
+                    Cross-check invoice 8849 across our local ledger and onboarding contract notes.
+                  </div>
+
+                  {mcpStep >= 1 && (
+                    <div className="space-y-2 rounded-[10px] border border-white/10 bg-[#1E1E22] p-3 font-mono text-[11.5px]">
+                      <div className="flex items-center justify-between text-[#9CA3AF]">
+                        <span>→ search_local_files(&quot;8849&quot;)</span>
+                        <span className="text-[#86EFAC]">0.41 ms</span>
+                      </div>
+                      {mcpStep >= 2 && (
+                        <div className="flex items-center justify-between text-[#9CA3AF]">
+                          <span>→ get_document_outline + read_spreadsheet_rows</span>
+                          <span className="text-[#86EFAC]">1.2 ms</span>
+                        </div>
+                      )}
+                      {mcpStep >= 3 && (
+                        <div className="rounded-[7px] border border-[#15803D]/35 bg-[#15803D]/15 p-2.5 font-sans text-[12px] text-[#E4E4E7]">
+                          Verified Invoice #8849 in{' '}
+                          <span className="font-mono text-[#86EFAC]">
+                            Q4_Vendor_Ledger.xlsx · Sheet1 · Row 412
+                          </span>
+                          . Read-only handle verified cleanly.
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-              </div>
-            </div>
-          </div>
-        )}
 
-        {/* Scene 4: AI Tools & Notes */}
-        {scene === 'mcp' && (
-          <div className="flex h-full bg-[#161615] text-[#E7E3DC]">
-            <div className="w-[240px] border-r border-white/10 bg-[#1B1B19] p-4 font-mono text-[12px]">
-              <div className="mb-3 flex items-center gap-2 text-[11px] uppercase tracking-[0.08em] text-[#8C877E]">
-                <Terminal className="h-3.5 w-3.5 text-[#60A5FA]" /> Local MCP
-              </div>
-              <div className="rounded-[10px] border border-[#15803D]/35 bg-[#15803D]/15 px-3 py-2 text-[#A7F3D0]">
-                ✓ filo --mcp (stdio)
-              </div>
-              <div className="mt-4 space-y-1.5 text-[12px] text-[#8C877E]">
-                <div className="text-[#FAF8F5]">Available locally:</div>
-                <div>• search_local_files</div>
-                <div>• get_file_handle</div>
-              </div>
-            </div>
-
-            <div className="flex flex-1 flex-col justify-between p-6">
-              <div className="space-y-4">
-                <div className="ml-auto max-w-[500px] rounded-[12px] bg-[#2B2926] px-4 py-3 text-[14px] text-[#FAF8F5]">
-                  Find our onboarding spacing ergonomics notes using meaning search.
+                <div className="rounded-[10px] border border-white/10 bg-[#1E1E22] px-3.5 py-2.5 text-[12.5px] text-[#9CA3AF]">
+                  {mcpStep >= 3
+                    ? '✓ Provenance cited locally · zero cloud uploads.'
+                    : 'Running read-only local MCP tools…'}
                 </div>
-
-                {mcpStep >= 1 && (
-                  <div className="max-w-[680px] rounded-[12px] border border-white/10 bg-[#1E1E1C] p-4 font-mono text-[12.5px]">
-                    <div className="flex items-center justify-between text-[#8C877E]">
-                      <span>
-                        → tool call: <span className="text-[#FAF8F5]">search_local_files</span>(
-                        <span className="text-[#60A5FA]">&quot;onboarding ergonomics&quot;</span>)
-                      </span>
-                      <span className="text-[#A7F3D0]">23.4 ms</span>
-                    </div>
-                    {mcpStep >= 2 && (
-                      <pre className="mt-2.5 rounded-[8px] bg-black/35 p-3 text-[12px] text-[#A7F3D0]">
-{`{
-  "filename": "design_fundamentals.md",
-  "matchType": "semantic",
-  "snippet": "Minimalist overlay craft, onboarding ergonomics, zero clutter"
-}`}
-                      </pre>
-                    )}
-                    {mcpStep >= 3 && (
-                      <div className="mt-2.5 flex items-center justify-between rounded-[8px] border border-[#15803D]/30 bg-[#15803D]/15 px-3 py-2 text-[#FAF8F5]">
-                        <span>
-                          get_file_handle → <span className="text-[#60A5FA]">/Users/sakar/Filo/Docs/design_fundamentals.md</span>
-                        </span>
-                        <span className="text-[11.5px] text-[#A7F3D0]">read-only ✓</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="rounded-[12px] border border-white/10 bg-[#1E1E1C] px-4 py-3 text-[13px] text-[#8C877E]">
-                {mcpStep >= 3
-                  ? '✓ Verified local read-only file handle returned — zero cloud uploads.'
-                  : 'Searching locally by meaning…'}
               </div>
             </div>
           </div>
@@ -820,11 +1052,11 @@ export function DemoRecorderStage({
 
       <MacDockBar scene={scene} onSelectScene={onSelectScene} />
 
-      {/* Centered Crisp Fi/o Floating Overlay (max 2 results) */}
+      {/* Centered Crisp Fi/o Floating Overlay */}
       {overlayOpen && (
         <div
           data-testid="demo-filo-overlay"
-          className="absolute top-[110px] left-1/2 z-30 w-[610px] -translate-x-1/2 overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5]/[0.98] backdrop-blur-2xl shadow-[0_26px_70px_rgba(0,0,0,0.42)] transition-all duration-150"
+          className="absolute top-[110px] left-1/2 z-40 w-[610px] -translate-x-1/2 overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5]/[0.98] backdrop-blur-2xl shadow-[0_26px_70px_rgba(0,0,0,0.42)] transition-all duration-150"
         >
           <div className="flex h-[66px] items-center gap-3.5 px-5">
             <Wordmark size="md" />
@@ -875,6 +1107,7 @@ export function DemoRecorderStage({
               {visibleHits.map((hit, idx) => {
                 const selected = idx === selectedIdx
                 const isDragging = draggingFile?.id === hit.id
+                const isStaged = multiStagedCount > 0
                 return (
                   <div
                     key={hit.id}
@@ -882,16 +1115,20 @@ export function DemoRecorderStage({
                     className={`flex h-[56px] items-center justify-between gap-3 rounded-[10px] border px-3 transition ${
                       isDragging ? 'scale-[0.98] opacity-55' : ''
                     } ${
-                      selected
-                        ? 'border-[rgba(20,20,19,0.12)] bg-white shadow-xs'
-                        : 'border-transparent'
+                      isStaged
+                        ? 'border-[#1D4ED8]/35 bg-[#EFF6FF]/60'
+                        : selected
+                          ? 'border-[rgba(20,20,19,0.12)] bg-white shadow-xs'
+                          : 'border-transparent'
                     }`}
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <div
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] ${hitPalette(hit.ext)}`}
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] ${
+                          isStaged ? 'bg-[#1D4ED8] text-white' : hitPalette(hit.ext)
+                        }`}
                       >
-                        <HitIcon ext={hit.ext} />
+                        {isStaged ? <Check className="h-4 w-4" /> : <HitIcon ext={hit.ext} />}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-[14px] font-medium text-[#141413]">
@@ -910,7 +1147,7 @@ export function DemoRecorderStage({
                     <div className="flex items-center gap-2">
                       {selected && (
                         <span className="rounded-[6px] bg-[#F2EFE9] px-2 py-0.5 font-mono text-[11px] text-[#57534E]">
-                          ↩ Copy
+                          ⌘↵ Handoff
                         </span>
                       )}
                       <GripVertical className="h-4 w-4 text-[#8C877E]" />
@@ -918,6 +1155,15 @@ export function DemoRecorderStage({
                   </div>
                 )
               })}
+            </div>
+          )}
+
+          {multiStagedCount > 0 && (
+            <div className="flex h-[34px] items-center justify-between border-t border-[rgba(20,20,19,0.08)] bg-[#FAF8F5] px-4 text-[12px]">
+              <span className="font-medium text-[#1D4ED8]">{multiStagedCount} files selected across folders</span>
+              <span className="rounded-full bg-[#1D4ED8] px-2.5 py-0.5 font-medium text-white">
+                ⌘↵ Paste {multiStagedCount}
+              </span>
             </div>
           )}
         </div>
@@ -947,7 +1193,7 @@ export function DemoRecorderStage({
           >
             <HitIcon ext={draggingFile.ext} small />
           </span>
-          <span>{draggingFile.filename}</span>
+          <span>{multiStagedCount > 1 ? `${multiStagedCount} files ready` : draggingFile.filename}</span>
         </div>
       )}
 

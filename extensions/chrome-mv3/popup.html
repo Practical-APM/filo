@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fi/o Direct File Handoff</title>
+    <style>
+      body {
+        width: 310px;
+        margin: 0;
+        padding: 16px;
+        font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+        background: #faf8f5;
+        color: #141413;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0 0 12px;
+        font-size: 12.5px;
+        line-height: 1.45;
+        color: #57534e;
+      }
+      label {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 11px;
+        font-weight: 600;
+        color: #57534e;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        margin-bottom: 10px;
+        padding: 7px 9px;
+        border: 1px solid rgba(20, 20, 19, 0.14);
+        border-radius: 8px;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+      }
+      button {
+        width: 100%;
+        padding: 9px 12px;
+        border: none;
+        border-radius: 999px;
+        background: #1d4ed8;
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .secondary {
+        margin-top: 8px;
+        background: #ffffff;
+        color: #141413;
+        border: 1px solid rgba(20, 20, 19, 0.12);
+      }
+      #status {
+        margin-top: 10px;
+        font-size: 12px;
+        color: #57534e;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Fi/o Direct File Handoff</h1>
+    <p>Attach files staged from Fi/o directly into any web upload box over localhost.</p>
+
+    <label for="token">Bridge Token (Command Center → MCP)</label>
+    <input id="token" type="password" placeholder="Paste bridge token…" />
+
+    <button id="attach" type="button">Attach Staged Files to Tab</button>
+    <button id="save" type="button" class="secondary">Save Token &amp; Test Bridge</button>
+
+    <div id="status">Checking local bridge…</div>
+    <script src="popup.js"></script>
+  </body>
+</html>

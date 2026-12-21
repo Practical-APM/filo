@@ -47,6 +47,8 @@ export interface AppSettings {
   watchedFolders: string[]
   mcpLocalhostEnabled: boolean
   mcpLocalhostPort: number
+  mcpAllowedFolders?: string[]
+  mcpBridgeToken?: string
   onboardingCompleted: boolean
   onboardingVersion: number
   telemetryOptIn: boolean
@@ -127,6 +129,21 @@ export interface McpTestResult {
   toolsCount: number
   sampleHits: number
   message: string
+}
+
+export interface McpBridgeInfo {
+  enabled: boolean
+  port: number
+  token: string
+  allowedFolders: string[]
+}
+
+export interface McpAuditEntry {
+  timestampMs: number
+  tool: string
+  summary: string
+  fileIds: string[]
+  resultCount: number
 }
 
 export function formatShortcutDisplay(raw: string): string {

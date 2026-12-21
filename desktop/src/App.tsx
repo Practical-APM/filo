@@ -895,7 +895,7 @@ export function App() {
           {stagedFiles.length > 0 ? (
             <>
               <div className="flex min-w-0 items-center gap-2">
-                <span className="inline-flex h-5 items-center rounded-full bg-[#1D4ED8] px-2 text-[11px] font-medium text-white">
+                <span className="inline-flex h-5 shrink-0 whitespace-nowrap items-center rounded-full bg-[#1D4ED8] px-2.5 text-[11px] font-medium text-white">
                   {stagedFiles.length} selected
                 </span>
                 <span className="truncate text-[#57534E]">
@@ -910,7 +910,7 @@ export function App() {
                     dragStartRef.current = { x: e.clientX, y: e.clientY, file: stagedFiles[0] }
                     dragDispatchedRef.current = false
                   }}
-                  className="cursor-grab rounded-full border border-[#1D4ED8]/35 bg-[#EFF6FF] px-2.5 py-0.5 font-medium text-[#1D4ED8] active:cursor-grabbing"
+                  className="shrink-0 whitespace-nowrap cursor-grab rounded-full border border-[#1D4ED8]/35 bg-[#EFF6FF] px-2.5 py-0.5 font-medium text-[#1D4ED8] active:cursor-grabbing"
                 >
                   Drag {stagedFiles.length}
                 </span>
@@ -918,7 +918,7 @@ export function App() {
                   type="button"
                   data-testid="overlay-handoff-staged"
                   onClick={() => void handleDirectHandoff(stagedFiles)}
-                  className="rounded-full bg-[#1D4ED8] px-2.5 py-0.5 font-medium text-white hover:bg-[#1E40AF]"
+                  className="shrink-0 whitespace-nowrap rounded-full bg-[#1D4ED8] px-2.5 py-0.5 font-medium text-white hover:bg-[#1E40AF]"
                   title="Auto-paste or inject staged files into target window (⌘↵)"
                 >
                   {targetContext.isFileDialog ? `↵ Insert ${stagedFiles.length}` : `⌘↵ Paste ${stagedFiles.length}`}
@@ -927,7 +927,7 @@ export function App() {
                   type="button"
                   data-testid="overlay-copy-staged"
                   onClick={() => void handleCopyStagedAndDismiss()}
-                  className="rounded-full bg-[#141413] px-2.5 py-0.5 font-medium text-[#FAF8F5] hover:bg-[#141413]/90"
+                  className="shrink-0 whitespace-nowrap rounded-full bg-[#141413] px-2.5 py-0.5 font-medium text-[#FAF8F5] hover:bg-[#141413]/90"
                 >
                   Copy {stagedFiles.length}
                 </button>

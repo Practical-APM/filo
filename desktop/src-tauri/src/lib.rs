@@ -15,7 +15,9 @@ use filo_core::db::Database;
 use filo_core::embeddings::EmbeddingEngine;
 use filo_core::entitlements::{Entitlements, LocalReflexStats};
 use filo_core::indexer::{resolve_watch_roots_scoped, IndexStatus, IndexerHandle, IndexerOptions};
-use filo_core::mcp::McpHttpHandle;
+use filo_core::mcp::{
+    read_mcp_audit_logs, McpHttpHandle, McpPolicy, StagedBrowserFile, StagedHandoffBatch,
+};
 use filo_core::models::{download_missing_models, models_status, ModelsStatus};
 use filo_core::search::{search_fts, search_hybrid, SearchMode, SearchResult};
 use filo_core::voice::{
@@ -817,6 +819,51 @@ fn copy_files_to_clipboard(
     macos_native::copy_files_to_pasteboard(&paths)?;
     let target = state.target_context.lock().ok().and_then(|g| g.clone());
     record_drop_metric(&state);
+    if let Ok(listener_guard) = state.mcp_listener.lock() {
+        if let Some(ref handle) = *listener_guard {
+            let staged_browser_files: Vec<StagedBrowserFile> = paths
+                .iter()
+                .filter_map(|p| {
+                    let meta = std::fs::metadata(p).ok()?;
+                    let fname = p.file_name()?.to_string_lossy().to_string();
+                    let ext = p
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let mime = match ext.as_str() {
+                        "pdf" => "application/pdf",
+                        "png" => "image/png",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "xlsx" => {
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        }
+                        "csv" => "text/csv",
+                        "md" => "text/markdown",
+                        "txt" => "text/plain",
+                        _ => "application/octet-stream",
+                    };
+                    Some(StagedBrowserFile {
+                        file_id: fname.clone(),
+                        filename: fname,
+                        mime_type: mime.to_string(),
+                        size_bytes: meta.len(),
+                        local_path: p.to_string_lossy().to_string(),
+                    })
+                })
+                .collect();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            handle.stage_handoff_batch(StagedHandoffBatch {
+                batch_id: format!("batch-{now}"),
+                created_at_ms: now,
+                target_app: target.as_ref().and_then(|t| t.app_name.clone()),
+                files: staged_browser_files,
+            });
+        }
+    }
     if let Some(window) = app.get_webview_window("overlay") {
         macos_native::hide_overlay(&app, &window);
     }
@@ -884,6 +931,51 @@ fn handoff_files(
     };
 
     record_drop_metric(&state);
+    if let Ok(listener_guard) = state.mcp_listener.lock() {
+        if let Some(ref handle) = *listener_guard {
+            let staged_browser_files: Vec<StagedBrowserFile> = paths
+                .iter()
+                .filter_map(|p| {
+                    let meta = std::fs::metadata(p).ok()?;
+                    let fname = p.file_name()?.to_string_lossy().to_string();
+                    let ext = p
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let mime = match ext.as_str() {
+                        "pdf" => "application/pdf",
+                        "png" => "image/png",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "xlsx" => {
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        }
+                        "csv" => "text/csv",
+                        "md" => "text/markdown",
+                        "txt" => "text/plain",
+                        _ => "application/octet-stream",
+                    };
+                    Some(StagedBrowserFile {
+                        file_id: fname.clone(),
+                        filename: fname,
+                        mime_type: mime.to_string(),
+                        size_bytes: meta.len(),
+                        local_path: p.to_string_lossy().to_string(),
+                    })
+                })
+                .collect();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            handle.stage_handoff_batch(StagedHandoffBatch {
+                batch_id: format!("batch-{now}"),
+                created_at_ms: now,
+                target_app: target.as_ref().and_then(|t| t.app_name.clone()),
+                files: staged_browser_files,
+            });
+        }
+    }
     if let Some(window) = app.get_webview_window("overlay") {
         macos_native::hide_overlay(&app, &window);
     }
@@ -1256,8 +1348,18 @@ fn update_settings(
         state.asr.unload();
     }
 
-    if prev.mcp_localhost_enabled != next.mcp_localhost_enabled {
+    if prev.mcp_localhost_enabled != next.mcp_localhost_enabled
+        || prev.mcp_allowed_folders != next.mcp_allowed_folders
+    {
         apply_mcp_listener(&app, next.mcp_localhost_enabled, next.mcp_localhost_port)?;
+        if let Ok(listener_guard) = state.mcp_listener.lock() {
+            if let Some(ref handle) = *listener_guard {
+                handle.update_policy(McpPolicy {
+                    allowed_folders: next.mcp_allowed_folders.clone(),
+                    audit_log_path: Some(AppSettings::app_support_dir().join("mcp_audit.jsonl")),
+                });
+            }
+        }
     }
 
     {
@@ -1817,6 +1919,65 @@ fn test_mcp_server() -> McpTestResult {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpBridgeInfo {
+    pub enabled: bool,
+    pub port: u16,
+    pub token: String,
+    pub allowed_folders: Vec<String>,
+}
+
+#[tauri::command]
+fn get_mcp_bridge_info(state: State<'_, DesktopState>) -> McpBridgeInfo {
+    state
+        .settings
+        .lock()
+        .map(|s| McpBridgeInfo {
+            enabled: s.mcp_localhost_enabled,
+            port: s.mcp_localhost_port,
+            token: s.mcp_bridge_token.clone(),
+            allowed_folders: s.mcp_allowed_folders.clone(),
+        })
+        .unwrap_or(McpBridgeInfo {
+            enabled: false,
+            port: 3791,
+            token: String::new(),
+            allowed_folders: Vec::new(),
+        })
+}
+
+#[tauri::command]
+fn get_mcp_audit_logs(limit: Option<usize>) -> Vec<serde_json::Value> {
+    let path = AppSettings::app_support_dir().join("mcp_audit.jsonl");
+    read_mcp_audit_logs(&path, limit.unwrap_or(20))
+}
+
+#[tauri::command]
+fn set_mcp_allowed_folders(
+    state: State<'_, DesktopState>,
+    folders: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let updated = {
+        let mut settings = state
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        settings.mcp_allowed_folders = folders;
+        settings.save()?;
+        settings.mcp_allowed_folders.clone()
+    };
+    if let Ok(listener_guard) = state.mcp_listener.lock() {
+        if let Some(ref handle) = *listener_guard {
+            handle.update_policy(McpPolicy {
+                allowed_folders: updated.clone(),
+                audit_log_path: Some(AppSettings::app_support_dir().join("mcp_audit.jsonl")),
+            });
+        }
+    }
+    Ok(updated)
+}
+
 #[tauri::command]
 fn dismiss_overlay(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
     macos_native::hide_overlay(&app, &window);
@@ -1827,15 +1988,33 @@ fn apply_mcp_listener(app: &AppHandle, enabled: bool, port: u16) -> Result<(), S
     let Some(state) = app.try_state::<DesktopState>() else {
         return Ok(());
     };
+    let (policy, bridge_token) = state
+        .settings
+        .lock()
+        .map(|s| {
+            (
+                McpPolicy {
+                    allowed_folders: s.mcp_allowed_folders.clone(),
+                    audit_log_path: Some(AppSettings::app_support_dir().join("mcp_audit.jsonl")),
+                },
+                s.mcp_bridge_token.clone(),
+            )
+        })
+        .unwrap_or_default();
     let mut guard = state
         .mcp_listener
         .lock()
         .map_err(|_| "mcp listener mutex poisoned".to_string())?;
     if enabled {
         if guard.is_none() {
-            let handle =
-                McpHttpHandle::start(state.db_path.clone(), state.models_dir.clone(), port)
-                    .map_err(|e| e.to_string())?;
+            let handle = McpHttpHandle::start_with_policy(
+                state.db_path.clone(),
+                state.models_dir.clone(),
+                port,
+                policy,
+                bridge_token,
+            )
+            .map_err(|e| e.to_string())?;
             *guard = Some(handle);
         }
     } else {
@@ -2190,10 +2369,17 @@ pub fn run() {
             }
 
             let initial_mcp = if initial_settings.mcp_localhost_enabled {
-                McpHttpHandle::start(
+                McpHttpHandle::start_with_policy(
                     db_path.clone(),
                     models_dir.clone(),
                     initial_settings.mcp_localhost_port,
+                    McpPolicy {
+                        allowed_folders: initial_settings.mcp_allowed_folders.clone(),
+                        audit_log_path: Some(
+                            AppSettings::app_support_dir().join("mcp_audit.jsonl"),
+                        ),
+                    },
+                    initial_settings.mcp_bridge_token.clone(),
                 )
                 .ok()
             } else {
@@ -2328,6 +2514,9 @@ pub fn run() {
             install_mcp_client,
             get_mcp_config_snippet,
             test_mcp_server,
+            get_mcp_bridge_info,
+            get_mcp_audit_logs,
+            set_mcp_allowed_folders,
             dismiss_overlay,
         ])
         .build(tauri::generate_context!())
