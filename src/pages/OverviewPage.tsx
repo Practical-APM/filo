@@ -1,7 +1,7 @@
 import { ArrowDownToLine, ArrowRight } from 'lucide-react'
 import { OverlaySimulator } from '../components/OverlaySimulator'
 
-export const DMG_DOWNLOAD_PATH = '/downloads/Filo_0.2.0_aarch64.dmg'
+export const DMG_DOWNLOAD_PATH = '/downloads/Filo_0.3.2_aarch64.dmg'
 
 export default function OverviewPage({
   onNavigate,
@@ -27,7 +27,7 @@ export default function OverviewPage({
         <div className="flex flex-wrap items-center justify-center gap-3.5">
           <a
             href={DMG_DOWNLOAD_PATH}
-            download="Filo_0.2.0_aarch64.dmg"
+            download="Filo_0.3.2_aarch64.dmg"
             data-testid="landing-download-btn"
             className="inline-flex items-center gap-2 rounded-full bg-[#141413] px-6 py-3 text-[14.5px] font-medium text-[#FAF8F5] shadow-[0_10px_24px_rgba(20,20,19,0.14)] transition hover:bg-[#141413]/90"
           >
@@ -43,7 +43,7 @@ export default function OverviewPage({
           </button>
         </div>
         <span className="text-[12.5px] text-[#8C877E]">
-          Apple Silicon (v0.2.0) · Strictly read-only · Windows coming soon
+          Apple Silicon (v0.3.2) · Strictly read-only · Windows coming soon
         </span>
       </div>
 

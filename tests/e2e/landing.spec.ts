@@ -28,9 +28,9 @@ test.describe('Fi/o Landing Page', () => {
     const downloadBtn = page.getByTestId('landing-download-btn')
     await expect(downloadBtn).toBeVisible()
     await expect(downloadBtn).toHaveText(/Download/)
-    await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.2.0_aarch64.dmg')
+    await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.3.2_aarch64.dmg')
 
-    const dmgResp = await request.head(`${BASE}/downloads/Filo_0.2.0_aarch64.dmg`)
+    const dmgResp = await request.head(`${BASE}/downloads/Filo_0.3.2_aarch64.dmg`)
     expect(dmgResp.status()).toBe(200)
     const dmgSize = Number(dmgResp.headers()['content-length'] ?? 0)
     expect(dmgSize).toBeGreaterThan(1_000_000)
@@ -38,7 +38,7 @@ test.describe('Fi/o Landing Page', () => {
     // Header platform dropdown: macOS .dmg, Windows Setup Kit .zip, Linux Setup Kit .zip all return 200 OK
     await page.getByTestId('header-download-dropdown').click()
     const macOption = page.getByTestId('platform-option-macos')
-    await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.2.0_aarch64.dmg')
+    await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.3.2_aarch64.dmg')
     const winOption = page.getByTestId('platform-option-windows')
     await expect(winOption).toHaveAttribute('href', '/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip')
     const linuxOption = page.getByTestId('platform-option-linux')
@@ -58,11 +58,11 @@ test.describe('Fi/o Landing Page', () => {
     await expect(page.getByTestId('macos-dock-bar').first()).toBeVisible()
 
     const cases = [
-      { id: 'gmail', headline: 'Attach any file without leaving your draft.' },
-      { id: 'excel', headline: 'Pull one invoice out of a thousand-row sheet.' },
-      { id: 'ocr', headline: 'Pick across folders and fill upload forms in one move.' },
-      { id: 'dialog', headline: 'Skip nested folders inside any Open popup.' },
-      { id: 'mcp', headline: 'Hand your AI the right file from memory.' },
+      { id: 'gmail', headline: 'Attach files right inside your draft.' },
+      { id: 'excel', headline: 'Find one line inside any busy sheet.' },
+      { id: 'ocr', headline: 'Grab receipts and scanned PDFs fast.' },
+      { id: 'dialog', headline: 'Skip the clunky file picker popup.' },
+      { id: 'mcp', headline: 'Give your AI safe local context.' },
     ]
     for (const item of cases) {
       await page.getByTestId(`video-tab-${item.id}`).click()

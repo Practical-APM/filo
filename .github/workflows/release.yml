@@ -22,7 +22,32 @@ jobs:
           node-version: 22
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
-      - run: cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles app,dmg --config src-tauri/tauri.ci.conf.json
+      - name: Build macOS app & sign (Developer ID + Notarize if configured, else clean ad-hoc)
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles app --config src-tauri/tauri.ci.conf.json
+          cd ..
+          if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            chmod +x desktop/scripts/sign-macos-adhoc.sh
+            ./desktop/scripts/sign-macos-adhoc.sh target/release/bundle/macos/Filo.app
+          fi
+          mkdir -p target/release/bundle/dmg
+          STAGE=$(mktemp -d)
+          cp -R target/release/bundle/macos/Filo.app "$STAGE/Filo.app"
+          ln -s /Applications "$STAGE/Applications"
+          VER=$(defaults read "$(pwd)/target/release/bundle/macos/Filo.app/Contents/Info.plist" CFBundleShortVersionString)
+          DMG_OUT="target/release/bundle/dmg/Filo_${VER}_aarch64.dmg"
+          hdiutil create -volname "Filo" -srcfolder "$STAGE" -ov -format UDZO "$DMG_OUT"
+          if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            codesign --force --sign - --timestamp=none "$DMG_OUT"
+          fi
+          rm -rf "$STAGE"
       - uses: softprops/action-gh-release@v2
         with:
           files: target/release/bundle/dmg/*.dmg

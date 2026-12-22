@@ -169,7 +169,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
         <div className="mt-7 flex flex-col items-stretch justify-center gap-2.5 sm:mt-8 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           <a
             href={DMG_DOWNLOAD_PATH}
-            download="Filo_0.2.0_aarch64.dmg"
+            download="Filo_0.3.2_aarch64.dmg"
             className="inline-flex items-center justify-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-2.5 text-[14px] font-medium text-white shadow-[0_10px_24px_rgba(29,78,216,0.22)] transition hover:bg-[#1E40AF]"
           >
             <ArrowDownToLine className="h-4 w-4" />
@@ -403,7 +403,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
           </div>
           <a
             href={DMG_DOWNLOAD_PATH}
-            download="Filo_0.2.0_aarch64.dmg"
+            download="Filo_0.3.2_aarch64.dmg"
             className="inline-flex shrink-0 items-center gap-2 rounded-full bg-[#141413] px-5 py-2.5 text-[13.5px] font-medium text-[#FAF8F5] transition hover:bg-[#292826]"
           >
             <ArrowDownToLine className="h-4 w-4" />

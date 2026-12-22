@@ -27,8 +27,8 @@ const PLATFORM_META: Record<
     hotkey: '⌥ Space',
     pasteHotkey: '⌘ ↵',
     downloadLabel: 'Download for macOS (.dmg)',
-    downloadHref: '/downloads/Filo_0.2.0_aarch64.dmg',
-    downloadName: 'Filo_0.2.0_aarch64.dmg',
+    downloadHref: '/downloads/Filo_0.3.2_aarch64.dmg',
+    downloadName: 'Filo_0.3.2_aarch64.dmg',
     note: 'Built for Apple Silicon Macs · Reads documents & screenshots privately · Fast drag & paste anywhere',
   },
   windows: {
@@ -165,6 +165,11 @@ export default function HelpPage({
                 Open the downloaded <code className="font-mono text-[12.5px]">.dmg</code> file, drag{' '}
                 <strong>Fi/o</strong> into <strong>Applications</strong>, and open it. The setup
                 window appears right away with zero surprise permission popups.
+              </p>
+              <p className="rounded-[10px] bg-[#FAF8F5] px-3 py-2 text-[12.5px] leading-[1.55] text-[#57534E]">
+                If macOS shows a warning on this preview build after downloading from Chrome, run{' '}
+                <code className="font-mono text-[11.5px]">xattr -cr /Applications/Filo.app</code>{' '}
+                in Terminal once, then open Fi/o normally.
               </p>
 
               <h3 className="pt-2 text-[16px] font-semibold text-[#141413]">

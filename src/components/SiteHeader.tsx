@@ -4,7 +4,7 @@ import { Wordmark } from './Wordmark'
 
 export type LandingRoute = 'home' | 'roadmap' | 'performance' | 'mcp' | 'releases' | 'help'
 
-export const DMG_DOWNLOAD_PATH = '/downloads/Filo_0.2.0_aarch64.dmg'
+export const DMG_DOWNLOAD_PATH = '/downloads/Filo_0.3.2_aarch64.dmg'
 export const WIN_KIT_DOWNLOAD_PATH = '/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip'
 export const LINUX_KIT_DOWNLOAD_PATH = '/downloads/Filo_Linux_Setup_Kit_v0.3.0.zip'
 
@@ -128,14 +128,14 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
               <a
                 role="menuitem"
                 href={DMG_DOWNLOAD_PATH}
-                download="Filo_0.2.0_aarch64.dmg"
+                download="Filo_0.3.2_aarch64.dmg"
                 data-testid="platform-option-macos"
                 onClick={() => setMenuOpen(false)}
                 className="flex items-center justify-between gap-3 rounded-[11px] px-3 py-2.5 transition hover:bg-[#F5F2EC]"
               >
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-semibold text-[#141413]">macOS</div>
-                  <div className="text-[11.5px] text-[#57534E]">Apple Silicon · v0.2.0</div>
+                  <div className="text-[11.5px] text-[#57534E]">Apple Silicon · v0.3.2</div>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8]">
                   <ArrowDownToLine className="h-3 w-3" />
