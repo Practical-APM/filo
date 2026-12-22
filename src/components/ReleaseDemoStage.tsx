@@ -17,7 +17,7 @@ import {
   UploadCloud,
 } from 'lucide-react'
 
-export type ReleaseDemoId = 'v0.3.0' | 'v0.2.5' | 'v0.2.0' | 'v0.1.5' | 'v0.1.0'
+export type ReleaseDemoId = 'v0.3.1' | 'v0.3.0' | 'v0.2.5' | 'v0.2.0' | 'v0.1.5' | 'v0.1.0'
 
 interface ReleaseStepMeta {
   label: string
@@ -25,6 +25,20 @@ interface ReleaseStepMeta {
 }
 
 const DEMO_STEPS: Record<ReleaseDemoId, ReleaseStepMeta[]> = {
+  'v0.3.1': [
+    {
+      label: '1. Mic & keys',
+      caption: 'Clicking Test Mic stays active cleanly, and Esc cancels voice immediately.',
+    },
+    {
+      label: '2. Pre-open tabs',
+      caption: 'The browser extension attaches files even into tabs opened before setup.',
+    },
+    {
+      label: '3. Upload speed proof',
+      caption: 'Drop your JSON, CSV, or Markdown benchmark onto the Performance page anytime.',
+    },
+  ],
   'v0.3.0': [
     {
       label: '1. Stage files',
@@ -156,6 +170,7 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
 
       {/* Live Visual Stage Canvas */}
       <div className="relative min-h-[248px] bg-gradient-to-br from-[#201F1D] via-[#191816] to-[#121211] p-3.5 sm:min-h-[264px] sm:p-5">
+        {releaseId === 'v0.3.1' && <DemoV031 step={stepIdx} />}
         {releaseId === 'v0.3.0' && <DemoV030 step={stepIdx} />}
         {releaseId === 'v0.2.5' && <DemoV025 step={stepIdx} />}
         {releaseId === 'v0.2.0' && <DemoV020 step={stepIdx} />}
@@ -189,6 +204,76 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
         </div>
         <p className="mt-2 text-[12.5px] leading-[1.5] text-[#D6D1C7]">{activeMeta.caption}</p>
       </div>
+    </div>
+  )
+}
+
+function DemoV031({ step }: { step: number }) {
+  return (
+    <div className="space-y-3">
+      {step === 0 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex items-center justify-between border-b border-black/8 pb-2">
+            <span className="text-[12px] font-semibold">Voice Setup &amp; Shortcut Safety</span>
+            <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-semibold text-[#15803D]">
+              Listening cleanly
+            </span>
+          </div>
+          <div className="mt-2.5 space-y-2 text-[11.5px]">
+            <div className="flex items-center justify-between rounded-lg border border-[#1D4ED8]/25 bg-[#EFF6FF] px-3 py-2">
+              <span className="flex items-center gap-2 font-medium">
+                <Mic className="h-3.5 w-3.5 text-[#1D4ED8]" /> Tap Test Mic → stays active until you pause
+              </span>
+              <span className="rounded-full bg-[#1D4ED8] px-2 py-0.5 text-[10px] text-white">Stop</span>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-black/8 bg-white px-3 py-2">
+              <span>Press Esc → cancels voice right away</span>
+              <span className="font-mono text-[10.5px] text-[#15803D]">Safe rollback</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {step === 1 && (
+        <div className="rounded-[14px] border border-white/12 bg-white p-3.5 text-[#141413] shadow-xl">
+          <div className="flex items-center justify-between border-b border-black/8 pb-2">
+            <div className="flex items-center gap-2 text-[11.5px] font-medium text-[#57534E]">
+              <Chrome className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              <span>Already-open upload tab</span>
+            </div>
+            <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-semibold text-[#15803D]">
+              No refresh needed
+            </span>
+          </div>
+          <div className="mt-3 rounded-[10px] border border-[#1D4ED8]/30 bg-[#EFF6FF]/60 p-3 text-[12px]">
+            <div className="font-semibold text-[#141413]">Attached exact 2 staged files cleanly</div>
+            <div className="mt-1 text-[11px] text-[#57534E]">
+              ⌘↵ sends only what you selected—and skips files over 25 MB safely without errors.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="rounded-[14px] border border-white/12 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-xl">
+          <div className="flex items-center justify-between border-b border-black/8 pb-2">
+            <span className="text-[12px] font-semibold">Performance · Your Rig Report</span>
+            <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[#1D4ED8]">
+              .json · .csv · .md
+            </span>
+          </div>
+          <div className="mt-2.5 grid grid-cols-2 gap-2 text-[11px]">
+            <div className="rounded-lg border border-black/8 bg-white p-2.5">
+              <div className="text-[#8C877E]">Exact Search</div>
+              <div className="mt-0.5 font-mono font-semibold text-[#15803D]">0.31 ms p50</div>
+            </div>
+            <div className="rounded-lg border border-black/8 bg-white p-2.5">
+              <div className="text-[#8C877E]">Local AI Tools</div>
+              <div className="mt-0.5 font-mono font-semibold text-[#1D4ED8]">0.19 ms p50</div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

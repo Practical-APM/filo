@@ -178,12 +178,13 @@ test.describe('Fi/o Landing Page', () => {
     // Navigate to Release Notes page & verify plain-English PM entries + live interactive prototypes
     await page.getByTestId('nav-releases').click()
     await expect(page.getByTestId('releases-page')).toBeVisible()
+    await expect(page.getByTestId('release-card-v0.3.1')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.0')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.1.0')).toBeVisible()
-    await expect(page.getByTestId('release-demo-v0.3.0')).toBeVisible()
+    await expect(page.getByTestId('release-demo-v0.3.1')).toBeVisible()
     await page.getByTestId('release-filter-v0.2.0').click()
     await expect(page.getByTestId('release-card-v0.2.0')).toBeVisible()
-    await expect(page.getByTestId('release-card-v0.3.0')).toHaveCount(0)
+    await expect(page.getByTestId('release-card-v0.3.1')).toHaveCount(0)
 
     expect(errors).toEqual([])
   })

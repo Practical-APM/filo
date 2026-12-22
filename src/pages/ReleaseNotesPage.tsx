@@ -21,10 +21,45 @@ interface ReleaseEntry {
 
 const RELEASES: ReleaseEntry[] = [
   {
+    id: 'v0.3.1',
+    version: 'v0.3.1',
+    kind: 'Feature Update',
+    date: 'Latest · Quality & Proof Update',
+    headline: 'Smoother mic checks, reliable shortcuts, and open speed proof you can upload.',
+    pmStory:
+      'We put every screen of Fi/o through a careful hands-on test pass. This update fixes subtle glitches in onboarding mic tests, custom shortcuts, and browser uploads—while making every page comfortable on phones and letting you inspect your own speed results right on our Performance page.',
+    highlights: [
+      {
+        badge: 'New',
+        title: 'Run our speed suite & upload .json, .csv, or .md results',
+        detail:
+          'Generate triple-format benchmark reports on Mac, Windows, or Linux (now including Local AI tool checks) and upload them straight onto the Performance page.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Voice setup stays listening & Esc cancels cleanly',
+        detail:
+          'Clicking Test Mic in onboarding no longer stops early on release, and pressing Esc cancels listening immediately without running leftover searches.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Conflict-safe shortcuts & predictable multi-file paste',
+        detail:
+          'Your old hotkey stays intact if a new combo is blocked by your computer, local port edits take effect right away, and ⌘↵ sends only the exact files you staged.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Browser helper works on open tabs + mobile-ready pages',
+        detail:
+          'Upload injection now works on tabs opened before setup, and the entire website—including mobile navigation and stacked metric cards—reads cleanly on phones.',
+      },
+    ],
+  },
+  {
     id: 'v0.3.0',
     version: 'v0.3.0',
     kind: 'Major Update',
-    date: 'Current · Phase 3 Complete',
+    date: 'Phase 3 Complete',
     headline: 'Skip upload popups. Drop files straight into what you are doing.',
     pmStory:
       'Searching for a file was only half the chore—clicking through endless “Choose File” windows still broke your focus. This release teaches Fi/o to paste, inject, and hand files straight into open emails, web forms, and AI tools across Mac, Windows, and Linux.',
