@@ -4,7 +4,7 @@ import {
   sendJson,
   type NodeReq,
   type NodeRes,
-} from '../_lib/store'
+} from '../_lib/store.js'
 
 export default async function handler(req: NodeReq, res: NodeRes): Promise<void> {
   const m = (req.method ?? '').toUpperCase()

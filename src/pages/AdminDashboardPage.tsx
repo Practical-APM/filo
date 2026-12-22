@@ -193,7 +193,14 @@ export default function AdminDashboardPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: loginEmail, password: loginPasscode }),
       })
-      const data = (await resp.json()) as { ok?: boolean; email?: string; error?: string }
+      const rawText = await resp.text()
+      let data: { ok?: boolean; email?: string; error?: string } = {}
+      try {
+        data = JSON.parse(rawText) as { ok?: boolean; email?: string; error?: string }
+      } catch {
+        setLoginError(`Server returned ${resp.status} instead of JSON. Check Vercel /api logs or FILO_ADMIN_PASSWORD env var.`)
+        return
+      }
       if (!resp.ok || !data.ok) {
         setLoginError(data.error || 'Unable to sign in.')
         return

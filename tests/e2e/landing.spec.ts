@@ -61,6 +61,7 @@ test.describe('Fi/o Landing Page', () => {
       { id: 'gmail', headline: 'Attach any file without leaving your draft.' },
       { id: 'excel', headline: 'Pull one invoice out of a thousand-row sheet.' },
       { id: 'ocr', headline: 'Pick across folders and fill upload forms in one move.' },
+      { id: 'dialog', headline: 'Skip nested folders inside any Open popup.' },
       { id: 'mcp', headline: 'Hand your AI the right file from memory.' },
     ]
     for (const item of cases) {

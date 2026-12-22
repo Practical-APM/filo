@@ -5,6 +5,8 @@ import path from 'node:path'
 export interface NodeReq {
   method?: string
   url?: string
+  body?: unknown
+  readableEnded?: boolean
   headers: Record<string, string | string[] | undefined>
   on(event: string, cb: (chunk?: Buffer) => void): void
 }
@@ -142,7 +144,11 @@ function writeStore(data: InternalStoreData): void {
     complianceBlockedCount: data.complianceBlockedCount,
     sampleSeeded: data.sampleSeeded,
   }
-  fs.writeFileSync(STORE_PATH, JSON.stringify(trimmed, null, 2), 'utf8')
+  try {
+    fs.writeFileSync(STORE_PATH, JSON.stringify(trimmed, null, 2), 'utf8')
+  } catch {
+    // Non-fatal in read-only or ephemeral sandbox edge cases
+  }
 }
 
 async function supabaseInsert(table: string, row: unknown): Promise<void> {
@@ -210,6 +216,34 @@ async function supabaseUpdateFeedback(
 }
 
 export async function readJsonBody<T = Record<string, unknown>>(req: NodeReq): Promise<T> {
+  if ('body' in req && req.body !== undefined) {
+    if (typeof req.body === 'string') {
+      const trimmed = req.body.trim()
+      if (!trimmed) return {} as T
+      try {
+        return JSON.parse(trimmed) as T
+      } catch {
+        throw new Error('Invalid JSON body')
+      }
+    }
+    if (Buffer.isBuffer(req.body)) {
+      const trimmed = req.body.toString('utf8').trim()
+      if (!trimmed) return {} as T
+      try {
+        return JSON.parse(trimmed) as T
+      } catch {
+        throw new Error('Invalid JSON body')
+      }
+    }
+    if (typeof req.body === 'object' && req.body !== null) {
+      return req.body as T
+    }
+  }
+
+  if (req.readableEnded) {
+    return {} as T
+  }
+
   return await new Promise<T>((resolve, reject) => {
     const chunks: Buffer[] = []
     let total = 0
@@ -647,9 +681,10 @@ export async function handleAdminLogin(req: NodeReq, res: NodeRes): Promise<void
     }
 
     const token = signSessionToken(email, creds.secret)
+    const secureAttr = process.env.VERCEL === '1' ? '; Secure' : ''
     const cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(
       token,
-    )}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`
+    )}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${secureAttr}`
     sendJson(res, 200, { ok: true, email }, cookie)
   } catch (err) {
     sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Bad request' })
@@ -657,12 +692,23 @@ export async function handleAdminLogin(req: NodeReq, res: NodeRes): Promise<void
 }
 
 export function handleAdminLogout(_req: NodeReq, res: NodeRes): void {
-  const expired = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
+  const secureAttr = process.env.VERCEL === '1' ? '; Secure' : ''
+  const expired = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureAttr}`
   sendJson(res, 200, { ok: true }, expired)
 }
 
 export function handleAdminSessionGet(req: NodeReq, res: NodeRes): void {
-  sendJson(res, 200, checkAdminSession(req))
+  try {
+    sendJson(res, 200, checkAdminSession(req))
+  } catch (err) {
+    sendJson(res, 500, {
+      authenticated: false,
+      email: null,
+      isLocalDevDefault: false,
+      configured: false,
+      error: err instanceof Error ? err.message : 'Session error',
+    })
+  }
 }
 
 function buildSampleData(): {

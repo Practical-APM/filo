@@ -1,4 +1,4 @@
-import { handleAdminLogout, sendJson, type NodeReq, type NodeRes } from '../_lib/store'
+import { handleAdminLogout, sendJson, type NodeReq, type NodeRes } from '../_lib/store.js'
 
 export default function handler(req: NodeReq, res: NodeRes): void {
   if ((req.method ?? '').toUpperCase() !== 'POST') {

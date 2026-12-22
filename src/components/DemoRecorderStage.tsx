@@ -32,7 +32,7 @@ import {
 } from 'lucide-react'
 import { Wordmark } from './Wordmark'
 
-export type DemoSceneId = 'gmail' | 'excel' | 'ocr' | 'mcp'
+export type DemoSceneId = 'gmail' | 'excel' | 'ocr' | 'dialog' | 'mcp'
 
 interface MockHit {
   id: string
@@ -42,7 +42,7 @@ interface MockHit {
   cellVal?: string
 }
 
-const SCENE_RESULTS: Record<'gmail' | 'excel' | 'ocr', MockHit[]> = {
+const SCENE_RESULTS: Record<'gmail' | 'excel' | 'ocr' | 'dialog', MockHit[]> = {
   gmail: [
     {
       id: 'g1',
@@ -84,6 +84,20 @@ const SCENE_RESULTS: Record<'gmail' | 'excel' | 'ocr', MockHit[]> = {
       filename: 'scan_009.pdf',
       ext: 'pdf',
       meta: 'Downloads · Page 1 OCR · VENDOR CONTRACT 7742',
+    },
+  ],
+  dialog: [
+    {
+      id: 'd1',
+      filename: 'Northwind_Tuesday_Bill.pdf',
+      ext: 'pdf',
+      meta: 'Documents/Tax · Modified last Tue · #9941',
+    },
+    {
+      id: 'd2',
+      filename: 'Q4_Forecast_Model.xlsx',
+      ext: 'xlsx',
+      meta: 'Documents/Finance · Modified last Fri',
     },
   ],
 }
@@ -239,7 +253,27 @@ function MacDockBar({
         />
       </button>
 
-      {/* 4. Cursor IDE (Local MCP) */}
+      {/* 4. Notion (File Popup Handoff & Date Search) */}
+      <button
+        type="button"
+        onClick={() => onSelectScene?.('dialog')}
+        title="Notion — File Popup Injection"
+        className={`${appCls} bg-white text-[#141413] ${
+          scene === 'dialog' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
+        }`}
+      >
+        <svg viewBox="0 0 36 36" className="h-[24px] w-[24px]" aria-hidden="true">
+          <rect x="6" y="6" width="24" height="24" rx="4" fill="#FFFFFF" stroke="#141413" strokeWidth="2.1" />
+          <path d="M12.5 24V12.5h2.2l6.8 8.2V12.5H23.5V24h-2.1l-6.9-8.3V24h-2Z" fill="#141413" />
+        </svg>
+        <span
+          className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${
+            scene === 'dialog' ? 'bg-white' : 'bg-white/55'
+          }`}
+        />
+      </button>
+
+      {/* 5. Cursor IDE (Local MCP) */}
       <button
         type="button"
         onClick={() => onSelectScene?.('mcp')}
@@ -334,7 +368,8 @@ export function DemoRecorderStage({
         setCursorClicking(clicking)
       },
       startDragFile: (idx: number) => {
-        const list = SCENE_RESULTS[scene === 'gmail' ? 'gmail' : scene === 'excel' ? 'excel' : 'ocr']
+        if (scene === 'mcp') return
+        const list = SCENE_RESULTS[scene]
         if (list[idx]) setDraggingFile(list[idx])
       },
       endDragAndAttach: (filename: string) => {
@@ -448,6 +483,29 @@ export function DemoRecorderStage({
         setAttachedFile('IMG_4821.png + scan_009.pdf')
       })
       after(6800, () => setCycle((c) => c + 1))
+    } else if (scene === 'dialog') {
+      setCursorPos({ x: 740, y: 455 })
+      after(500, () => {
+        setHotkeyHud('⌥ Space over Open Dialog')
+        setOverlayOpen(true)
+      })
+      after(1050, () => setHotkeyHud(null))
+      const phrase = 'invoice from last Tuesday'
+      for (let i = 1; i <= phrase.length; i += 1) {
+        after(1120 + i * 48, () => setQuery(phrase.slice(0, i)))
+      }
+      after(2600, () => setCursorPos({ x: 560, y: 215 }))
+      after(2950, () => {
+        setHotkeyHud('⌘↵ Auto-Fill Popup')
+        setDropHover(true)
+      })
+      after(3650, () => {
+        setHotkeyHud(null)
+        setDropHover(false)
+        setOverlayOpen(false)
+        setAttachedFile('Northwind_Tuesday_Bill.pdf')
+      })
+      after(7000, () => setCycle((c) => c + 1))
     } else if (scene === 'mcp') {
       setCursorPos({ x: 880, y: 380 })
       after(700, () => setMcpStep(1))
@@ -459,11 +517,11 @@ export function DemoRecorderStage({
     return () => timers.forEach((t) => window.clearTimeout(t))
   }, [scene, autoPlay, paused, cycle])
 
-  const allHits =
-    scene === 'mcp' ? [] : SCENE_RESULTS[scene === 'gmail' ? 'gmail' : scene === 'excel' ? 'excel' : 'ocr']
+  const allHits = scene === 'mcp' ? [] : SCENE_RESULTS[scene]
   const filteredHits = !query.trim()
     ? []
     : allHits.filter((item) => {
+        if (scene === 'dialog') return query.trim().length >= 5
         const hay = `${item.filename} ${item.meta} ${item.cellVal ?? ''}`.toLowerCase()
         const q = query.trim().toLowerCase()
         return q.split(/\s+/).some((tok) => tok.length >= 2 && hay.includes(tok))
@@ -478,7 +536,9 @@ export function DemoRecorderStage({
         ? 'Slack'
         : scene === 'ocr'
           ? 'Google Chrome'
-          : 'Cursor'
+          : scene === 'dialog'
+            ? 'Notion'
+            : 'Cursor'
 
   const menuBarDark = scene === 'mcp' || scene === 'excel'
 
@@ -951,7 +1011,112 @@ export function DemoRecorderStage({
           </div>
         )}
 
-        {/* Scene 4: Real Full-Screen Cursor IDE + AI Coworker MCP */}
+        {/* Scene 4: Real Full-Screen Notion Desktop + OS Open File Dialog Injection */}
+        {scene === 'dialog' && (
+          <div className="relative flex h-full w-full flex-col bg-white text-[#1F1F1D]">
+            {/* Notion Sidebar + Workspace */}
+            <div className="flex flex-1 overflow-hidden">
+              <div className="w-[228px] border-r border-[#EAE9E4] bg-[#F7F6F3] p-3.5 text-[13px] text-[#5F5E5B]">
+                <div className="mb-4 flex items-center gap-2 font-semibold text-[#1F1F1D]">
+                  <span className="flex h-5 w-5 items-center justify-center rounded bg-[#141413] text-[11px] font-bold text-white">
+                    N
+                  </span>
+                  Northwind Ops
+                </div>
+                <div className="space-y-1">
+                  <div className="rounded-[6px] bg-[#ECEBE6] px-2.5 py-1.5 font-medium text-[#1F1F1D]">
+                    Q4 Audit Packet
+                  </div>
+                  <div className="px-2.5 py-1">Tax &amp; Vendor Bills</div>
+                  <div className="px-2.5 py-1">Monthly Close Checklist</div>
+                </div>
+              </div>
+
+              <div className="flex flex-1 flex-col px-14 pt-12 pb-20">
+                <div className="max-w-[680px]">
+                  <div className="text-[12px] font-medium text-[#8C877E]">
+                    Northwind Ops / Q4 Audit Packet
+                  </div>
+                  <h3 className="mt-2 text-[28px] font-bold tracking-[-0.02em] text-[#1F1F1D]">
+                    Q4 Vendor &amp; Tax Packet
+                  </h3>
+                  <p className="mt-2 text-[14px] text-[#5F5E5B]">
+                    Drop or choose last Tuesday&apos;s vendor tax invoice inside the open file chooser below.
+                  </p>
+
+                  <div
+                    className={`mt-6 rounded-[12px] border p-4 transition-all ${
+                      attachedFile
+                        ? 'border-[#15803D]/35 bg-[#EEF5F0]'
+                        : 'border-[#E5E4DF] bg-[#FAF9F7]'
+                    }`}
+                  >
+                    {attachedFile ? (
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2.5 text-[13.5px] font-medium text-[#141413]">
+                          <FileText className="h-4 w-4 text-[#1D4ED8]" />
+                          <span>{attachedFile}</span>
+                          <span className="font-mono text-[11px] text-[#15803D]">
+                            Injected straight into Open dialog ✓
+                          </span>
+                        </div>
+                        <span className="text-[11.5px] text-[#8C877E]">Read-only link</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between text-[13px] text-[#5F5E5B]">
+                        <span>Embed signed PDF via macOS Open File sheet…</span>
+                        <span className="rounded-[6px] border border-[#DAD9D3] bg-white px-3 py-1 font-medium text-[#1F1F1D]">
+                          Choose a file…
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Simulated Native macOS Open File Picker Sheet */}
+            {!attachedFile && (
+              <div
+                data-testid="notion-open-dialog"
+                className={`absolute right-12 bottom-[74px] z-20 w-[430px] overflow-hidden rounded-[14px] border bg-[#F5F5F7] shadow-[0_20px_50px_rgba(0,0,0,0.22)] transition-all ${
+                  dropHover ? 'border-[#1D4ED8] ring-4 ring-[#1D4ED8]/20' : 'border-[#D1D5DB]'
+                }`}
+              >
+                <div className="flex items-center justify-between border-b border-[#E5E7EB] bg-white px-3.5 py-2 text-[12px]">
+                  <span className="font-semibold text-[#141413]">Open — Notion</span>
+                  <span className="font-mono text-[11px] text-[#8C877E]">
+                    {dropHover ? 'Documents/Tax' : 'Desktop/Unsorted'}
+                  </span>
+                </div>
+                <div className="space-y-1.5 bg-white p-3 text-[12px]">
+                  {dropHover ? (
+                    <div className="flex items-center justify-between rounded-[7px] bg-[#1D4ED8] px-3 py-2 font-medium text-white">
+                      <span className="flex items-center gap-2">
+                        <FileText className="h-3.5 w-3.5" /> Northwind_Tuesday_Bill.pdf
+                      </span>
+                      <span className="font-mono text-[10.5px]">Selected</span>
+                    </div>
+                  ) : (
+                    <div className="rounded-[7px] border border-dashed border-[#D1D5DB] px-3 py-3 text-center text-[#8C877E]">
+                      Nested folder empty — summon ⌥ Space instead of browsing
+                    </div>
+                  )}
+                </div>
+                <div className="flex justify-end gap-2 border-t border-[#E5E7EB] bg-[#F5F5F7] px-3.5 py-2 text-[11.5px]">
+                  <span className="rounded-[6px] border border-[#D1D5DB] bg-white px-3 py-1 text-[#57534E]">
+                    Cancel
+                  </span>
+                  <span className="rounded-[6px] bg-[#1D4ED8] px-3.5 py-1 font-medium text-white">
+                    Open
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Scene 5: Real Full-Screen Cursor IDE + AI Coworker MCP (Folder-Scoped) */}
         {scene === 'mcp' && (
           <div className="flex h-full w-full flex-col bg-[#18181B] text-[#E4E4E7]">
             {/* IDE Title Bar */}
@@ -962,8 +1127,13 @@ export function DemoRecorderStage({
                 <span className="h-3 w-3 rounded-full bg-[#28C840]" />
                 <span className="ml-3 text-[#A1A1AA]">northwind-finance-agent — Cursor</span>
               </div>
-              <div className="flex items-center gap-2 rounded-full border border-[#15803D]/35 bg-[#15803D]/15 px-2.5 py-0.5 font-mono text-[11px] text-[#86EFAC]">
-                ● MCP: filo --mcp (7 tools connected)
+              <div className="flex items-center gap-2">
+                <span className="rounded-full border border-[#60A5FA]/35 bg-[#60A5FA]/12 px-2.5 py-0.5 font-mono text-[10.5px] text-[#93C5FD]">
+                  Scope: ~/Finance · PrivateHR blocked ✓
+                </span>
+                <span className="rounded-full border border-[#15803D]/35 bg-[#15803D]/15 px-2.5 py-0.5 font-mono text-[11px] text-[#86EFAC]">
+                  ● filo --mcp (7 tools)
+                </span>
               </div>
             </div>
 
@@ -988,7 +1158,7 @@ export function DemoRecorderStage({
 
               {/* Code Pane */}
               <div className="flex-1 border-r border-white/10 bg-[#1E1E22] p-5 font-mono text-[12.5px] leading-[1.65] text-[#D4D4D8]">
-                <div className="text-[#6B7280]">{'// Connects any custom agent to Filo local memory'}</div>
+                <div className="text-[#6B7280]">{'// Connects any custom agent to approved local folders only'}</div>
                 <div>
                   <span className="text-[#C084FC]">import</span> {'{ FiloMcpClient }'}{' '}
                   <span className="text-[#C084FC]">from</span>{' '}
@@ -999,7 +1169,7 @@ export function DemoRecorderStage({
                   <span className="text-[#C084FC]">new</span>{' '}
                   <span className="text-[#60A5FA]">FiloMcpClient</span>({'{'}
                 </div>
-                <div className="pl-4 text-[#A1A1AA]">allowedFolders: [&apos;~/Finance&apos;]</div>
+                <div className="pl-4 text-[#A1A1AA]">allowedFolders: [&apos;~/Documents/Finance&apos;]</div>
                 <div>{'}'})</div>
                 <div className="mt-3">
                   <span className="text-[#C084FC]">const</span> hits ={' '}
@@ -1021,18 +1191,18 @@ export function DemoRecorderStage({
                     <Sparkles className="h-3.5 w-3.5 text-[#60A5FA]" /> AI Coworker (Local MCP)
                   </div>
                   <div className="ml-auto max-w-[340px] rounded-[10px] bg-[#27272A] px-3.5 py-2.5 text-[13px] text-white">
-                    Cross-check invoice 8849 across our local ledger and onboarding contract notes.
+                    Cross-check invoice 8849 across Finance ledgers only—skip private HR folders.
                   </div>
 
                   {mcpStep >= 1 && (
                     <div className="space-y-2 rounded-[10px] border border-white/10 bg-[#1E1E22] p-3 font-mono text-[11.5px]">
                       <div className="flex items-center justify-between text-[#9CA3AF]">
                         <span>→ search_local_files(&quot;8849&quot;)</span>
-                        <span className="text-[#86EFAC]">0.41 ms</span>
+                        <span className="text-[#86EFAC]">0.41 ms · scoped</span>
                       </div>
                       {mcpStep >= 2 && (
                         <div className="flex items-center justify-between text-[#9CA3AF]">
-                          <span>→ get_document_outline + read_spreadsheet_rows</span>
+                          <span>→ read_spreadsheet_rows + read_files_batch</span>
                           <span className="text-[#86EFAC]">1.2 ms</span>
                         </div>
                       )}
@@ -1042,7 +1212,7 @@ export function DemoRecorderStage({
                           <span className="font-mono text-[#86EFAC]">
                             Q4_Vendor_Ledger.xlsx · Sheet1 · Row 412
                           </span>
-                          . Read-only handle verified cleanly.
+                          . PrivateHR stayed strictly hidden.
                         </div>
                       )}
                     </div>
@@ -1052,7 +1222,7 @@ export function DemoRecorderStage({
                 <div className="rounded-[10px] border border-white/10 bg-[#1E1E22] px-3.5 py-2.5 text-[12.5px] text-[#9CA3AF]">
                   {mcpStep >= 3
                     ? '✓ Answered with exact source file · zero cloud uploads.'
-                    : 'Checking your local files privately…'}
+                    : 'Checking approved local folders privately…'}
                 </div>
               </div>
             </div>

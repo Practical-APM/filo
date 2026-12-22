@@ -1,4 +1,4 @@
-import { handleTelemetryPost, sendJson, type NodeReq, type NodeRes } from './_lib/store'
+import { handleTelemetryPost, sendJson, type NodeReq, type NodeRes } from './_lib/store.js'
 
 export default async function handler(req: NodeReq, res: NodeRes): Promise<void> {
   if ((req.method ?? '').toUpperCase() !== 'POST') {

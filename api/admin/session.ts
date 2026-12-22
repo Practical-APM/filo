@@ -1,4 +1,4 @@
-import { handleAdminSessionGet, sendJson, type NodeReq, type NodeRes } from '../_lib/store'
+import { handleAdminSessionGet, sendJson, type NodeReq, type NodeRes } from '../_lib/store.js'
 
 export default function handler(req: NodeReq, res: NodeRes): void {
   if ((req.method ?? '').toUpperCase() !== 'GET') {

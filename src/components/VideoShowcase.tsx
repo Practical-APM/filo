@@ -24,24 +24,32 @@ const WORKFLOW_CASES: WorkflowCaseSpec[] = [
     contextLabel: 'Team Chats',
     headline: 'Pull one invoice out of a thousand-row sheet.',
     followUp:
-      'Ask naturally—"last excel file I edited" or say the invoice number out loud. Fi/o cleans background room chatter and drops the workbook straight into Slack.',
+      'Ask out loud—"last excel file I edited"—or name the invoice number. Fi/o clears background room chatter and drops the sheet straight into Slack.',
     shortcutNote: 'Option + Shift + Space · Built-in noise cleanup',
   },
   {
     id: 'ocr',
-    contextLabel: 'Screenshots & Upload Forms',
+    contextLabel: 'Receipts & Forms',
     headline: 'Pick across folders and fill upload forms in one move.',
     followUp:
-      'Receipts like IMG_4821.png and scanned PDFs match by printed text. Stage files across folders and inject them straight into web upload forms.',
-    shortcutNote: 'Multi-folder batch + direct upload handoff',
+      'Receipts like IMG_4821.png and scanned PDFs match by printed text. Stage files across folders and attach them straight into web upload forms.',
+    shortcutNote: 'Multi-folder batch · Works on IMG_ photos & scanned PDFs',
+  },
+  {
+    id: 'dialog',
+    contextLabel: 'File Popups',
+    headline: 'Skip nested folders inside any Open popup.',
+    followUp:
+      'When an app opens that clunky system file chooser, ask Fi/o naturally—"invoice from last Tuesday"—and inject the right PDF straight in.',
+    shortcutNote: 'Natural date memory · Auto-fills Open & Upload popups',
   },
   {
     id: 'mcp',
-    contextLabel: 'AI Tools & Notes',
+    contextLabel: 'AI Tools',
     headline: 'Hand your AI the right file from memory.',
     followUp:
-      'Connect Claude Desktop, Cursor, or custom AI workflows in one click so they read exact local spreadsheets and contracts with zero cloud uploads.',
-    shortcutNote: '7 read-only local tools · Claude, Cursor & more',
+      'Connect Claude, Cursor, or custom agents to read exact local spreadsheets and notes—locked strictly to the folders you approve.',
+    shortcutNote: '7 read-only tools · Folder-scoped · Zero cloud uploads',
   },
 ]
 
@@ -124,7 +132,7 @@ export function VideoShowcase() {
     <section
       ref={trackRef}
       data-testid="video-showcase"
-      className="mx-auto w-full max-w-[1400px] text-left lg:relative lg:h-[360vh]"
+      className="mx-auto w-full max-w-[1400px] text-left lg:relative lg:h-[430vh]"
     >
       {/* Desktop: Strict Scroll-Locked Sticky Stage (1 active story + large MacBook) */}
       <div className="hidden lg:sticky lg:top-8 lg:pt-6 lg:block">
