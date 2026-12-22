@@ -315,6 +315,12 @@ async function installFiloBridge(page: Page) {
               dropCount: 9,
               lastSearchToDropMs: 1420,
             }
+          case 'submit_feedback_direct':
+            return {
+              ok: true,
+              referenceId: 'FILO-TEST01',
+              message: 'Received cleanly (FILO-TEST01). Zero personal files or searches were shared.',
+            }
           case 'check_for_updates':
             return {
               available: false,
@@ -560,6 +566,8 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await page.getByTestId('cc-toggle-receipt').click()
     await expect(page.getByTestId('cc-diagnostic-preview')).toContainText('indexed files')
     await expect(page.getByTestId('cc-diagnostic-preview')).toContainText('v0.3.2')
+    await page.getByTestId('cc-feedback-direct').click()
+    await expect(page.getByTestId('cc-feedback-banner')).toContainText('FILO-TEST01')
 
     // Updates tab: check for updates
     await page.getByTestId('cc-tab-updates').click()

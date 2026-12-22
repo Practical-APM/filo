@@ -146,6 +146,8 @@ export function Preferences() {
   const [diagnosticPacket, setDiagnosticPacket] = useState<DiagnosticPacket | null>(null)
   const [showReceipt, setShowReceipt] = useState(false)
   const [copiedFeedback, setCopiedFeedback] = useState(false)
+  const [sendingFeedback, setSendingFeedback] = useState(false)
+  const [feedbackBanner, setFeedbackBanner] = useState<{ ok: boolean; text: string } | null>(null)
   const pCopy = platformCopy()
 
   useEffect(() => {
@@ -397,6 +399,27 @@ export function Preferences() {
     a.download = `filo-feedback-receipt-${Date.now()}.json`
     a.click()
     URL.revokeObjectURL(url)
+  }
+
+  const handleSendDirectFeedback = async () => {
+    setSendingFeedback(true)
+    setFeedbackBanner(null)
+    try {
+      const res = await invokeIpc<{ ok: boolean; referenceId: string; message: string }>(
+        'submit_feedback_direct',
+        {
+          symptomId: selectedSymptom,
+          categoryLabel: activeSymptomObj.title,
+          note: feedbackNote.trim(),
+        },
+      )
+      setFeedbackBanner({ ok: true, text: res.message })
+      setFeedbackNote('')
+    } catch (err) {
+      setFeedbackBanner({ ok: false, text: String(err) })
+    } finally {
+      setSendingFeedback(false)
+    }
   }
 
   const modelsReady = Boolean(models?.embeddingsReady && models?.asrReady)
@@ -1523,9 +1546,19 @@ export function Preferences() {
               <div className="mt-4 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
+                  data-testid="cc-feedback-direct"
+                  disabled={sendingFeedback}
+                  onClick={() => void handleSendDirectFeedback()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-[#1E40AF] disabled:opacity-55"
+                >
+                  <MessageSquarePlus className="h-3.5 w-3.5" />
+                  {sendingFeedback ? 'Sending…' : 'Send Feedback Directly'}
+                </button>
+                <button
+                  type="button"
                   data-testid="cc-feedback-github"
                   onClick={handleOpenFeedbackIssue}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-[#1E40AF]"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#141413] hover:bg-[#FAF8F5]"
                 >
                   <ExternalLink className="h-3.5 w-3.5" /> Open Pre-Filled Report
                 </button>
@@ -1559,6 +1592,18 @@ export function Preferences() {
                   <Download className="h-3.5 w-3.5" /> Save .json Receipt
                 </button>
               </div>
+              {feedbackBanner && (
+                <div
+                  data-testid="cc-feedback-banner"
+                  className={`mt-3 rounded-[10px] border px-3.5 py-2 text-[12.5px] ${
+                    feedbackBanner.ok
+                      ? 'border-[#15803D]/25 bg-[#EEF5F0] text-[#15803D]'
+                      : 'border-[#B45309]/25 bg-[#FEF6E8] text-[#B45309]'
+                  }`}
+                >
+                  {feedbackBanner.text}
+                </div>
+              )}
             </div>
           </section>
         )}

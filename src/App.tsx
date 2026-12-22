@@ -4,16 +4,20 @@ import { FeedbackModal } from './components/FeedbackModal'
 import { DMG_DOWNLOAD_PATH, SiteHeader, type LandingRoute } from './components/SiteHeader'
 import { VideoShowcase } from './components/VideoShowcase'
 import { Wordmark } from './components/Wordmark'
+import AdminDashboardPage from './pages/AdminDashboardPage'
 import HelpPage from './pages/HelpPage'
 import McpPage from './pages/McpPage'
 import PerformancePage from './pages/PerformancePage'
 import ReleaseNotesPage from './pages/ReleaseNotesPage'
 import RoadmapPage from './pages/RoadmapPage'
 
-function resolveRouteFromLocation(): LandingRoute {
+type AppRoute = LandingRoute | 'admin'
+
+function resolveRouteFromLocation(): AppRoute {
   if (typeof window === 'undefined') return 'home'
   const path = window.location.pathname.replace(/\/+$/, '').toLowerCase()
   const hash = window.location.hash.toLowerCase()
+  if (path === '/admin' || path.startsWith('/admin/')) return 'admin'
   if (path === '/roadmap' || hash === '#roadmap') return 'roadmap'
   if (path === '/performance' || hash === '#performance') return 'performance'
   if (path === '/mcp' || hash === '#mcp') return 'mcp'
@@ -24,7 +28,7 @@ function resolveRouteFromLocation(): LandingRoute {
 }
 
 export function App() {
-  const [route, setRoute] = useState<LandingRoute>(() => resolveRouteFromLocation())
+  const [route, setRoute] = useState<AppRoute>(() => resolveRouteFromLocation())
   const [feedbackOpen, setFeedbackOpen] = useState(false)
 
   useEffect(() => {
@@ -54,6 +58,10 @@ export function App() {
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
   }, [])
+
+  if (route === 'admin') {
+    return <AdminDashboardPage />
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-[#FAF8F5] text-[#141413]">

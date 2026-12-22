@@ -21,6 +21,35 @@ interface ReleaseEntry {
 
 const RELEASES: ReleaseEntry[] = [
   {
+    id: 'v0.3.2',
+    version: 'v0.3.2',
+    kind: 'Feature Update',
+    date: 'Latest · Clarity & Control Update',
+    headline: '15-second issue reporting, per-folder AI scope, and cross-platform polish.',
+    pmStory:
+      'We smoothed out everyday rough edges across Mac, Windows, and Linux and made it effortless for anyone—technical or not—to tell us when something feels off, while keeping your files strictly private.',
+    highlights: [
+      {
+        badge: 'New',
+        title: '15-second Fix-It Card inside Fi/o & on the website',
+        detail:
+          'Tap what happened in plain English (like "Voice cut off" or "Missed a file"), preview the zero-files technical receipt, and send it in one click—no GitHub account required.',
+      },
+      {
+        badge: 'New',
+        title: 'Pick exactly which folders your AI tools can see',
+        detail:
+          'Inside Command Center → MCP, tap specific folder pills to limit Claude, Cursor, or scripts to only the directories you want shared.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Accurate Mac, Windows & Linux shortcuts + update progress',
+        detail:
+          'Every setup and Command Center tip now adapts cleanly between ⌘↵ and Ctrl+↵, in-app updates show live download progress, and offline Local Profile sign-in stays clear and honest.',
+      },
+    ],
+  },
+  {
     id: 'v0.3.1',
     version: 'v0.3.1',
     kind: 'Feature Update',

@@ -1,5 +1,16 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, Download, ExternalLink, Mail, MessageSquarePlus, ShieldCheck, X } from 'lucide-react'
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  Mail,
+  MessageSquarePlus,
+  Send,
+  ShieldCheck,
+  X,
+} from 'lucide-react'
 import type { LandingRoute } from './SiteHeader'
 
 interface FeedbackModalProps {
@@ -41,22 +52,24 @@ const WEB_SYMPTOMS = [
   },
 ] as const
 
-function detectFriendlyOs(): string {
-  if (typeof navigator === 'undefined') return 'Unknown OS'
+function detectFriendlyOs(): 'macos' | 'windows' | 'linux' | 'other' {
+  if (typeof navigator === 'undefined') return 'macos'
   const ua = `${navigator.platform ?? ''} ${navigator.userAgent ?? ''}`.toLowerCase()
-  if (ua.includes('mac')) return 'macOS'
-  if (ua.includes('win')) return 'Windows'
-  if (ua.includes('linux')) return 'Linux'
-  if (ua.includes('iphone') || ua.includes('ipad')) return 'iOS'
-  if (ua.includes('android')) return 'Android'
-  return 'Desktop'
+  if (ua.includes('mac')) return 'macos'
+  if (ua.includes('win')) return 'windows'
+  if (ua.includes('linux') && !ua.includes('android')) return 'linux'
+  return 'other'
 }
 
 export function FeedbackModal({ open, activeRoute, onClose }: FeedbackModalProps) {
   const [symptomId, setSymptomId] = useState<string>('search_miss')
-  const [platformLabel, setPlatformLabel] = useState<string>(() => detectFriendlyOs())
+  const [platformLabel, setPlatformLabel] = useState<'macos' | 'windows' | 'linux' | 'other'>(() =>
+    detectFriendlyOs(),
+  )
   const [note, setNote] = useState('')
   const [copied, setCopied] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [submitResult, setSubmitResult] = useState<{ ok: boolean; message: string } | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -89,6 +102,45 @@ export function FeedbackModal({ open, activeRoute, onClose }: FeedbackModalProps
     await navigator.clipboard.writeText(buildReportBody())
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1800)
+  }
+
+  const sendFeedbackNow = async () => {
+    setSubmitting(true)
+    setSubmitResult(null)
+    try {
+      const resp = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: 'website',
+          symptomId,
+          categoryLabel: activeSymptom.title,
+          note: note.trim(),
+          platform: platformLabel,
+          appVersion: 'web',
+          page: `/${activeRoute === 'home' ? '' : activeRoute}`,
+          safeDiagnostics: {
+            viewport: typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'unknown',
+          },
+        }),
+      })
+      const data = (await resp.json()) as { ok?: boolean; message?: string; error?: string }
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Could not submit right now.')
+      }
+      setSubmitResult({
+        ok: true,
+        message: data.message || 'Received cleanly. Zero personal files were shared.',
+      })
+      setNote('')
+    } catch (err) {
+      setSubmitResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Unable to send online — copy or email below.',
+      })
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const githubUrl = `https://github.com/Practical-APM/filo/issues/new?title=${encodeURIComponent(
@@ -189,13 +241,15 @@ export function FeedbackModal({ open, activeRoute, onClose }: FeedbackModalProps
             <select
               id="web-feedback-platform"
               value={platformLabel}
-              onChange={(e) => setPlatformLabel(e.target.value)}
+              onChange={(e) =>
+                setPlatformLabel(e.target.value as 'macos' | 'windows' | 'linux' | 'other')
+              }
               className="mt-1.5 w-full rounded-[10px] border border-[rgba(20,20,19,0.12)] bg-white px-3 py-2 text-[13px] text-[#141413]"
             >
-              <option value="macOS">macOS</option>
-              <option value="Windows">Windows</option>
-              <option value="Linux">Linux</option>
-              <option value="Desktop">Other / Mobile</option>
+              <option value="macos">macOS</option>
+              <option value="windows">Windows</option>
+              <option value="linux">Linux</option>
+              <option value="other">Other / Mobile</option>
             </select>
           </div>
           <div className="sm:col-span-8">
@@ -219,16 +273,40 @@ export function FeedbackModal({ open, activeRoute, onClose }: FeedbackModalProps
           <span>Safe by design: shares only what you type above—never your personal files.</span>
         </div>
 
+        {submitResult && (
+          <div
+            data-testid="web-feedback-status"
+            className={`mt-3 flex items-center gap-2 rounded-[10px] border px-3.5 py-2.5 text-[12.5px] ${
+              submitResult.ok
+                ? 'border-[#15803D]/25 bg-[#EEF5F0] text-[#15803D]'
+                : 'border-[#B45309]/25 bg-[#FEF6E8] text-[#B45309]'
+            }`}
+          >
+            {submitResult.ok && <CheckCircle2 className="h-4 w-4 shrink-0" />}
+            <span>{submitResult.message}</span>
+          </div>
+        )}
+
         <div className="mt-5 flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={submitting}
+            data-testid="web-feedback-submit"
+            onClick={() => void sendFeedbackNow()}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-[13px] font-medium text-white shadow-[0_6px_16px_rgba(29,78,216,0.22)] hover:bg-[#1E40AF] disabled:opacity-55"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {submitting ? 'Sending…' : 'Send Feedback Now'}
+          </button>
           <a
             href={githubUrl}
             target="_blank"
             rel="noreferrer"
             data-testid="web-feedback-github"
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#1E40AF]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-4 py-2 text-[13px] font-medium text-[#141413] hover:bg-[#F5F2EC]"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            Send via GitHub
+            GitHub
           </a>
           <a
             href={mailtoUrl}
@@ -242,14 +320,14 @@ export function FeedbackModal({ open, activeRoute, onClose }: FeedbackModalProps
             type="button"
             data-testid="web-feedback-copy"
             onClick={() => void copyReport()}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-4 py-2 text-[13px] font-medium text-[#141413] hover:bg-[#F5F2EC]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-2 text-[12.5px] font-medium text-[#141413] hover:bg-[#F5F2EC]"
           >
             {copied ? (
               <Check className="h-3.5 w-3.5 text-[#15803D]" />
             ) : (
               <Copy className="h-3.5 w-3.5" />
             )}
-            {copied ? 'Copied' : 'Copy Note'}
+            {copied ? 'Copied' : 'Copy'}
           </button>
           <button
             type="button"
@@ -257,7 +335,7 @@ export function FeedbackModal({ open, activeRoute, onClose }: FeedbackModalProps
             className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-2 text-[12.5px] font-medium text-[#57534E] hover:text-[#141413]"
           >
             <Download className="h-3.5 w-3.5" />
-            Save .json
+            .json
           </button>
         </div>
       </div>

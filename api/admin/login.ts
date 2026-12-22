@@ -1,0 +1,9 @@
+import { handleAdminLogin, sendJson, type NodeReq, type NodeRes } from '../_lib/store'
+
+export default async function handler(req: NodeReq, res: NodeRes): Promise<void> {
+  if ((req.method ?? '').toUpperCase() !== 'POST') {
+    sendJson(res, 405, { ok: false, error: 'Method not allowed' })
+    return
+  }
+  await handleAdminLogin(req, res)
+}

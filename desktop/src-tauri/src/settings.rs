@@ -87,6 +87,10 @@ pub struct AppSettings {
     #[serde(default)]
     pub telemetry_opt_in: bool,
     #[serde(default)]
+    pub telemetry_install_id: String,
+    #[serde(default)]
+    pub telemetry_id_rotated_at: i64,
+    #[serde(default)]
     pub account: Option<UserIdentity>,
 }
 
@@ -116,6 +120,8 @@ impl Default for AppSettings {
             onboarding_completed: false,
             onboarding_version: 0,
             telemetry_opt_in: false,
+            telemetry_install_id: String::new(),
+            telemetry_id_rotated_at: 0,
             account: None,
         }
     }
@@ -169,6 +175,9 @@ impl AppSettings {
                     parsed.mcp_bridge_token = generate_local_bridge_token();
                     let _ = parsed.save();
                 }
+                if parsed.telemetry_opt_in && parsed.ensure_or_rotate_telemetry_id() {
+                    let _ = parsed.save();
+                }
                 return parsed;
             }
         }
@@ -182,6 +191,30 @@ impl AppSettings {
         }
         let body = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         fs::write(&path, body).map_err(|e| e.to_string())
+    }
+
+    pub fn ensure_or_rotate_telemetry_id(&mut self) -> bool {
+        if !self.telemetry_opt_in {
+            if !self.telemetry_install_id.is_empty() || self.telemetry_id_rotated_at != 0 {
+                self.telemetry_install_id.clear();
+                self.telemetry_id_rotated_at = 0;
+                return true;
+            }
+            return false;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let thirty_days = 30 * 24 * 60 * 60;
+        if self.telemetry_install_id.is_empty()
+            || self.telemetry_id_rotated_at <= 0
+            || now - self.telemetry_id_rotated_at >= thirty_days
+        {
+            self.telemetry_install_id = format!("rot-{}", &generate_local_bridge_token()[..16]);
+            self.telemetry_id_rotated_at = now;
+            return true;
+        }
+        false
     }
 
     pub fn needs_onboarding(&self) -> bool {

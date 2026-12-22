@@ -38,7 +38,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!downloads/|videos/|fonts/|assets/|.*\\.).*)",
+      "source": "/((?!api/|downloads/|videos/|fonts/|assets/|.*\\.).*)",
       "destination": "/index.html"
     }
   ]

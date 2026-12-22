@@ -508,6 +508,11 @@ export default function PerformancePage() {
       setUploadedReport(report)
       setUploadError(null)
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(report))
+      void fetch('/api/benchmarks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(report),
+      }).catch(() => {})
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Unable to read report file.')
     }

@@ -4,6 +4,7 @@ mod auth;
 mod handoff;
 mod macos_native;
 mod settings;
+mod telemetry;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -376,12 +377,18 @@ fn resolve_file_path(state: &DesktopState, file_id: &str) -> Option<PathBuf> {
     Some(PathBuf::from(record.local_cache_path.unwrap_or(record.uri)))
 }
 
-fn record_drop_metric(state: &DesktopState) {
-    let telemetry_on = state
+fn record_drop_metric_with_action(state: &DesktopState, exit_action: &str, staged_count: usize) {
+    let (telemetry_on, mic_pref, noise_mode) = state
         .settings
         .lock()
-        .map(|s| s.telemetry_opt_in)
-        .unwrap_or(false);
+        .map(|s| {
+            (
+                s.telemetry_opt_in,
+                s.preferred_mic.clone(),
+                s.noise_cancellation_mode.clone(),
+            )
+        })
+        .unwrap_or((false, "auto".to_string(), "auto".to_string()));
     if !telemetry_on {
         return;
     }
@@ -391,12 +398,40 @@ fn record_drop_metric(state: &DesktopState) {
         .ok()
         .and_then(|mut g| g.take())
         .map_or(0, |t| t.elapsed().as_millis() as u64);
+    let wake_us = state.last_wake_us.load(Ordering::Relaxed);
     if let Ok(mut stats) = state.reflex_stats.lock() {
         stats.enabled = true;
         stats.drop_count += 1;
         stats.last_search_to_drop_ms = elapsed_ms;
         save_reflex_stats(&stats);
     }
+    telemetry::enqueue_event(
+        true,
+        telemetry::SafeTelemetryEvent {
+            ts_hour: telemetry::current_ts_hour_utc(),
+            kind: "search_session".to_string(),
+            trigger: "hotkey_search".to_string(),
+            mic_kind: telemetry::classify_mic_kind(&mic_pref).to_string(),
+            noise_mode,
+            wake_bucket: telemetry::bucket_wake_us(wake_us).to_string(),
+            search_bucket: "lt_2ms".to_string(),
+            voice_bucket: "na".to_string(),
+            duration_bucket: telemetry::bucket_duration_ms(elapsed_ms).to_string(),
+            result_bucket: telemetry::bucket_results(staged_count.max(1)).to_string(),
+            selected_rank: 1,
+            exit_action: exit_action.to_string(),
+            staged_count,
+            had_ocr_hit: false,
+            had_cell_hit: false,
+            voice_outcome: "na".to_string(),
+            mcp_connected_count: 0,
+            mcp_calls_count: 0,
+        },
+    );
+}
+
+fn record_drop_metric(state: &DesktopState) {
+    record_drop_metric_with_action(state, "drag", 1);
 }
 
 fn current_watch_roots(folder_access_mode: &str, custom: &[String]) -> Vec<PathBuf> {
@@ -824,9 +859,10 @@ fn copy_files_to_clipboard(
             .ok_or_else(|| format!("unknown file id: {file_id}"))?;
         paths.push(path);
     }
+    let copied_count = paths.len();
     macos_native::copy_files_to_pasteboard(&paths)?;
     let target = state.target_context.lock().ok().and_then(|g| g.clone());
-    record_drop_metric(&state);
+    record_drop_metric_with_action(&state, "copy", copied_count);
     if let Ok(listener_guard) = state.mcp_listener.lock() {
         if let Some(ref handle) = *listener_guard {
             let staged_browser_files: Vec<StagedBrowserFile> = paths
@@ -938,7 +974,12 @@ fn handoff_files(
         "pasted"
     };
 
-    record_drop_metric(&state);
+    let handoff_action_name = match predicted_action {
+        "injected" => "dialog_inject",
+        "pasted" => "auto_paste",
+        _ => "copy",
+    };
+    record_drop_metric_with_action(&state, handoff_action_name, paths.len());
     if let Ok(listener_guard) = state.mcp_listener.lock() {
         if let Some(ref handle) = *listener_guard {
             let staged_browser_files: Vec<StagedBrowserFile> = paths
@@ -1389,20 +1430,24 @@ fn update_settings(
             } else {
                 *stats = LocalReflexStats::default();
                 clear_reflex_stats();
+                telemetry::clear_queue();
             }
         }
     }
+
+    let mut next_saved = next.clone();
+    let _ = next_saved.ensure_or_rotate_telemetry_id();
 
     {
         let mut guard = state
             .settings
             .lock()
             .map_err(|_| "settings lock poisoned".to_string())?;
-        *guard = next.clone();
+        *guard = next_saved.clone();
         guard.save()?;
     }
 
-    Ok(next)
+    Ok(next_saved)
 }
 
 #[tauri::command]
@@ -1785,6 +1830,45 @@ fn get_reflex_metrics(state: State<'_, DesktopState>) -> ReflexMetrics {
         voice_hotkey: settings.voice_hotkey,
         voice_trigger: settings.voice_trigger,
     }
+}
+
+#[tauri::command]
+async fn submit_feedback_direct(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    symptom_id: String,
+    category_label: String,
+    note: String,
+) -> Result<telemetry::DirectFeedbackResult, String> {
+    let packet = get_diagnostic_packet(app, state);
+    tauri::async_runtime::spawn_blocking(move || {
+        telemetry::submit_feedback_direct(&symptom_id, &category_label, &note, &packet)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn sync_telemetry_now(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<usize, String> {
+    let (enabled, install_id) = state
+        .settings
+        .lock()
+        .map(|mut s| {
+            if s.telemetry_opt_in && s.ensure_or_rotate_telemetry_id() {
+                let _ = s.save();
+            }
+            (s.telemetry_opt_in, s.telemetry_install_id.clone())
+        })
+        .unwrap_or((false, String::new()));
+    let ver = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        telemetry::flush_queue_if_ready(enabled, &install_id, &ver)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2591,6 +2675,29 @@ pub fn run() {
                 }
             }
 
+            let sync_app = app.handle().clone();
+            std::thread::Builder::new()
+                .name("filo-telemetry-sync".to_string())
+                .spawn(move || loop {
+                    std::thread::sleep(Duration::from_secs(6 * 3600));
+                    if let Some(st) = sync_app.try_state::<DesktopState>() {
+                        let (on, id) = st
+                            .settings
+                            .lock()
+                            .map(|mut s| {
+                                if s.telemetry_opt_in && s.ensure_or_rotate_telemetry_id() {
+                                    let _ = s.save();
+                                }
+                                (s.telemetry_opt_in, s.telemetry_install_id.clone())
+                            })
+                            .unwrap_or((false, String::new()));
+                        if on && !id.is_empty() {
+                            let ver = sync_app.package_info().version.to_string();
+                            let _ = telemetry::flush_queue_if_ready(on, &id, &ver);
+                        }
+                    }
+                })?;
+
             setup_tray(app.handle(), &initial_settings)?;
 
             if show_onboarding {
@@ -2665,6 +2772,9 @@ pub fn run() {
             get_entitlements,
             get_local_reflex_stats,
             get_reflex_metrics,
+            get_diagnostic_packet,
+            submit_feedback_direct,
+            sync_telemetry_now,
             get_diagnostic_packet,
             get_mcp_clients_status,
             install_mcp_client,

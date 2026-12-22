@@ -178,27 +178,111 @@ test.describe('Fi/o Landing Page', () => {
     // Navigate to Release Notes page & verify plain-English PM entries + live interactive prototypes
     await page.getByTestId('nav-releases').click()
     await expect(page.getByTestId('releases-page')).toBeVisible()
+    await expect(page.getByTestId('release-card-v0.3.2')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.1')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.0')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.1.0')).toBeVisible()
-    await expect(page.getByTestId('release-demo-v0.3.1')).toBeVisible()
+    await expect(page.getByTestId('release-demo-v0.3.2')).toBeVisible()
+    await expect(page.getByTestId('releases-page')).not.toContainText('/admin')
+    await expect(page.getByTestId('releases-page')).not.toContainText('internal metrics')
     await page.getByTestId('release-filter-v0.2.0').click()
     await expect(page.getByTestId('release-card-v0.2.0')).toBeVisible()
-    await expect(page.getByTestId('release-card-v0.3.1')).toHaveCount(0)
+    await expect(page.getByTestId('release-card-v0.3.2')).toHaveCount(0)
 
-    // Non-tech Quick Feedback Modal accessible from footer
+    // Hidden /admin must never appear anywhere on landing header/footer links
+    await expect(page.locator('a[href*="admin"], button:has-text("Admin")')).toHaveCount(0)
+
+    // Non-tech Quick Feedback Modal submits directly to /api/feedback
     await page.getByTestId('footer-report-feedback').click()
     await expect(page.getByTestId('feedback-modal')).toBeVisible()
     await page.getByTestId('web-symptom-voice').click()
     await page.getByTestId('web-feedback-note').fill('Voice stopped early in quiet room')
-    await expect(page.getByTestId('web-feedback-github')).toHaveAttribute(
-      'href',
-      /issues\/new\?title=/,
-    )
+    await page.getByTestId('web-feedback-submit').click()
+    await expect(page.getByTestId('web-feedback-status')).toContainText('FILO-')
     await page.getByTestId('feedback-modal-close').click()
     await expect(page.getByTestId('feedback-modal')).toHaveCount(0)
 
     expect(errors).toEqual([])
+  })
+
+  test('internal /admin requires login, tracks telemetry & complaints, and blocks prohibited PII fields', async ({
+    page,
+    request,
+  }) => {
+    const uniqueNote = `Automated E2E check note ${Date.now()}`
+
+    // Compliance shield must strictly reject disallowed PII/content fields
+    const badTelemetry = await request.post(`${BASE}/api/telemetry`, {
+      data: {
+        installId: 'rot-test-compliance',
+        appVersion: '0.3.2',
+        os: 'macos',
+        events: [{ kind: 'search_session', filename: 'secret_payroll.xlsx' }],
+      },
+    })
+    expect(badTelemetry.status()).toBe(400)
+
+    // Safe telemetry ping succeeds cleanly
+    const goodTelemetry = await request.post(`${BASE}/api/telemetry`, {
+      data: {
+        installId: 'rot-test-e2e01',
+        appVersion: '0.3.2',
+        os: 'macos',
+        osMajor: '15',
+        arch: 'aarch64',
+        events: [
+          {
+            kind: 'search_session',
+            trigger: 'hotkey_search',
+            micKind: 'builtin',
+            noiseMode: 'auto',
+            wakeBucket: 'lt_15ms',
+            searchBucket: 'lt_2ms',
+            durationBucket: 'lt_1s',
+            resultBucket: '2_3',
+            selectedRank: 1,
+            exitAction: 'auto_paste',
+            stagedCount: 1,
+          },
+        ],
+      },
+    })
+    expect(goodTelemetry.status()).toBe(200)
+
+    // Submit complaint via /api/feedback
+    const fbResp = await request.post(`${BASE}/api/feedback`, {
+      data: {
+        source: 'desktop_app',
+        symptomId: 'search_miss',
+        categoryLabel: "Couldn't find a file I know exists",
+        note: uniqueNote,
+        platform: 'macos',
+        appVersion: '0.3.2',
+        page: 'Command Center',
+        safeDiagnostics: { indexedFiles: 412, voiceEngine: 'offline_neural' },
+      },
+    })
+    expect(fbResp.status()).toBe(200)
+
+    // Direct navigation to /admin shows Login screen (never on public nav)
+    await page.goto(`${BASE}/admin`)
+    await expect(page.getByTestId('admin-login-page')).toBeVisible()
+    await page.getByTestId('admin-login-email').fill('founder@filo.app')
+    await page.getByTestId('admin-login-password').fill('filo-dev-admin')
+    await page.getByTestId('admin-login-submit').click()
+
+    await expect(page.getByTestId('admin-dashboard-page')).toBeVisible()
+    await expect(page.getByTestId('admin-complaints-section')).toContainText(uniqueNote)
+
+    // Verify status update & PM note persistence + Sign Out
+    const firstSelect = page.locator('[data-testid^="admin-complaint-status-"]').first()
+    await firstSelect.selectOption('resolved')
+    await page.reload()
+    await expect(page.getByTestId('admin-dashboard-page')).toBeVisible()
+    await expect(firstSelect).toHaveValue('resolved')
+
+    await page.getByTestId('admin-logout-btn').click()
+    await expect(page.getByTestId('admin-login-page')).toBeVisible()
   })
 
   test('renders cleanly on mobile devices with zero horizontal overflow and responsive navigation', async ({

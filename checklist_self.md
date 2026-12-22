@@ -113,3 +113,19 @@ Instead of asking users to turn on Chrome Developer Mode for `extensions/chrome-
 
 - **macOS Homebrew Cask:** Submit a Cask formula (`brew install --cask filo`) pointing to your signed GitHub Release `.dmg`.
 - **Windows Winget / Scoop:** Submit a `winget-pkgs` PR (`winget install Filo.Filo`) pointing to your signed `.exe` installer once Release CI completes.
+
+---
+
+## 8. Internal Metrics & Complaints Dashboard (`/admin`) Production Setup
+
+The repository now includes the hidden internal dashboard (`/admin`), privacy-safe telemetry endpoint (`/api/telemetry`), direct complaint collector (`/api/feedback`), and shared benchmark endpoint (`/api/benchmarks`).
+
+1. **Add Vercel Environment Variables (`Vercel Project → Settings → Environment Variables`):**
+   - `FILO_ADMIN_EMAIL`: your team login email (e.g., `founder@filo.app`)
+   - `FILO_ADMIN_PASSWORD`: strong private passcode for `/admin`
+   - `FILO_ADMIN_SESSION_SECRET`: random 64-char hex string to sign HTTP-only cookies
+2. **Enable Durable Storage Across Serverless Restarts (Supabase Postgres):**
+   - Run [`api/_lib/schema.sql`](api/_lib/schema.sql) once inside your Supabase SQL Editor (`filo_telemetry_events`, `filo_feedback_items`, `filo_benchmark_runs`).
+   - Add `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to Vercel Environment Variables.
+3. **Desktop API Origin (`FILO_API_ORIGIN`):**
+   - Once your custom domain is live on Vercel, set `FILO_API_ORIGIN=https://your-domain.com` in GitHub Actions / build env so opt-in desktop health pings and direct bug reports point straight to your deployed backend.

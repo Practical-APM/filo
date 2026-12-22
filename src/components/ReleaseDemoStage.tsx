@@ -17,7 +17,14 @@ import {
   UploadCloud,
 } from 'lucide-react'
 
-export type ReleaseDemoId = 'v0.3.1' | 'v0.3.0' | 'v0.2.5' | 'v0.2.0' | 'v0.1.5' | 'v0.1.0'
+export type ReleaseDemoId =
+  | 'v0.3.2'
+  | 'v0.3.1'
+  | 'v0.3.0'
+  | 'v0.2.5'
+  | 'v0.2.0'
+  | 'v0.1.5'
+  | 'v0.1.0'
 
 interface ReleaseStepMeta {
   label: string
@@ -25,6 +32,20 @@ interface ReleaseStepMeta {
 }
 
 const DEMO_STEPS: Record<ReleaseDemoId, ReleaseStepMeta[]> = {
+  'v0.3.2': [
+    {
+      label: '1. Tap a symptom',
+      caption: 'Pick what went wrong in everyday English—no jargon or bug-tracker setup.',
+    },
+    {
+      label: '2. Preview zero files',
+      caption: 'Inspect the safe receipt beforehand: zero filenames, paths, or searches included.',
+    },
+    {
+      label: '3. Scope AI folders',
+      caption: 'Limit Claude or Cursor cleanly to specific folders inside Command Center → MCP.',
+    },
+  ],
   'v0.3.1': [
     {
       label: '1. Mic & keys',
@@ -170,6 +191,7 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
 
       {/* Live Visual Stage Canvas */}
       <div className="relative min-h-[248px] bg-gradient-to-br from-[#201F1D] via-[#191816] to-[#121211] p-3.5 sm:min-h-[264px] sm:p-5">
+        {releaseId === 'v0.3.2' && <DemoV032 step={stepIdx} />}
         {releaseId === 'v0.3.1' && <DemoV031 step={stepIdx} />}
         {releaseId === 'v0.3.0' && <DemoV030 step={stepIdx} />}
         {releaseId === 'v0.2.5' && <DemoV025 step={stepIdx} />}
@@ -204,6 +226,67 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
         </div>
         <p className="mt-2 text-[12.5px] leading-[1.5] text-[#D6D1C7]">{activeMeta.caption}</p>
       </div>
+    </div>
+  )
+}
+
+function DemoV032({ step }: { step: number }) {
+  return (
+    <div className="space-y-3">
+      {step === 0 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex items-center justify-between border-b border-black/8 pb-2">
+            <span className="text-[12px] font-semibold">Tell Fi/o What Happened</span>
+            <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+              1-tap cards
+            </span>
+          </div>
+          <div className="mt-2.5 grid grid-cols-2 gap-2 text-[11px]">
+            <div className="rounded-lg border border-[#1D4ED8] bg-[#EFF6FF] p-2 font-medium">
+              Voice heard wrong words
+            </div>
+            <div className="rounded-lg border border-black/10 bg-white p-2 text-[#57534E]">
+              Missed a known file
+            </div>
+          </div>
+          <div className="mt-2 rounded-lg border border-black/8 bg-white px-2.5 py-2 text-[11px] text-[#57534E]">
+            &ldquo;Tried pulling Q4 invoice in a noisy café…&rdquo;
+          </div>
+        </div>
+      )}
+
+      {step === 1 && (
+        <div className="rounded-[14px] border border-black/10 bg-white p-3.5 text-[#141413] shadow-xl">
+          <div className="flex items-center gap-2 text-[11.5px] font-semibold text-[#15803D]">
+            <ShieldCheck className="h-4 w-4" />
+            <span>Zero filenames or search words included</span>
+          </div>
+          <div className="mt-2.5 rounded-lg bg-[#141413] p-2.5 font-mono text-[10.5px] leading-[1.55] text-[#FAF8F5]">
+            <div>App: Fi/o v0.3.2 (macOS / aarch64)</div>
+            <div>Voice: Offline Neural · Noise: Auto</div>
+            <div>Index: 1,420 files · Wake: 0.41 ms</div>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex items-center justify-between border-b border-black/8 pb-2">
+            <span className="text-[12px] font-semibold">MCP Folder Scope</span>
+            <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-semibold text-[#15803D]">
+              Least-privilege
+            </span>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-1.5 font-mono text-[11px]">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#1D4ED8] bg-[#EFF6FF] px-2.5 py-1 font-medium text-[#1D4ED8]">
+              <Check className="h-3 w-3" /> ~/Documents/Finance
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-black/12 bg-white px-2.5 py-1 text-[#57534E]">
+              <FolderOpen className="h-3 w-3" /> ~/Downloads
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
