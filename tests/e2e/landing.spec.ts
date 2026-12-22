@@ -35,18 +35,20 @@ test.describe('Fi/o Landing Page', () => {
     const dmgSize = Number(dmgResp.headers()['content-length'] ?? 0)
     expect(dmgSize).toBeGreaterThan(1_000_000)
 
-    // Header platform dropdown: macOS .dmg, Windows Setup Kit .zip, Linux Setup Kit .zip all return 200 OK
+    // Header platform dropdown: macOS .dmg, Windows .exe (GitHub v0.3.6), Linux .AppImage (GitHub v0.3.6)
     await page.getByTestId('header-download-dropdown').click()
     const macOption = page.getByTestId('platform-option-macos')
     await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.3.6_aarch64.dmg')
     const winOption = page.getByTestId('platform-option-windows')
-    await expect(winOption).toHaveAttribute('href', '/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip')
+    await expect(winOption).toHaveAttribute(
+      'href',
+      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_x64-setup.exe',
+    )
     const linuxOption = page.getByTestId('platform-option-linux')
-    await expect(linuxOption).toHaveAttribute('href', '/downloads/Filo_Linux_Setup_Kit_v0.3.0.zip')
-    const winResp = await request.head(`${BASE}/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip`)
-    expect(winResp.status()).toBe(200)
-    const linuxResp = await request.head(`${BASE}/downloads/Filo_Linux_Setup_Kit_v0.3.0.zip`)
-    expect(linuxResp.status()).toBe(200)
+    await expect(linuxOption).toHaveAttribute(
+      'href',
+      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_amd64.AppImage',
+    )
     const extResp = await request.head(`${BASE}/downloads/Filo_Chrome_Edge_Extension_v0.3.0.zip`)
     expect(extResp.status()).toBe(200)
     const sdkResp = await request.head(`${BASE}/downloads/Filo_MCP_SDK_Bundle_v0.3.0.zip`)
@@ -97,9 +99,15 @@ test.describe('Fi/o Landing Page', () => {
     await expect(page.getByText('Strict Read-Only Promise')).toHaveCount(0)
     await expect(page.getByText('Platform Setup & Everyday Onboarding Guide')).toHaveCount(0)
     await page.getByTestId('help-tab-windows').click()
-    await expect(page.getByTestId('help-download-windows')).toBeVisible()
+    await expect(page.getByTestId('help-download-windows')).toHaveAttribute(
+      'href',
+      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_x64-setup.exe',
+    )
     await page.getByTestId('help-tab-linux').click()
-    await expect(page.getByTestId('help-download-linux')).toBeVisible()
+    await expect(page.getByTestId('help-download-linux')).toHaveAttribute(
+      'href',
+      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_amd64.AppImage',
+    )
     await page.getByTestId('help-tab-extension').click()
     await expect(page.getByTestId('help-download-extension')).toBeVisible()
 

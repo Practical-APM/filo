@@ -35,19 +35,21 @@ const PLATFORM_META: Record<
     label: 'Windows',
     hotkey: 'Alt + Space',
     pasteHotkey: 'Ctrl + ↵',
-    downloadLabel: 'Download Windows Setup Kit (.zip)',
-    downloadHref: '/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip',
-    downloadName: 'Filo_Windows_Setup_Kit_v0.3.0.zip',
-    note: 'Windows 10 & 11 · Includes one-command .exe installer builder, browser extension & local AI connectors',
+    downloadLabel: 'Download for Windows (.exe)',
+    downloadHref:
+      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_x64-setup.exe',
+    downloadName: 'Filo_0.3.6_x64-setup.exe',
+    note: 'Windows 10 & 11 (x64) · Direct .exe installer · WinRT offline OCR & Ctrl+Enter paste',
   },
   linux: {
     label: 'Linux',
     hotkey: 'Alt + Space',
     pasteHotkey: 'Ctrl + ↵',
-    downloadLabel: 'Download Linux Setup Kit (.zip)',
-    downloadHref: '/downloads/Filo_Linux_Setup_Kit_v0.3.0.zip',
-    downloadName: 'Filo_Linux_Setup_Kit_v0.3.0.zip',
-    note: 'Ubuntu, Debian, Fedora & Arch · Includes one-command .deb / AppImage builder, browser extension & AI connectors',
+    downloadLabel: 'Download for Linux (.AppImage)',
+    downloadHref:
+      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_amd64.AppImage',
+    downloadName: 'Filo_0.3.6_amd64.AppImage',
+    note: 'Ubuntu, Debian, Fedora & Arch · Prebuilt .AppImage & .deb · Wayland & X11 ready',
   },
   extension: {
     label: 'Chrome & Edge Extension',
@@ -212,20 +214,30 @@ export default function HelpPage({
           <div className="mt-7 grid gap-8 md:grid-cols-2">
             <div className="min-w-0 space-y-3">
               <h3 className="text-[16px] font-semibold text-[#141413]">
-                1 · Getting Your Windows Installer (.exe)
+                1 · Run the Windows Installer (.exe or .msi)
               </h3>
               <p className="text-[14px] leading-[1.6] text-[#57534E]">
-                Because prebuilt <code className="font-mono text-[12.5px]">.exe</code> installers are
-                compiled on a Windows runner (GitHub Releases workflow included in this repo), the{' '}
-                <strong>Windows Setup Kit (.zip)</strong> gives you everything to build a fresh{' '}
-                <code className="font-mono text-[12.5px]">.exe</code> installer in one command on
-                your Windows 10/11 PC:
+                Download and run{' '}
+                <code className="font-mono text-[12.5px]">Filo_0.3.6_x64-setup.exe</code> using the
+                blue button above. On first launch before Microsoft SmartScreen builds reputation,
+                click <strong>More info → Run anyway</strong> once.
               </p>
-              <pre className="overflow-x-auto rounded-[12px] bg-[#141413] p-4 font-mono text-[12px] leading-[1.6] text-[#FAF8F5]">
-{`git clone https://github.com/Practical-APM/filo.git
-cd filo
-powershell -ExecutionPolicy Bypass -File .\\BUILD_WINDOWS.ps1`}
-              </pre>
+              <div className="flex flex-wrap gap-2 pt-1 text-[12.5px]">
+                <a
+                  href="https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_x64_en-US.msi"
+                  download="Filo_0.3.6_x64_en-US.msi"
+                  className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#141413] hover:border-[rgba(20,20,19,0.3)]"
+                >
+                  Download .msi installer
+                </a>
+                <a
+                  href="/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip"
+                  download="Filo_Windows_Setup_Kit_v0.3.0.zip"
+                  className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#57534E] hover:text-[#141413]"
+                >
+                  Source build kit (.zip)
+                </a>
+              </div>
             </div>
             <div className="space-y-3">
               <h3 className="text-[16px] font-semibold text-[#141413]">
@@ -264,18 +276,36 @@ powershell -ExecutionPolicy Bypass -File .\\BUILD_WINDOWS.ps1`}
           <div className="mt-7 grid gap-8 md:grid-cols-2">
             <div className="min-w-0 space-y-3">
               <h3 className="text-[16px] font-semibold text-[#141413]">
-                1 · One-Command Linux Setup (.deb &amp; AppImage)
+                1 · Run AppImage or Install .deb Package
               </h3>
               <p className="text-[14px] leading-[1.6] text-[#57534E]">
-                Unzip <code className="font-mono text-[12.5px]">Filo_Linux_Setup_Kit_v0.3.0.zip</code> and
-                run the setup script below. It installs required desktop libraries, offline receipt
-                reading, and clipboard helpers, then builds your native installer:
+                Download <code className="font-mono text-[12.5px]">Filo_0.3.6_amd64.AppImage</code>{' '}
+                above or grab the native <code className="font-mono text-[12.5px]">.deb</code>{' '}
+                installer below. For offline OCR and clipboard paste on Ubuntu/Debian, make sure{' '}
+                <code className="font-mono text-[12.5px]">tesseract-ocr</code> and{' '}
+                <code className="font-mono text-[12.5px]">wl-clipboard</code> /{' '}
+                <code className="font-mono text-[12.5px]">xclip</code> are installed.
               </p>
               <pre className="overflow-x-auto rounded-[12px] bg-[#141413] p-4 font-mono text-[12px] leading-[1.6] text-[#FAF8F5]">
-{`git clone https://github.com/Practical-APM/filo.git
-cd filo
-bash ./install_filo_linux.sh`}
+{`chmod +x Filo_0.3.6_amd64.AppImage
+./Filo_0.3.6_amd64.AppImage`}
               </pre>
+              <div className="flex flex-wrap gap-2 pt-1 text-[12.5px]">
+                <a
+                  href="https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_amd64.deb"
+                  download="Filo_0.3.6_amd64.deb"
+                  className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#141413] hover:border-[rgba(20,20,19,0.3)]"
+                >
+                  Download .deb package
+                </a>
+                <a
+                  href="/downloads/Filo_Linux_Setup_Kit_v0.3.0.zip"
+                  download="Filo_Linux_Setup_Kit_v0.3.0.zip"
+                  className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#57534E] hover:text-[#141413]"
+                >
+                  Source build kit (.zip)
+                </a>
+              </div>
             </div>
             <div className="space-y-3">
               <h3 className="text-[16px] font-semibold text-[#141413]">
