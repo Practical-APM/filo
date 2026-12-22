@@ -1,8 +1,5 @@
 {
   "bundle": {
-    "active": true,
-    "targets": ["nsis", "msi"],
-    "createUpdaterArtifacts": true,
     "resources": ["resources/pdfium.dll"]
   }
 }

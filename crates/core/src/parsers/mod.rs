@@ -718,6 +718,7 @@ startxref
         img_buf.save(img_file.path()).expect("save png");
         let img_size = std::fs::metadata(img_file.path()).unwrap().len();
         let parsed_img = parse_file(img_file.path(), img_size, None).expect("parse png");
+        let _ = &parsed_img;
 
         #[cfg(target_os = "macos")]
         assert!(
@@ -784,6 +785,7 @@ startxref
 
         let parsed_scan = parse_file(scan_pdf.path(), pdf.len() as u64, Some(&pdfium_dir))
             .expect("parse scanned pdf");
+        let _ = &parsed_scan;
 
         #[cfg(target_os = "macos")]
         assert!(

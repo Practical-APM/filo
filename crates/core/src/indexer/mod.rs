@@ -965,6 +965,7 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(50));
         }
+        let _ = found;
 
         #[cfg(target_os = "macos")]
         assert!(

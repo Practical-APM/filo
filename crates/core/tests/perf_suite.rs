@@ -826,6 +826,7 @@ fn live_ocr_phase1_benchmark() {
         std::thread::sleep(Duration::from_millis(50));
     }
     drop(handle);
+    let _ = ready;
 
     println!(
         "[BENCH:OCR_PHASE1] img_ocr={img_ms:.1}ms ({} chunks) | scanned_pdf_ocr={pdf_ms:.1}ms ({} chunks) | rss_before={rss_before:.1}MB rss_after={rss_after:.1}MB | model_download_mb=0.0MB",

@@ -22,7 +22,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
-      - run: cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - run: cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles app,dmg --config src-tauri/tauri.ci.conf.json
       - uses: softprops/action-gh-release@v2
         with:
           files: target/release/bundle/dmg/*.dmg
@@ -46,7 +46,7 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-win-x64.tgz" -OutFile pdfium.tgz
           tar -xzf pdfium.tgz bin/pdfium.dll
           Move-Item bin/pdfium.dll desktop/src-tauri/resources/pdfium.dll -Force
-      - run: cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles nsis,msi --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - run: cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles nsis,msi --config src-tauri/tauri.ci.conf.json
       - uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -75,7 +75,9 @@ jobs:
           curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-linux-x64.tgz" -o pdfium.tgz
           tar -xzf pdfium.tgz lib/libpdfium.so
           mv lib/libpdfium.so desktop/src-tauri/resources/libpdfium.so
-      - run: cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles deb,appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - env:
+          NO_STRIP: "true"
+        run: cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles deb,appimage --config src-tauri/tauri.ci.conf.json
       - uses: softprops/action-gh-release@v2
         with:
           files: |

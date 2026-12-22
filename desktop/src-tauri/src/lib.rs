@@ -2206,7 +2206,7 @@ pub fn run() {
     let db_path = app_dir.join(DB_FILENAME);
     let models_dir = app_dir.join("models");
 
-    let mut builder = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -2265,9 +2265,7 @@ pub fn run() {
         );
 
     #[cfg(target_os = "macos")]
-    {
-        builder = builder.plugin(tauri_nspanel::init());
-    }
+    let builder = builder.plugin(tauri_nspanel::init());
 
     builder
         .setup(move |app| {

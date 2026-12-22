@@ -367,6 +367,7 @@ pub(crate) mod tests {
         let (width, height, rgba) =
             render_text_rgba(&["INVOICE 8849", "ACME CORP", "TOTAL 4200"], 8, 48);
         let recognized = recognize_rgba_bytes(width, height, &rgba).expect("ocr succeeds");
+        let _ = &recognized;
 
         #[cfg(target_os = "macos")]
         {
