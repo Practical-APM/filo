@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 
 export type ReleaseDemoId =
+  | 'v0.3.6'
   | 'v0.3.2'
   | 'v0.3.1'
   | 'v0.3.0'
@@ -32,6 +33,20 @@ interface ReleaseStepMeta {
 }
 
 const DEMO_STEPS: Record<ReleaseDemoId, ReleaseStepMeta[]> = {
+  'v0.3.6': [
+    {
+      label: '1. Copy row text',
+      caption: 'Press ⌘⇧C (or Ctrl+Shift+C) to grab the exact invoice row or OCR line without dragging.',
+    },
+    {
+      label: '2. Open containing folder',
+      caption: 'Press ⌘O (or click the folder icon) to jump straight to the file in Finder or Explorer.',
+    },
+    {
+      label: '3. Calmer Voice setup',
+      caption: 'Everyday voice controls sit cleanly up front, with advanced engine toggles tucked below.',
+    },
+  ],
   'v0.3.2': [
     {
       label: '1. Tap a symptom',
@@ -191,6 +206,7 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
 
       {/* Live Visual Stage Canvas */}
       <div className="relative min-h-[248px] bg-gradient-to-br from-[#201F1D] via-[#191816] to-[#121211] p-3.5 sm:min-h-[264px] sm:p-5">
+        {releaseId === 'v0.3.6' && <DemoV036 step={stepIdx} />}
         {releaseId === 'v0.3.2' && <DemoV032 step={stepIdx} />}
         {releaseId === 'v0.3.1' && <DemoV031 step={stepIdx} />}
         {releaseId === 'v0.3.0' && <DemoV030 step={stepIdx} />}
@@ -226,6 +242,82 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
         </div>
         <p className="mt-2 text-[12.5px] leading-[1.5] text-[#D6D1C7]">{activeMeta.caption}</p>
       </div>
+    </div>
+  )
+}
+
+function DemoV036({ step }: { step: number }) {
+  return (
+    <div className="space-y-3">
+      {step === 0 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex items-center justify-between border-b border-black/8 pb-2">
+            <span className="font-mono text-[12px] text-[#57534E]">8849</span>
+            <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[#15803D]">
+              ⌘⇧C Snippet copied
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between rounded-[10px] border border-black/10 bg-white px-3 py-2.5">
+            <div className="flex items-center gap-2.5">
+              <FileSpreadsheet className="h-4 w-4 text-[#15803D]" />
+              <div>
+                <div className="text-[12.5px] font-semibold">Q4_Vendor_Ledger.xlsx</div>
+                <div className="text-[11px] text-[#57534E]">Sheet1 · Row 412 · Invoice_ID: 8849</div>
+              </div>
+            </div>
+            <span className="rounded bg-[#E8F0FE] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[#1E40AF]">
+              ⌘⇧C
+            </span>
+          </div>
+        </div>
+      )}
+
+      {step === 1 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex items-center justify-between rounded-[10px] border border-black/10 bg-white px-3 py-2.5">
+            <div className="flex items-center gap-2.5">
+              <FileText className="h-4 w-4 text-[#1D4ED8]" />
+              <div>
+                <div className="text-[12.5px] font-semibold">Signed_Vendor_Agreement_2026.pdf</div>
+                <div className="text-[11px] text-[#8C877E]">Documents/Contracts · 1.4 MB</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded bg-[#EFF6FF] px-2 py-0.5 font-mono text-[10.5px] text-[#1D4ED8]">
+                <FolderOpen className="h-3 w-3" /> ⌘O Show
+              </span>
+              <span className="rounded bg-[#F2EFE9] px-2 py-0.5 font-mono text-[10.5px] text-[#141413]">
+                ↵ Copy
+              </span>
+            </div>
+          </div>
+          <div className="mt-2 flex items-center gap-1.5 px-1 text-[11px] text-[#15803D]">
+            <Check className="h-3.5 w-3.5" /> Zero artificial Enter lag + direct Finder reveal
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="text-[12px] font-semibold">Voice &amp; Local AI</div>
+          <div className="mt-2 divide-y divide-black/6 rounded-[10px] border border-black/8 bg-white text-[11.5px]">
+            <div className="flex items-center justify-between px-3 py-2">
+              <span>Offline Voice Search</span>
+              <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10px] text-[#15803D]">
+                Ready offline
+              </span>
+            </div>
+            <div className="flex items-center justify-between px-3 py-2">
+              <span>Room Noise Cleanup</span>
+              <span className="font-mono text-[10.5px] text-[#57534E]">Auto</span>
+            </div>
+            <div className="flex items-center justify-between px-3 py-2 text-[#8C877E]">
+              <span>Advanced local search &amp; OCR engines</span>
+              <span className="font-mono text-[10px]">Show 4 toggles ▾</span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

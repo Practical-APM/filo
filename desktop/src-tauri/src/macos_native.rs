@@ -934,3 +934,114 @@ pub fn copy_files_to_pasteboard(paths: &[std::path::PathBuf]) -> Result<(), Stri
     }
     Err("Install wl-copy (Wayland) or xclip (X11) to paste file handles on Linux".to_string())
 }
+
+/// Copy plain UTF-8 snippet/cell text to the OS clipboard without mutating user files.
+#[cfg(target_os = "macos")]
+pub fn copy_text_to_pasteboard(text: &str) -> Result<(), String> {
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSString};
+
+    let ns_text = NSString::from_str(text);
+    let obj: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*ns_text);
+    let objects = NSArray::from_slice(&[obj]);
+    let pasteboard = NSPasteboard::generalPasteboard();
+    pasteboard.clearContents();
+    if !pasteboard.writeObjects(&objects) {
+        return Err("NSPasteboard::writeObjects returned false for text".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub fn copy_text_to_pasteboard(text: &str) -> Result<(), String> {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GHND};
+
+    let mut utf16: Vec<u16> = text.encode_utf16().collect();
+    utf16.push(0);
+    let total_bytes = utf16.len() * 2;
+    const CF_UNICODETEXT_FORMAT: u32 = 13;
+
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err("OpenClipboard failed".to_string());
+        }
+        let hmem = GlobalAlloc(GHND, total_bytes);
+        if hmem.is_null() {
+            CloseClipboard();
+            return Err("GlobalAlloc failed".to_string());
+        }
+        let ptr = GlobalLock(hmem) as *mut u16;
+        if ptr.is_null() {
+            CloseClipboard();
+            return Err("GlobalLock failed".to_string());
+        }
+        std::ptr::copy_nonoverlapping(utf16.as_ptr(), ptr, utf16.len());
+        GlobalUnlock(hmem);
+        EmptyClipboard();
+        let set_res = SetClipboardData(CF_UNICODETEXT_FORMAT, hmem);
+        CloseClipboard();
+        if set_res.is_null() {
+            return Err("SetClipboardData(CF_UNICODETEXT) failed".to_string());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn copy_text_to_pasteboard(text: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    for (cmd, args) in [
+        ("wl-copy", &[][..]),
+        ("xclip", &["-selection", "clipboard"][..]),
+    ] {
+        if let Ok(mut child) = Command::new(cmd).args(args).stdin(Stdio::piped()).spawn() {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if child.wait().is_ok_and(|s| s.success()) {
+                return Ok(());
+            }
+        }
+    }
+    Err("Install wl-copy (Wayland) or xclip (X11) to copy text on Linux".to_string())
+}
+
+/// Reveal an indexed file in Finder / Explorer / system file manager strictly read-only.
+#[cfg(target_os = "macos")]
+pub fn reveal_in_file_manager(path: &std::path::Path) -> Result<(), String> {
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    std::process::Command::new("open")
+        .arg("-R")
+        .arg(&abs)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub fn reveal_in_file_manager(path: &std::path::Path) -> Result<(), String> {
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let raw = abs.to_string_lossy();
+    let clean = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    std::process::Command::new("explorer")
+        .arg(format!("/select,{clean}"))
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn reveal_in_file_manager(path: &std::path::Path) -> Result<(), String> {
+    let target = path.parent().unwrap_or(path);
+    std::process::Command::new("xdg-open")
+        .arg(target)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}

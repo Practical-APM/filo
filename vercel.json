@@ -39,7 +39,11 @@
   "rewrites": [
     {
       "source": "/downloads/Filo_0.2.0_aarch64.dmg",
-      "destination": "/downloads/Filo_0.3.2_aarch64.dmg"
+      "destination": "/downloads/Filo_0.3.6_aarch64.dmg"
+    },
+    {
+      "source": "/downloads/Filo_0.3.2_aarch64.dmg",
+      "destination": "/downloads/Filo_0.3.6_aarch64.dmg"
     },
     {
       "source": "/((?!api/|downloads/|videos/|fonts/|assets/|.*\\.).*)",

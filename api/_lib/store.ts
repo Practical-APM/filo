@@ -442,7 +442,7 @@ export async function handleTelemetryPost(req: NodeReq, res: NodeRes): Promise<v
     const appVersion =
       typeof body.appVersion === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+/.test(body.appVersion)
         ? body.appVersion.slice(0, 16)
-        : '0.3.2'
+        : '0.3.6'
     const os = safeStr(body.os, ['macos', 'windows', 'linux'], 'macos') as TelemetryEventRecord['os']
     const osMajor =
       typeof body.osMajor === 'string'

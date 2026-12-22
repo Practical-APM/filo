@@ -21,10 +21,45 @@ interface ReleaseEntry {
 
 const RELEASES: ReleaseEntry[] = [
   {
+    id: 'v0.3.6',
+    version: 'v0.3.6',
+    kind: 'Feature Update',
+    date: 'Latest · Silky Speed & In-Place Actions',
+    headline: 'Instant zero-lag copy, in-place snippet & folder actions, and a calmer Command Center.',
+    pmStory:
+      'You should not have to drag an entire spreadsheet just to copy one invoice line—or wade through technical toggles to adjust your mic. Version 0.3.6 removes subtle pauses, adds single-keystroke snippet & folder actions, and makes everyday controls effortless.',
+    highlights: [
+      {
+        badge: 'New',
+        title: 'Grab matched spreadsheet & receipt lines with ⌘⇧C',
+        detail:
+          'Press ⌘⇧C (or Ctrl+Shift+C on Windows & Linux) on any result to copy the matched invoice row or text snippet straight to your clipboard without leaving your workflow.',
+      },
+      {
+        badge: 'New',
+        title: 'Jump straight to any file folder with ⌘O',
+        detail:
+          'Click the folder icon or press ⌘O (Ctrl+O) on the selected result to highlight the exact file in Finder, Explorer, or Files—still 100% read-only.',
+      },
+      {
+        badge: 'Faster',
+        title: 'Zero-delay Enter copy & cleanly signed macOS installer',
+        detail:
+          'Removed the artificial pause after pressing Enter so copying and dismissing feels instant, and rebuilt the macOS download with clean inside-out bundle signatures.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Calmer Voice & AI controls + clearer everyday site guides',
+        detail:
+          'Command Center now keeps daily voice settings clean up front while tucking advanced search toggles neatly out of the way, and the homepage walks through all 5 daily workflows in plain English.',
+      },
+    ],
+  },
+  {
     id: 'v0.3.2',
     version: 'v0.3.2',
     kind: 'Feature Update',
-    date: 'Latest · Clarity & Control Update',
+    date: 'Clarity & Control Update',
     headline: '15-second issue reporting, per-folder AI scope, and cross-platform polish.',
     pmStory:
       'We smoothed out everyday rough edges across Mac, Windows, and Linux and made it effortless for anyone—technical or not—to tell us when something feels off, while keeping your files strictly private.',

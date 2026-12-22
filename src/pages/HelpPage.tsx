@@ -27,8 +27,8 @@ const PLATFORM_META: Record<
     hotkey: '⌥ Space',
     pasteHotkey: '⌘ ↵',
     downloadLabel: 'Download for macOS (.dmg)',
-    downloadHref: '/downloads/Filo_0.3.2_aarch64.dmg',
-    downloadName: 'Filo_0.3.2_aarch64.dmg',
+    downloadHref: '/downloads/Filo_0.3.6_aarch64.dmg',
+    downloadName: 'Filo_0.3.6_aarch64.dmg',
     note: 'Built for Apple Silicon Macs · Reads documents & screenshots privately · Fast drag & paste anywhere',
   },
   windows: {

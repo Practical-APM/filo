@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Check, FileSpreadsheet, FileText, GripVertical, Image as ImageIcon, Mic, RotateCcw } from 'lucide-react'
+import { Check, FileSpreadsheet, FileText, FolderOpen, GripVertical, Image as ImageIcon, Mic, RotateCcw } from 'lucide-react'
 import { invokeIpc, listenIpc, startNativeDrag } from './ipcClient'
 import { platformCopy } from './types/ipc'
 import type {
@@ -168,12 +168,22 @@ export function App() {
   const lastHeightRef = useRef(68)
   const tabDownAtRef = useRef<number | null>(null)
   const voiceStateRef = useRef<'idle' | 'starting' | 'listening' | 'processing'>('idle')
+  const resultsRef = useRef<SearchResult[]>([])
+  const selectedIndexRef = useRef(0)
   const dragStartRef = useRef<{ x: number; y: number; file: SearchResult } | null>(null)
   const dragDispatchedRef = useRef(false)
 
   useEffect(() => {
     voiceStateRef.current = voiceState
   }, [voiceState])
+
+  useEffect(() => {
+    resultsRef.current = results
+  }, [results])
+
+  useEffect(() => {
+    selectedIndexRef.current = selectedIndex
+  }, [selectedIndex])
 
   useEffect(() => {
     void invokeIpc<string>('get_drag_icon_path').then(setDragIconPath)
@@ -412,25 +422,45 @@ export function App() {
     async (file: SearchResult) => {
       const batch = stagedFiles.length > 0 ? stagedFiles : [file]
       setCopiedId(file.fileId)
-      window.setTimeout(async () => {
-        try {
-          if (batch.length > 1) {
-            await invokeIpc('copy_files_to_clipboard', {
-              fileIds: batch.map((f) => f.fileId),
-            })
-          } else {
-            await invokeIpc('copy_file_to_clipboard', { fileId: batch[0].fileId })
-          }
-          setStagedFiles([])
-        } catch {
-          await invokeIpc('dismiss_overlay')
-        } finally {
-          setCopiedId(null)
+      try {
+        if (batch.length > 1) {
+          await invokeIpc('copy_files_to_clipboard', {
+            fileIds: batch.map((f) => f.fileId),
+          })
+        } else {
+          await invokeIpc('copy_file_to_clipboard', { fileId: batch[0].fileId })
         }
-      }, 150)
+        setStagedFiles([])
+      } catch {
+        await invokeIpc('dismiss_overlay')
+      } finally {
+        setCopiedId(null)
+      }
     },
     [stagedFiles],
   )
+
+  const handleCopySnippet = useCallback(async (file: SearchResult) => {
+    const raw = (file.snippet || file.filename).trim()
+    if (!raw) return
+    setCopiedId(file.fileId)
+    try {
+      await invokeIpc('copy_text_to_clipboard', { text: raw })
+      setHandoffNotice('Matched snippet copied')
+    } catch {
+      await navigator.clipboard?.writeText(raw).catch(() => {})
+    } finally {
+      setCopiedId(null)
+    }
+  }, [])
+
+  const handleRevealFile = useCallback(async (file: SearchResult) => {
+    try {
+      await invokeIpc('reveal_file_in_finder', { fileId: file.fileId })
+    } catch {
+      await invokeIpc('dismiss_overlay')
+    }
+  }, [])
 
   const handleDirectHandoff = useCallback(
     async (
@@ -537,6 +567,21 @@ export function App() {
           void invokeIpc('cancel_voice_capture').catch(() => {})
         }
         void invokeIpc('dismiss_overlay')
+      } else if (
+        e.key.toLowerCase() === 'c' &&
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        resultsRef.current[selectedIndexRef.current]
+      ) {
+        e.preventDefault()
+        void handleCopySnippet(resultsRef.current[selectedIndexRef.current])
+      } else if (
+        e.key.toLowerCase() === 'o' &&
+        (e.metaKey || e.ctrlKey) &&
+        resultsRef.current[selectedIndexRef.current]
+      ) {
+        e.preventDefault()
+        void handleRevealFile(resultsRef.current[selectedIndexRef.current])
       }
     }
 
@@ -561,7 +606,7 @@ export function App() {
       window.removeEventListener('keydown', onWindowKeyDown)
       window.removeEventListener('keyup', onWindowKeyUp)
     }
-  }, [launchNativeDragSync, startVoice, stopVoice])
+  }, [handleCopySnippet, handleRevealFile, launchNativeDragSync, startVoice, stopVoice])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Tab') {
@@ -604,6 +649,21 @@ export function App() {
     if (e.key === 'a' && (e.metaKey || e.ctrlKey) && e.shiftKey && results.length > 0) {
       e.preventDefault()
       selectAllMatched()
+      return
+    }
+    if (
+      e.key.toLowerCase() === 'c' &&
+      (e.metaKey || e.ctrlKey) &&
+      e.shiftKey &&
+      results[selectedIndex]
+    ) {
+      e.preventDefault()
+      void handleCopySnippet(results[selectedIndex])
+      return
+    }
+    if (e.key.toLowerCase() === 'o' && (e.metaKey || e.ctrlKey) && results[selectedIndex]) {
+      e.preventDefault()
+      void handleRevealFile(results[selectedIndex])
       return
     }
     const activeBatch =
@@ -841,42 +901,61 @@ export function App() {
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-1.5">
                   {(isSelected || isCopied) && (
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        if (
-                          e.metaKey ||
-                          e.ctrlKey ||
-                          (targetContext.isFileDialog &&
-                            targetContext.directHandoffEnabled &&
-                            targetContext.accessibilityGranted)
-                        ) {
-                          void handleDirectHandoff([item])
-                        } else {
-                          void handleCopyAndDismiss(item)
-                        }
-                      }}
-                      className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                        isCopied
-                          ? 'bg-[#EEF5F0] text-[#15803D]'
-                          : 'bg-[#F2EFE9] text-[#57534E] hover:text-[#141413]'
-                      }`}
-                    >
-                      {isCopied ? (
-                        <>
-                          <Check className="h-3 w-3" /> Copied
-                        </>
-                      ) : targetContext.isFileDialog &&
-                        targetContext.directHandoffEnabled &&
-                        targetContext.accessibilityGranted ? (
-                        '↵ Inject'
-                      ) : (
-                        '↩ Copy'
-                      )}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        data-testid="overlay-reveal-selected"
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                        }}
+                        onClick={() => void handleRevealFile(item)}
+                        title={`Show in folder (${pCopy.revealShortcut})`}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[#8C877E] transition-colors hover:bg-[#F2EFE9] hover:text-[#141413]"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="overlay-copy-selected"
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                        }}
+                        onClick={(e) => {
+                          if (
+                            e.metaKey ||
+                            e.ctrlKey ||
+                            (targetContext.isFileDialog &&
+                              targetContext.directHandoffEnabled &&
+                              targetContext.accessibilityGranted)
+                          ) {
+                            void handleDirectHandoff([item])
+                          } else {
+                            void handleCopyAndDismiss(item)
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                          isCopied
+                            ? 'bg-[#EEF5F0] text-[#15803D]'
+                            : 'bg-[#F2EFE9] text-[#57534E] hover:text-[#141413]'
+                        }`}
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="h-3 w-3" /> Copied
+                          </>
+                        ) : targetContext.isFileDialog &&
+                          targetContext.directHandoffEnabled &&
+                          targetContext.accessibilityGranted ? (
+                          '↵ Inject'
+                        ) : (
+                          '↩ Copy'
+                        )}
+                      </button>
+                    </>
                   )}
                   <GripVertical
                     className={`h-4 w-4 transition-opacity ${

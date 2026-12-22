@@ -28,9 +28,9 @@ test.describe('Fi/o Landing Page', () => {
     const downloadBtn = page.getByTestId('landing-download-btn')
     await expect(downloadBtn).toBeVisible()
     await expect(downloadBtn).toHaveText(/Download/)
-    await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.3.2_aarch64.dmg')
+    await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.3.6_aarch64.dmg')
 
-    const dmgResp = await request.head(`${BASE}/downloads/Filo_0.3.2_aarch64.dmg`)
+    const dmgResp = await request.head(`${BASE}/downloads/Filo_0.3.6_aarch64.dmg`)
     expect(dmgResp.status()).toBe(200)
     const dmgSize = Number(dmgResp.headers()['content-length'] ?? 0)
     expect(dmgSize).toBeGreaterThan(1_000_000)
@@ -38,7 +38,7 @@ test.describe('Fi/o Landing Page', () => {
     // Header platform dropdown: macOS .dmg, Windows Setup Kit .zip, Linux Setup Kit .zip all return 200 OK
     await page.getByTestId('header-download-dropdown').click()
     const macOption = page.getByTestId('platform-option-macos')
-    await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.3.2_aarch64.dmg')
+    await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.3.6_aarch64.dmg')
     const winOption = page.getByTestId('platform-option-windows')
     await expect(winOption).toHaveAttribute('href', '/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip')
     const linuxOption = page.getByTestId('platform-option-linux')
@@ -179,10 +179,12 @@ test.describe('Fi/o Landing Page', () => {
     // Navigate to Release Notes page & verify plain-English PM entries + live interactive prototypes
     await page.getByTestId('nav-releases').click()
     await expect(page.getByTestId('releases-page')).toBeVisible()
+    await expect(page.getByTestId('release-card-v0.3.6')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.2')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.1')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.0')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.1.0')).toBeVisible()
+    await expect(page.getByTestId('release-demo-v0.3.6')).toBeVisible()
     await expect(page.getByTestId('release-demo-v0.3.2')).toBeVisible()
     await expect(page.getByTestId('releases-page')).not.toContainText('/admin')
     await expect(page.getByTestId('releases-page')).not.toContainText('internal metrics')

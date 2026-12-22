@@ -916,6 +916,44 @@ fn copy_files_to_clipboard(
 }
 
 #[tauri::command]
+fn copy_text_to_clipboard(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    text: String,
+) -> Result<(), String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("nothing to copy".to_string());
+    }
+    macos_native::copy_text_to_pasteboard(trimmed)?;
+    let target = state.target_context.lock().ok().and_then(|g| g.clone());
+    record_drop_metric_with_action(&state, "copy", 1);
+    if let Some(window) = app.get_webview_window("overlay") {
+        macos_native::hide_overlay(&app, &window);
+    }
+    handoff::restore_target_focus(target.as_ref());
+    Ok(())
+}
+
+#[tauri::command]
+fn reveal_file_in_finder(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    file_id: String,
+) -> Result<(), String> {
+    let path =
+        resolve_file_path(&state, &file_id).ok_or_else(|| format!("unknown file id: {file_id}"))?;
+    if !filo_core::platform::verify_readable(&path) {
+        return Err(format!("file is no longer readable: {}", path.display()));
+    }
+    macos_native::reveal_in_file_manager(&path)?;
+    if let Some(window) = app.get_webview_window("overlay") {
+        macos_native::hide_overlay(&app, &window);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn handoff_files(
     app: AppHandle,
     state: State<'_, DesktopState>,
@@ -2737,6 +2775,8 @@ pub fn run() {
             finish_drag_out,
             copy_file_to_clipboard,
             copy_files_to_clipboard,
+            copy_text_to_clipboard,
+            reveal_file_in_finder,
             handoff_files,
             get_index_status,
             trigger_reindex,
@@ -2775,7 +2815,6 @@ pub fn run() {
             get_diagnostic_packet,
             submit_feedback_direct,
             sync_telemetry_now,
-            get_diagnostic_packet,
             get_mcp_clients_status,
             install_mcp_client,
             get_mcp_config_snippet,

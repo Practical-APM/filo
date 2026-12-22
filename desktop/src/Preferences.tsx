@@ -111,7 +111,8 @@ export function Preferences() {
   const [perms, setPerms] = useState<PermissionStatus | null>(null)
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([])
   const [installingMcp, setInstallingMcp] = useState<string | null>(null)
-  const [appVersion, setAppVersion] = useState('0.3.2')
+  const [appVersion, setAppVersion] = useState('0.3.6')
+  const [showAdvancedEngines, setShowAdvancedEngines] = useState(false)
 
   const [mcpSnippet, setMcpSnippet] = useState('')
   const [copiedMcp, setCopiedMcp] = useState(false)
@@ -594,6 +595,16 @@ export function Preferences() {
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[rgba(20,20,19,0.08)] bg-[#F2EFE9]/55 px-4 py-2.5 text-[11.5px] text-[#57534E]">
+              <span className="font-medium text-[#141413]">Inside search overlay:</span>
+              <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+                <span>↵ Copy</span>
+                <span>{pCopy.pasteShortcut} Paste / Fill popup</span>
+                <span>{pCopy.snippetShortcut} Copy snippet</span>
+                <span>{pCopy.revealShortcut} Show in {pCopy.fileManagerLabel}</span>
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={() =>
@@ -781,9 +792,8 @@ export function Preferences() {
               <h2 className="font-editorial text-[28px] leading-[1.1] tracking-[-0.02em]">
                 Voice &amp; Local AI
               </h2>
-                <p className="mt-1 text-[13px] text-[#57534E]">
-                Every engine stays 100% local on your {pCopy.deviceLabel}. Toggle any module
-                independently.
+              <p className="mt-1 text-[13px] text-[#57534E]">
+                Runs 100% offline on your {pCopy.deviceLabel}. Everyday voice controls up front, advanced engines below.
               </p>
             </div>
 
@@ -791,16 +801,16 @@ export function Preferences() {
               <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                 <div>
                   <div className="flex items-center gap-2 text-[13.5px] font-medium">
-                    <span>Offline Neural Voice Engine</span>
-                    <span className="font-mono text-[11px] text-[#8C877E]">~100 MB</span>
+                    <span>Offline Voice Search</span>
+                    <span className="font-mono text-[11px] text-[#8C877E]">~126 MB</span>
                     {models?.asrReady && (
                       <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] text-[#15803D]">
-                        Installed
+                        Ready offline
                       </span>
                     )}
                   </div>
                   <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                    Compact high-accuracy offline speech search without Siri or cloud uploads
+                    Fast speech search with zero cloud calls—works even when Siri is off
                   </div>
                 </div>
                 <SliderToggle
@@ -813,66 +823,9 @@ export function Preferences() {
 
               <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                 <div>
-                  <div className="flex items-center gap-2 text-[13.5px] font-medium">
-                    <span>Semantic Meaning &amp; Topic Search</span>
-                    <span className="font-mono text-[11px] text-[#8C877E]">~23 MB</span>
-                    {models?.embeddingsReady && (
-                      <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] text-[#15803D]">
-                        Installed
-                      </span>
-                    )}
-                  </div>
+                  <div className="text-[13.5px] font-medium">Microphone Input</div>
                   <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                    Conceptual ranking for plain-English queries; disable for pure keyword lookup
-                  </div>
-                </div>
-                <SliderToggle
-                  ariaLabel="Semantic Meaning Search"
-                  checked={settings.semanticEnabled}
-                  onChange={(semanticEnabled) => void saveSettings({ semanticEnabled })}
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-                <div>
-                  <div className="text-[13.5px] font-medium">
-                    Document &amp; Spreadsheet Content Reader
-                  </div>
-                  <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                    Read-only extraction for PDFs, DOCX, CSV, and Excel sheets
-                  </div>
-                </div>
-                <SliderToggle
-                  ariaLabel="Document Content Reader"
-                  checked={settings.deepDocReading}
-                  onChange={(deepDocReading) => void saveSettings({ deepDocReading })}
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-                <div>
-                  <div className="flex items-center gap-2 text-[13.5px] font-medium">
-                    <span>Image &amp; Scanned Document OCR</span>
-                    <span className="font-mono text-[11px] text-[#8C877E]">0 MB · Neural Engine</span>
-                  </div>
-                  <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                    Reads screenshots, receipts, photos, and scanned PDFs locally with zero downloads
-                  </div>
-                </div>
-                <SliderToggle
-                  ariaLabel="Image and Scanned Document OCR"
-                  checked={settings.ocrEnabled}
-                  onChange={(ocrEnabled) => void saveSettings({ ocrEnabled })}
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-                <div>
-                  <div className="text-[13.5px] font-medium">
-                    Microphone Input
-                  </div>
-                  <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                    Auto skips narrowband 16 kHz Bluetooth speakers when your built-in Mac mic is ready
+                    Skips low-clarity Bluetooth speakers when your built-in mic is ready
                   </div>
                 </div>
                 <select
@@ -894,11 +847,9 @@ export function Preferences() {
 
               <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                 <div>
-                  <div className="text-[13.5px] font-medium">
-                    Noise Cancellation
-                  </div>
+                  <div className="text-[13.5px] font-medium">Room Noise Cleanup</div>
                   <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                    Auto keeps quiet rooms crisp and only enables neural cleanup when background noise is loud
+                    Adapts automatically in quiet rooms and filters background chatter in busy spaces
                   </div>
                 </div>
                 <select
@@ -918,22 +869,6 @@ export function Preferences() {
                 </select>
               </div>
 
-              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-                <div>
-                  <div className="text-[13.5px] font-medium">
-                    Prefer macOS System Dictation (Optional)
-                  </div>
-                  <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                    Uses Apple&apos;s built-in Speech framework instead of Fi/o&apos;s neural voice engine
-                  </div>
-                </div>
-                <SliderToggle
-                  ariaLabel="Prefer Apple System Dictation"
-                  checked={settings.useSystemDictation}
-                  onChange={(useSystemDictation) => void saveSettings({ useSystemDictation })}
-                />
-              </div>
-
               {!modelsReady && (
                 <div className="px-4 py-3">
                   <button
@@ -943,6 +878,93 @@ export function Preferences() {
                   >
                     <Download className="h-3.5 w-3.5" /> Download Missing Resources
                   </button>
+                </div>
+              )}
+            </div>
+
+            <div className="overflow-hidden rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white">
+              <button
+                type="button"
+                data-testid="cc-toggle-advanced-engines"
+                onClick={() => setShowAdvancedEngines((prev) => !prev)}
+                className="flex w-full items-center justify-between px-4 py-3 text-left text-[13px] font-medium text-[#57534E] hover:bg-[#FAF8F5] hover:text-[#141413]"
+              >
+                <span>Advanced local search &amp; OCR engines</span>
+                <span className="font-mono text-[11px] text-[#8C877E]">
+                  {showAdvancedEngines ? 'Hide ▴' : 'Show 4 toggles ▾'}
+                </span>
+              </button>
+
+              {showAdvancedEngines && (
+                <div className="divide-y divide-[rgba(20,20,19,0.06)] border-t border-[rgba(20,20,19,0.06)]">
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                        <span>Semantic Meaning &amp; Topic Search</span>
+                        <span className="font-mono text-[11px] text-[#8C877E]">~23 MB</span>
+                        {models?.embeddingsReady && (
+                          <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] text-[#15803D]">
+                            Installed
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                        Matches plain-English descriptions; turn off for pure keyword &amp; cell lookup
+                      </div>
+                    </div>
+                    <SliderToggle
+                      ariaLabel="Semantic Meaning Search"
+                      checked={settings.semanticEnabled}
+                      onChange={(semanticEnabled) => void saveSettings({ semanticEnabled })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="text-[13.5px] font-medium">Document &amp; Spreadsheet Reader</div>
+                      <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                        Read-only indexing for PDF, DOCX, CSV, and Excel sheets
+                      </div>
+                    </div>
+                    <SliderToggle
+                      ariaLabel="Document Content Reader"
+                      checked={settings.deepDocReading}
+                      onChange={(deepDocReading) => void saveSettings({ deepDocReading })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                        <span>Image &amp; Scanned Document OCR</span>
+                        <span className="font-mono text-[11px] text-[#8C877E]">0 MB · Native</span>
+                      </div>
+                      <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                        Reads printed text inside screenshots, receipts, and scanned PDFs offline
+                      </div>
+                    </div>
+                    <SliderToggle
+                      ariaLabel="Image and Scanned Document OCR"
+                      checked={settings.ocrEnabled}
+                      onChange={(ocrEnabled) => void saveSettings({ ocrEnabled })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="text-[13.5px] font-medium">
+                        Prefer {pCopy.osLabel} System Dictation
+                      </div>
+                      <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                        Optional OS speech fallback instead of Fi/o&apos;s built-in offline engine
+                      </div>
+                    </div>
+                    <SliderToggle
+                      ariaLabel="Prefer Apple System Dictation"
+                      checked={settings.useSystemDictation}
+                      onChange={(useSystemDictation) => void saveSettings({ useSystemDictation })}
+                    />
+                  </div>
                 </div>
               )}
             </div>

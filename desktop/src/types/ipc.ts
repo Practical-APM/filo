@@ -206,6 +206,9 @@ export function platformCopy(os?: DesktopPlatform) {
       defaultSearchHotkey: 'Alt+Space',
       defaultVoiceHotkey: 'Alt+Shift+Space',
       pasteShortcut: 'Ctrl+↵',
+      revealShortcut: 'Ctrl+O',
+      snippetShortcut: 'Ctrl+Shift+C',
+      fileManagerLabel: 'Explorer',
       systemDefaultMic: 'Windows System Default',
     }
   }
@@ -217,6 +220,9 @@ export function platformCopy(os?: DesktopPlatform) {
       defaultSearchHotkey: 'Alt+Space',
       defaultVoiceHotkey: 'Alt+Shift+Space',
       pasteShortcut: 'Ctrl+↵',
+      revealShortcut: 'Ctrl+O',
+      snippetShortcut: 'Ctrl+Shift+C',
+      fileManagerLabel: 'Files',
       systemDefaultMic: 'System Default Mic',
     }
   }
@@ -227,6 +233,9 @@ export function platformCopy(os?: DesktopPlatform) {
     defaultSearchHotkey: 'Option+Space',
     defaultVoiceHotkey: 'Option+Shift+Space',
     pasteShortcut: '⌘↵',
+    revealShortcut: '⌘O',
+    snippetShortcut: '⌘⇧C',
+    fileManagerLabel: 'Finder',
     systemDefaultMic: 'macOS System Default',
   }
 }

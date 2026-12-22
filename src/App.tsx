@@ -92,7 +92,7 @@ export function App() {
           <div className="mt-7 flex flex-col items-center gap-3 sm:mt-8">
             <a
               href={DMG_DOWNLOAD_PATH}
-              download="Filo_0.3.2_aarch64.dmg"
+              download="Filo_0.3.6_aarch64.dmg"
               data-testid="landing-download-btn"
               className="inline-flex w-full max-w-[260px] items-center justify-center gap-2 rounded-full bg-[#1D4ED8] px-7 py-3 text-[15px] font-medium text-white shadow-[0_12px_28px_rgba(29,78,216,0.26)] transition hover:bg-[#1E40AF] sm:w-auto"
             >
@@ -170,7 +170,7 @@ export function App() {
             </button>
             <a
               href={DMG_DOWNLOAD_PATH}
-              download="Filo_0.3.2_aarch64.dmg"
+              download="Filo_0.3.6_aarch64.dmg"
               className="font-medium text-[#1D4ED8] hover:underline"
             >
               Download

@@ -141,6 +141,9 @@ async function installFiloBridge(page: Page) {
           }
           case 'copy_files_to_clipboard':
             return null
+          case 'copy_text_to_clipboard':
+          case 'reveal_file_in_finder':
+            return null
           case 'handoff_files': {
             const ids = Array.isArray(args?.fileIds) ? (args?.fileIds as string[]) : []
             return {
@@ -407,6 +410,20 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     expect(drags.length).toBe(1)
     expect(drags[0].icon).toContain('drag-icon-32.png')
 
+    // v0.3.6 quick in-place actions: Reveal in Finder button & Cmd+Shift+C copy snippet
+    await expect(page.getByTestId('overlay-reveal-selected')).toBeVisible()
+    await page.getByTestId('overlay-reveal-selected').click()
+    await page.keyboard.press('Meta+Shift+KeyC')
+    const quickCalls = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __FILO_TEST_STATE__: { calls: Array<{ cmd: string }> }
+        }
+      ).__FILO_TEST_STATE__.calls.map((c) => c.cmd),
+    )
+    expect(quickCalls).toContain('reveal_file_in_finder')
+    expect(quickCalls).toContain('copy_text_to_clipboard')
+
     // Unrelated query surfaces clear "No results found" empty state
     await input.fill('zzz_no_such_file_xyz')
     await expect(page.getByTestId('overlay-no-results')).toContainText('No results found')
@@ -538,6 +555,12 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await expect(page.getByText('/Users/sakar/Downloads')).toBeVisible()
     await page.getByTestId('cc-add-folder').click()
     await expect(page.getByText('/Users/sakar/Projects')).toBeVisible()
+
+    // Voice & AI tab: streamlined main card with collapsible advanced local engines
+    await page.getByTestId('cc-tab-voice').click()
+    await expect(page.getByTestId('cc-toggle-advanced-engines')).toBeVisible()
+    await page.getByTestId('cc-toggle-advanced-engines').click()
+    await expect(page.getByLabel('Image and Scanned Document OCR')).toBeVisible()
 
     // MCP tab: 1-click Add to Claude, folder scope toggle & live Test Connection
     await page.getByTestId('cc-tab-mcp').click()
