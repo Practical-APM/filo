@@ -71,7 +71,7 @@ jobs:
       - run: cd desktop && pnpm tauri build --bundles nsis,msi --config src-tauri/tauri.ci.conf.json
 
   rust-and-desktop-linux:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux Tauri & Audio system dependencies

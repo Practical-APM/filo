@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -18,6 +18,7 @@ pub struct PermissionStatus {
 mod macos_panel {
     use super::*;
     use objc2_app_kit::NSColor;
+    use std::sync::atomic::Ordering;
     use tauri_nspanel::{
         objc2_app_kit::{NSWindowCollectionBehavior, NSWindowStyleMask},
         tauri_panel, ManagerExt, PanelLevel, WebviewWindowExt,
