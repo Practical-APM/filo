@@ -179,7 +179,7 @@ impl Database {
     }
 
     fn init(conn: Connection) -> Result<Self> {
-        conn.busy_timeout(std::time::Duration::from_millis(2_000))?;
+        conn.busy_timeout(std::time::Duration::from_millis(5_000))?;
         conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;

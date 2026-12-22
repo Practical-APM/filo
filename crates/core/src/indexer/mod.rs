@@ -279,13 +279,17 @@ impl IndexerHandle {
         let (tx, rx) = mpsc::channel::<IndexCommand>();
         let (embed_wake_tx, embed_wake_rx) = mpsc::channel::<()>();
 
-        if let Ok(db) = Database::open(&db_path) {
-            if let Ok((count, latest)) = db.stats() {
-                if let Ok(mut guard) = status.lock() {
-                    guard.total_files = count;
-                    guard.indexed_files = count;
-                    guard.last_updated = latest;
-                }
+        let mut db = Database::open(&db_path)?;
+        if let Ok((count, latest)) = db.stats() {
+            if let Ok(mut guard) = status.lock() {
+                guard.total_files = count;
+                guard.indexed_files = count;
+                guard.last_updated = latest;
+            }
+        }
+        if options.initial_scan {
+            if let Ok(mut guard) = status.lock() {
+                guard.is_indexing = true;
             }
         }
 
@@ -302,7 +306,21 @@ impl IndexerHandle {
         )
         .ok();
 
+        let worker_status = Arc::clone(&status);
+        let worker_stop = Arc::clone(&stop_flag);
+        let worker_deep = Arc::clone(&deep_parse);
+        let worker_ocr = Arc::clone(&ocr_enabled);
+        let worker_embed_tx = embed_wake_tx.clone();
+        let initial_roots = if options.initial_scan {
+            roots.clone()
+        } else {
+            Vec::new()
+        };
+
+        // Queue initial FullScan before spawning or attaching FS watches so filesystem events
+        // can never arrive ahead of or preempt the initial walk.
         if options.initial_scan {
+            let _ = tx.send(IndexCommand::FullScan);
             if let Some(ref mut w) = watcher {
                 for root in &roots {
                     if root.exists() {
@@ -312,23 +330,9 @@ impl IndexerHandle {
             }
         }
 
-        let worker_status = Arc::clone(&status);
-        let worker_stop = Arc::clone(&stop_flag);
-        let worker_deep = Arc::clone(&deep_parse);
-        let worker_ocr = Arc::clone(&ocr_enabled);
-        let worker_db_path = db_path.clone();
-        let worker_embed_tx = embed_wake_tx.clone();
-        let initial_roots = if options.initial_scan {
-            roots
-        } else {
-            Vec::new()
-        };
         let worker = thread::Builder::new()
             .name("filo-indexer".to_string())
             .spawn(move || {
-                let Ok(mut db) = Database::open(&worker_db_path) else {
-                    return;
-                };
                 run_worker_loop(
                     &mut db,
                     initial_roots,
@@ -360,10 +364,6 @@ impl IndexerHandle {
                 })
                 .ok()
         });
-
-        if options.initial_scan {
-            let _ = tx.send(IndexCommand::FullScan);
-        }
 
         Ok(Self {
             tx,
@@ -551,11 +551,18 @@ fn run_worker_loop(
     on_status: Option<&(dyn Fn(IndexStatus) + Send + Sync)>,
     embed_wake_tx: &mpsc::Sender<()>,
 ) {
-    let _ = db.cleanup_legacy_bloat();
+    if db.stats().map(|(c, _)| c > 0).unwrap_or(false) {
+        let _ = db.cleanup_legacy_bloat();
+    }
 
+    let mut pending_cmd: Option<IndexCommand> = None;
     while !stop_flag.load(Ordering::Relaxed) {
-        let Ok(cmd) = rx.recv() else {
-            break;
+        let cmd = match pending_cmd.take() {
+            Some(c) => c,
+            None => match rx.recv() {
+                Ok(c) => c,
+                Err(_) => break,
+            },
         };
 
         match cmd {
@@ -608,7 +615,10 @@ fn run_worker_loop(
                 {
                     match more {
                         IndexCommand::ProcessPaths(paths) => batch.extend(paths),
-                        IndexCommand::FullScan | IndexCommand::UpdateRoots(_) => break,
+                        IndexCommand::FullScan | IndexCommand::UpdateRoots(_) => {
+                            pending_cmd = Some(more);
+                            break;
+                        }
                         IndexCommand::Shutdown => return,
                     }
                 }
@@ -722,7 +732,9 @@ fn run_full_scan(
             return;
         }
         let metas: Vec<FileMetadata> = chunk.iter().map(|(_, m)| m.clone()).collect();
-        let _ = db.upsert_filename_batch(&metas);
+        if let Err(err) = db.upsert_filename_batch(&metas) {
+            eprintln!("[filo-indexer] upsert_filename_batch failed: {err}");
+        }
     }
 
     let _ = db.prune_missing_local_files_protected(&live_uris, &protected_prefixes, roots);
@@ -778,7 +790,24 @@ fn run_stage2_embedding_loop(
     stop_flag: &Arc<AtomicBool>,
     semantic_enabled: &Arc<AtomicBool>,
 ) {
-    let Ok(db) = Database::open(db_path) else {
+    let mut db_opt = None;
+    for _ in 0..3 {
+        if stop_flag.load(Ordering::Relaxed) {
+            return;
+        }
+        match Database::open(db_path) {
+            Ok(conn) => {
+                db_opt = Some(conn);
+                break;
+            }
+            Err(_) => thread::sleep(Duration::from_millis(150)),
+        }
+    }
+    let Some(db) = db_opt else {
+        eprintln!(
+            "[filo-embedder] failed to open database at {}",
+            db_path.display()
+        );
         return;
     };
 
@@ -1043,5 +1072,46 @@ mod tests {
 
         let scoped_empty = resolve_watch_roots_scoped(false, false, &[]);
         assert!(scoped_empty.is_empty());
+    }
+
+    #[test]
+    fn process_paths_does_not_drop_queued_full_scan() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let existing = dir.path().join("queued_report.md");
+        std::fs::write(&existing, "Quarterly verification note 9182").unwrap();
+        let db_dir = tempfile::tempdir().expect("db tempdir");
+        let db_path = db_dir.path().join("coalesce_filo.db");
+
+        let db = Database::open(&db_path).expect("open db");
+        let mut db = db;
+        let (tx, rx) = mpsc::channel::<IndexCommand>();
+        let (embed_tx, _embed_rx) = mpsc::channel::<()>();
+        let status = Arc::new(Mutex::new(IndexStatus::default()));
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let deep_parse = Arc::new(AtomicBool::new(true));
+        let ocr_enabled = Arc::new(AtomicBool::new(false));
+
+        // Simulate filesystem event arriving right before FullScan in the same coalesce window.
+        tx.send(IndexCommand::ProcessPaths(vec![dir.path().to_path_buf()]))
+            .unwrap();
+        tx.send(IndexCommand::FullScan).unwrap();
+        tx.send(IndexCommand::Shutdown).unwrap();
+
+        run_worker_loop(
+            &mut db,
+            vec![dir.path().to_path_buf()],
+            None,
+            None,
+            rx,
+            &status,
+            &stop_flag,
+            &deep_parse,
+            &ocr_enabled,
+            None,
+            &embed_tx,
+        );
+
+        let (count, _) = db.stats().expect("stats");
+        assert_eq!(count, 1, "FullScan queued after ProcessPaths must execute");
     }
 }

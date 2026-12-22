@@ -159,6 +159,14 @@ fn strict_engine_performance_suite() {
         tabular_row_count,
         json_unembedded
     );
+    let actual_indexed = db.stats().map(|(c, _)| c).unwrap_or(0);
+    assert!(
+        actual_indexed >= 322 && final_st.indexed_files >= 322,
+        "expected >= 322 indexed files at {}, got status={} db_rows={actual_indexed} is_indexing={}",
+        watch_dir.display(),
+        final_st.indexed_files,
+        final_st.is_indexing
+    );
     assert_eq!(
         tabular_row_count, 0,
         "tabular_cells must stay empty (no bloat)"
