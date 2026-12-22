@@ -417,10 +417,10 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     )
     expect(handoffCall?.args?.mode).toBe('dialog_inject')
 
-    // Clear query for voice error check
+    // Clear query for voice error check & Escape cancel check
     await input.fill('document')
 
-    // Voice error surfaces Retry button instead of silent disappearance.
+    // Voice error surfaces Retry button, retry enters Listening, and Escape cleanly cancels capture.
     await page.getByTestId('overlay-mic-button').click()
     await page.evaluate(() => {
       ;(window as unknown as { __FILO_TEST_STATE__: { emit: (e: string, p: unknown) => void } }).__FILO_TEST_STATE__.emit('voice:error', {
@@ -430,6 +430,15 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await expect(page.getByTestId('overlay-voice-retry')).toBeVisible()
     await page.getByTestId('overlay-voice-retry').click()
     await expect(page.getByText(/Listening/)).toBeVisible()
+    await page.keyboard.press('Escape')
+    const cancelCall = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __FILO_TEST_STATE__: { calls: Array<{ cmd: string }> }
+        }
+      ).__FILO_TEST_STATE__.calls.some((c) => c.cmd === 'cancel_voice_capture'),
+    )
+    expect(cancelCall).toBe(true)
   })
 
   test('onboarding wizard handles zero-wall 2-step setup with direct toggles and completion', async ({
@@ -447,10 +456,13 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await page.getByTestId('toggle-mic-permission').check()
     await expect(page.getByText('Allowed', { exact: true })).toBeVisible()
 
-    // Toggle semantic search off in Step 1, then advance to Step 2 and complete.
+    // Toggle semantic search off in Step 1, then advance to Step 2 and verify click-to-listen stays active.
     await page.getByTestId('toggle-semantic-enabled').uncheck()
     await page.getByTestId('onboarding-next').click()
-    await expect(page.getByTestId('onboarding-test-mic')).toBeVisible()
+    const testMic = page.getByTestId('onboarding-test-mic')
+    await expect(testMic).toBeVisible()
+    await testMic.click()
+    await expect(testMic).toContainText('Stop')
     await page.getByTestId('onboarding-finish').click()
 
     const called = await page.evaluate(() =>

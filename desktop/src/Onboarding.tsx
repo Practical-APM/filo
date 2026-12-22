@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   Check,
@@ -44,6 +44,7 @@ export function Onboarding() {
   const [voicePhase, setVoicePhase] = useState<'idle' | 'listening' | 'processing'>('idle')
   const [liveTranscript, setLiveTranscript] = useState('')
   const [voiceError, setVoiceError] = useState<string | null>(null)
+  const micDownAtRef = useRef<number | null>(null)
 
   useEffect(() => {
     const refresh = () => {
@@ -493,12 +494,24 @@ export function Onboarding() {
                 <button
                   type="button"
                   data-testid="onboarding-test-mic"
-                  onMouseDown={() => void toggleVoiceTest(false)}
-                  onMouseUp={() => {
-                    if (voicePhase === 'listening') void toggleVoiceTest(false)
+                  onMouseDown={() => {
+                    if (voicePhase === 'processing') return
+                    if (voicePhase === 'listening') {
+                      micDownAtRef.current = null
+                      void toggleVoiceTest(false)
+                      return
+                    }
+                    micDownAtRef.current = performance.now()
+                    void toggleVoiceTest(true)
                   }}
-                  onClick={() => {
-                    if (voicePhase === 'idle') void toggleVoiceTest(true)
+                  onMouseUp={() => {
+                    if (micDownAtRef.current === null) return
+                    const heldMs = performance.now() - micDownAtRef.current
+                    micDownAtRef.current = null
+                    // Held >= 350ms behaves as push-to-talk; quick clicks leave auto-stop active.
+                    if (heldMs >= 350 && voicePhase === 'listening') {
+                      void toggleVoiceTest(false)
+                    }
                   }}
                   className={`flex h-9 shrink-0 items-center gap-2 rounded-full border px-3.5 text-[12.5px] font-medium transition ${
                     voicePhase === 'listening'

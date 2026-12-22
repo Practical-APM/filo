@@ -31,7 +31,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'FILO_HEALTH') {
     getBridgeConfig()
       .then(({ port }) => fetch(`http://127.0.0.1:${port}/health`))
-      .then((r) => r.json())
+      .then(async (r) => {
+        if (!r.ok) {
+          throw new Error(`HTTP ${r.status}`)
+        }
+        return r.json()
+      })
       .then((body) => sendResponse({ ok: true, body }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }))
     return true
@@ -50,10 +55,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           sendResponse({ ok: false, error: 'No active browser tab found.' })
           return
         }
-        const injected = await chrome.tabs.sendMessage(tab.id, {
-          type: 'FILO_INJECT_FILES',
-          files: batch.files,
-        })
+        let injected
+        try {
+          injected = await chrome.tabs.sendMessage(tab.id, {
+            type: 'FILO_INJECT_FILES',
+            files: batch.files,
+          })
+        } catch {
+          // If the tab was open before installing the extension, inject content.js on-demand.
+          await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            files: ['content.js'],
+          })
+          injected = await chrome.tabs.sendMessage(tab.id, {
+            type: 'FILO_INJECT_FILES',
+            files: batch.files,
+          })
+        }
         if (injected?.ok) {
           await consumeHandoff()
         }

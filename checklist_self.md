@@ -86,14 +86,14 @@ Instead of asking users to turn on Chrome Developer Mode for `extensions/chrome-
 
 **Yes — you can and should publish & list Fi/o MCP across the ecosystem** so Claude, Cursor, Windsurf, LangGraph, CrewAI, and Antigravity users discover it cleanly:
 
-1. **Publish the Thin Client Packages First (`sdk/filo-mcp-ts` & `sdk/filo-mcp-py`)**
+1. **Publish the Thin Client Packages First (`packages/filo-mcp-ts` & `packages/filo-mcp-py`)**
    - Create/verify npm org `@filo` and publish:
      ```bash
-     cd sdk/filo-mcp-ts && npm publish --access public
+     cd packages/filo-mcp-ts && npm publish --access public
      ```
    - Create PyPI account (`pypi.org`) and publish:
      ```bash
-     cd sdk/filo-mcp-py && python3 -m build && twine upload dist/*
+     cd packages/filo-mcp-py && python3 -m build && twine upload dist/*
      ```
 2. **Publish to the Official MCP Registry (`registry.modelcontextprotocol.io`) — #1 Source of Truth**
    - Install the official [`mcp-publisher`](https://github.com/modelcontextprotocol/registry) CLI.

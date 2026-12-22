@@ -761,6 +761,12 @@ async fn stop_voice_capture(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn cancel_voice_capture(app: AppHandle) -> Result<(), String> {
+    abort_active_voice(&app);
+    Ok(())
+}
+
+#[tauri::command]
 fn list_audio_input_devices() -> Vec<AudioInputDeviceInfo> {
     list_core_audio_devices()
 }
@@ -1287,8 +1293,13 @@ fn update_settings(
         let gs = app.global_shortcut();
         let old_accel = to_accelerator(&prev.hotkey);
         let _ = gs.unregister(old_accel.as_str());
-        gs.register(search_accel.as_str())
-            .map_err(|e| format!("Failed to register search hotkey '{}': {e}", next.hotkey))?;
+        if let Err(e) = gs.register(search_accel.as_str()) {
+            let _ = gs.register(old_accel.as_str());
+            return Err(format!(
+                "Failed to register search hotkey '{}': {e}",
+                next.hotkey
+            ));
+        }
         if let Ok(mut guard) = state.search_shortcut.lock() {
             *guard = search_sc;
         }
@@ -1303,12 +1314,13 @@ fn update_settings(
         let gs = app.global_shortcut();
         let old_voice = to_accelerator(&prev.voice_hotkey);
         let _ = gs.unregister(old_voice.as_str());
-        gs.register(voice_accel.as_str()).map_err(|e| {
-            format!(
+        if let Err(e) = gs.register(voice_accel.as_str()) {
+            let _ = gs.register(old_voice.as_str());
+            return Err(format!(
                 "Failed to register voice hotkey '{}': {e}",
                 next.voice_hotkey
-            )
-        })?;
+            ));
+        }
         if let Ok(mut guard) = state.voice_shortcut.lock() {
             *guard = voice_sc;
         }
@@ -1350,7 +1362,12 @@ fn update_settings(
 
     if prev.mcp_localhost_enabled != next.mcp_localhost_enabled
         || prev.mcp_allowed_folders != next.mcp_allowed_folders
+        || prev.mcp_localhost_port != next.mcp_localhost_port
     {
+        let port_changed = prev.mcp_localhost_port != next.mcp_localhost_port;
+        if port_changed && next.mcp_localhost_enabled {
+            apply_mcp_listener(&app, false, prev.mcp_localhost_port)?;
+        }
         apply_mcp_listener(&app, next.mcp_localhost_enabled, next.mcp_localhost_port)?;
         if let Ok(listener_guard) = state.mcp_listener.lock() {
             if let Some(ref handle) = *listener_guard {
@@ -2470,6 +2487,7 @@ pub fn run() {
             set_dragging,
             start_voice_capture,
             stop_voice_capture,
+            cancel_voice_capture,
             list_audio_input_devices,
             start_drag_out,
             finish_drag_out,
@@ -2524,7 +2542,15 @@ pub fn run() {
         .run(|app, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
-                toggle_overlay(app);
+                let onboarding_pending = app
+                    .try_state::<DesktopState>()
+                    .and_then(|st| st.settings.lock().ok().map(|s| s.needs_onboarding()))
+                    .unwrap_or(false);
+                if onboarding_pending {
+                    open_window_by_label(app, "onboarding");
+                } else {
+                    toggle_overlay(app);
+                }
             }
             let _ = (app, event);
         });

@@ -408,12 +408,7 @@ export function App() {
 
   const handleCopyAndDismiss = useCallback(
     async (file: SearchResult) => {
-      const batch =
-        stagedFiles.length > 0
-          ? stagedFiles.some((f) => f.fileId === file.fileId)
-            ? stagedFiles
-            : [...stagedFiles, file]
-          : [file]
+      const batch = stagedFiles.length > 0 ? stagedFiles : [file]
       setCopiedId(file.fileId)
       window.setTimeout(async () => {
         try {
@@ -535,8 +530,9 @@ export function App() {
         }
       } else if (e.key === 'Escape') {
         e.preventDefault()
-        if (voiceStateRef.current === 'listening') {
-          void stopVoice()
+        if (voiceStateRef.current === 'listening' || voiceStateRef.current === 'starting') {
+          setVoiceState('idle')
+          void invokeIpc('cancel_voice_capture').catch(() => {})
         }
         void invokeIpc('dismiss_overlay')
       }
@@ -580,8 +576,9 @@ export function App() {
     }
     if (e.key === 'Escape') {
       e.preventDefault()
-      if (voiceStateRef.current === 'listening') {
-        void stopVoice()
+      if (voiceStateRef.current === 'listening' || voiceStateRef.current === 'starting') {
+        setVoiceState('idle')
+        void invokeIpc('cancel_voice_capture').catch(() => {})
       }
       void invokeIpc('dismiss_overlay')
       return
@@ -609,9 +606,7 @@ export function App() {
     }
     const activeBatch =
       stagedFiles.length > 0
-        ? results[selectedIndex] && !stagedFiles.some((f) => f.fileId === results[selectedIndex].fileId)
-          ? [...stagedFiles, results[selectedIndex]]
-          : stagedFiles
+        ? stagedFiles
         : results[selectedIndex]
           ? [results[selectedIndex]]
           : []

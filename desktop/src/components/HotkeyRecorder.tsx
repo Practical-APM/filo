@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invokeIpc } from '../ipcClient'
 import { formatShortcutDisplay } from '../types/ipc'
 
@@ -27,12 +27,19 @@ function normalizeKeyToken(e: KeyboardEvent): string | null {
 export function HotkeyRecorder({ label, hint, value, onChange, testId }: HotkeyRecorderProps) {
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const onChangeRef = useRef(onChange)
+  const submittedRef = useRef(false)
+
+  useEffect(() => {
+    onChangeRef.current = onChange
+  }, [onChange])
 
   // Listen at `window` capture phase & suspend global OS shortcuts so macOS WKWebView captures
   // any modifier + key combo cleanly (even when <button> does not hold focus in Safari).
   useEffect(() => {
     if (!recording) return
 
+    submittedRef.current = false
     void invokeIpc('suspend_hotkeys').catch(() => {})
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -59,17 +66,20 @@ export function HotkeyRecorder({ label, hint, value, onChange, testId }: HotkeyR
         return
       }
 
+      submittedRef.current = true
       setError(null)
       setRecording(false)
-      onChange([...mods, key].join('+'))
+      onChangeRef.current([...mods, key].join('+'))
     }
 
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
-      void invokeIpc('resume_hotkeys').catch(() => {})
+      if (!submittedRef.current) {
+        void invokeIpc('resume_hotkeys').catch(() => {})
+      }
     }
-  }, [recording, onChange])
+  }, [recording])
 
   return (
     <div className="flex flex-col gap-1">

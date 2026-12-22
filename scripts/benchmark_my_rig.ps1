@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 
 # Fi/o Public Reproducible Performance Benchmark Runner (Windows PowerShell)
 # Generates JSON, CSV, and Markdown reports (`filo-rig-benchmark.{json,csv,md}`)

@@ -48,7 +48,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   try {
     const dt = new DataTransfer()
     for (const item of msg.files) {
+      if (typeof item?.base64 !== 'string' || !item.base64) continue
       dt.items.add(decodeBase64ToFile(item))
+    }
+    if (dt.files.length === 0) {
+      sendResponse({ ok: false, error: 'Selected files exceeded 25 MB browser transfer limit or could not be read.' })
+      return true
     }
 
     const input = findVisibleFileInput()

@@ -933,7 +933,7 @@ export function Preferences() {
                 <div>
                   <div className="text-[14px] font-medium">Automatic Releases</div>
                   <div className="text-[12.5px] text-[#8C877E]">
-                    Signed macOS app updates fetched cleanly in-app
+                    Signed app updates fetched cleanly in-app
                   </div>
                 </div>
                 <button
