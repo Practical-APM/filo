@@ -14,37 +14,42 @@ const WORKFLOW_CASES: WorkflowCaseSpec[] = [
   {
     id: 'gmail',
     contextLabel: 'Emails',
-    headline: 'Attach files right inside your draft.',
-    followUp: 'Skip digging through folders while writing an email. Search and drop your file straight in.',
-    shortcutNote: 'Press ⌥ Space · Drop or ⌘↵ to attach',
+    headline: 'Attach any file without leaving your draft.',
+    followUp:
+      'Stop digging through Downloads while someone waits on your reply. Just ask for your contract and paste or drag it right into your email.',
+    shortcutNote: 'Press ⌥ Space · Paste with ⌘↵ or drag right in',
   },
   {
     id: 'excel',
     contextLabel: 'Team Chats',
-    headline: 'Find one line inside any busy sheet.',
-    followUp: 'Just ask out loud for an invoice number or the last sheet you edited—even in a noisy room.',
-    shortcutNote: 'Say it naturally · Works offline in noisy rooms',
+    headline: 'Pull one invoice out of a giant spreadsheet.',
+    followUp:
+      'Say “the last Excel file I edited” or speak an invoice number out loud. Even with noise in the room, Fi/o pulls the sheet up so you can drop it straight into Slack.',
+    shortcutNote: 'Press ⌥⇧ Space · Understands speech cleanly offline',
   },
   {
     id: 'ocr',
     contextLabel: 'Receipts & Forms',
-    headline: 'Grab receipts and scanned PDFs fast.',
-    followUp: 'Search the words inside photos or scans, pick a few files at once, and drop them right in.',
-    shortcutNote: 'Pick across folders · Works on photos & scans',
+    headline: 'Find text inside receipts and fill forms in one go.',
+    followUp:
+      'Snap a photo or scan a PDF without naming it carefully. Fi/o reads the words inside the page so you can grab everything you need and drop it into an upload box together.',
+    shortcutNote: 'Works on receipts & scans · Drop multiple files together',
   },
   {
     id: 'dialog',
     contextLabel: 'File Popups',
-    headline: 'Skip the clunky file picker popup.',
-    followUp: 'When an app asks you to browse folders, ask Filo instead and fill the popup in one click.',
-    shortcutNote: 'Ask by date or name · Works over Open popups',
+    headline: 'Skip browsing folders when a file popup opens.',
+    followUp:
+      'When an app opens that tiny “Choose file” window, ask Fi/o naturally for “last Tuesday’s invoice” and send the exact file straight into it.',
+    shortcutNote: 'Understands natural dates · Fills open file popups',
   },
   {
     id: 'mcp',
     contextLabel: 'AI Tools',
-    headline: 'Give your AI safe local context.',
-    followUp: 'Let tools like Claude or Cursor read the exact local files you choose—nothing goes to the cloud.',
-    shortcutNote: 'Only folders you pick · 100% private',
+    headline: 'Let your AI assistant read only the files you pick.',
+    followUp:
+      'Point tools like Claude or Cursor to a specific folder—never your whole computer—so they pull the exact spreadsheet row or contract without uploading a thing.',
+    shortcutNote: 'Only the folders you approve · Nothing leaves your Mac',
   },
 ]
 

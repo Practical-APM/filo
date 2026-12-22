@@ -58,11 +58,11 @@ test.describe('Fi/o Landing Page', () => {
     await expect(page.getByTestId('macos-dock-bar').first()).toBeVisible()
 
     const cases = [
-      { id: 'gmail', headline: 'Attach files right inside your draft.' },
-      { id: 'excel', headline: 'Find one line inside any busy sheet.' },
-      { id: 'ocr', headline: 'Grab receipts and scanned PDFs fast.' },
-      { id: 'dialog', headline: 'Skip the clunky file picker popup.' },
-      { id: 'mcp', headline: 'Give your AI safe local context.' },
+      { id: 'gmail', headline: 'Attach any file without leaving your draft.' },
+      { id: 'excel', headline: 'Pull one invoice out of a giant spreadsheet.' },
+      { id: 'ocr', headline: 'Find text inside receipts and fill forms in one go.' },
+      { id: 'dialog', headline: 'Skip browsing folders when a file popup opens.' },
+      { id: 'mcp', headline: 'Let your AI assistant read only the files you pick.' },
     ]
     for (const item of cases) {
       await page.getByTestId(`video-tab-${item.id}`).click()
