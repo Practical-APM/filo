@@ -1,7 +1,4 @@
 {
-  "app": {
-    "macOSPrivateApi": false
-  },
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],

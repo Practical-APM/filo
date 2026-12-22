@@ -12,8 +12,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::macos_native::{copy_files_to_pasteboard, open_privacy_settings};
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetAppContext {
@@ -190,6 +188,7 @@ pub fn resolve_dialog_injection_target(paths: &[PathBuf]) -> Result<DialogInject
 #[cfg(target_os = "macos")]
 mod macos_handoff {
     use super::*;
+    use crate::macos_native::{copy_files_to_pasteboard, open_privacy_settings};
     use std::ffi::c_void;
     use std::thread;
 
@@ -674,6 +673,7 @@ mod windows_handoff {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod linux_handoff {
     use super::*;
+    use crate::macos_native::copy_files_to_pasteboard;
     use std::process::Command;
 
     pub fn has_accessibility_permission() -> bool {

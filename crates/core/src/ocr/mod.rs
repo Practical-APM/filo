@@ -159,11 +159,11 @@ pub fn recognize_image_bytes(bytes: &[u8]) -> Result<String> {
         let writer = DataWriter::CreateDataWriter(&stream)?;
         let ibuf = CryptographicBuffer::CreateFromByteArray(bytes)?;
         writer.WriteBuffer(&ibuf)?;
-        writer.StoreAsync()?.get()?;
-        writer.FlushAsync()?.get()?;
+        writer.StoreAsync()?.join()?;
+        writer.FlushAsync()?.join()?;
         stream.Seek(0)?;
 
-        let decoder = BitmapDecoder::CreateAsync(&stream)?.get()?;
+        let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
         let bitmap = decoder
             .GetSoftwareBitmapTransformedAsync(
                 BitmapPixelFormat::Bgra8,
@@ -172,10 +172,10 @@ pub fn recognize_image_bytes(bytes: &[u8]) -> Result<String> {
                 windows::Graphics::Imaging::ExifOrientationMode::RespectExifOrientation,
                 windows::Graphics::Imaging::ColorManagementMode::ColorManageToSRgb,
             )?
-            .get()?;
+            .join()?;
 
         let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
-        let result = engine.RecognizeAsync(&bitmap)?.get()?;
+        let result = engine.RecognizeAsync(&bitmap)?.join()?;
         Ok(result.Text()?.to_string())
     };
 
