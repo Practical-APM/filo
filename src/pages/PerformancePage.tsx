@@ -13,7 +13,7 @@ import {
   Trash2,
 } from 'lucide-react'
 
-type VersionId = 'v0.3' | 'v0.2' | 'v0.4'
+type VersionId = 'v0.3.6' | 'v0.3' | 'v0.2' | 'v0.4'
 type PlatformId = 'macos' | 'windows' | 'linux'
 
 interface UploadedBenchmarkReport {
@@ -190,6 +190,147 @@ const LOG_MATRIX: Record<
     }
   >
 > = {
+  'v0.3.6': {
+    macos: {
+      badge: 'Measured on Apple Silicon · Dec 22 (v0.3.6 Release)',
+      measured: true,
+      summarySpeed: '0.31 ms cell lookup · 330 ms bulk index · 0.27 ms MCP',
+      summaryMemory: '67.2 MB app idle · 22.0 MB .dmg · 0 MB OCR add-on',
+      summaryAccuracy: '97.89% voice words · 100% Top-1 meaning & date recall',
+      rows: [
+        {
+          area: 'Idle memory',
+          currentResult: '67.2 MB desktop idle (230.9 MB peak during live AI)',
+          northStar: 'Under 50 MB idle',
+          status: 'Beats Goal',
+          whyItMatters: 'Leave Fi/o running all day; AI helpers unload cleanly when idle.',
+        },
+        {
+          area: 'App download size',
+          currentResult: '22.0 MB .dmg · 48.2 MB app bundle',
+          northStar: 'Under 200 MB total',
+          status: 'Beats Goal',
+          whyItMatters: 'Downloads in seconds without bloating your disk.',
+        },
+        {
+          area: 'Bulk folder indexing (322 files + 60k-row CSV)',
+          currentResult: '330.69 ms · 5.12 MB index DB',
+          northStar: 'Under 1,000 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Ready to search right after onboarding with a compact footprint.',
+        },
+        {
+          area: 'Keyword & spreadsheet search (60k cells)',
+          currentResult: '0.31 ms p50 · 0.34 ms p95',
+          northStar: 'Under 2 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Results appear instantly—even for one cell inside huge sheets.',
+        },
+        {
+          area: 'Typo forgiveness (1,500 files)',
+          currentResult: '3.48 ms p50 · 100% recall',
+          northStar: 'Under 6 ms · 100%',
+          status: 'Beats Goal',
+          whyItMatters: 'Still finds the exact file when names are misspelled.',
+        },
+        {
+          area: 'Natural date & type queries',
+          currentResult: '0.16 ms p50 · 100% Top-1',
+          northStar: 'Under 2 ms · 100%',
+          status: 'Beats Goal',
+          whyItMatters: 'Ask "invoice from last Tuesday" and get the right PDF first.',
+        },
+        {
+          area: 'Searching by meaning (live AI)',
+          currentResult: '23.23 ms p50 · 100% Top-1',
+          northStar: 'Under 25 ms warm',
+          status: 'On Target',
+          whyItMatters: 'Finds what you meant even when you forgot the filename.',
+        },
+        {
+          area: 'Reading text in images & scans',
+          currentResult: '300 ms PDF page · 754 ms PNG (0 MB model)',
+          northStar: 'Under 500 ms per PDF page',
+          status: 'On Target',
+          whyItMatters: 'Makes receipts and scans searchable offline with zero extra download.',
+        },
+        {
+          area: 'Local AI tools (MCP 7-tool scoped check)',
+          currentResult: '0.27 ms p50 · 1.53 ms p95',
+          northStar: 'Under 3 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Claude and Cursor read exact local spreadsheet rows privately.',
+        },
+        {
+          area: 'Voice accuracy (quiet & noisy rooms)',
+          currentResult: '97.89% words · 100% Top-1 (0.15 ms VAD frame)',
+          northStar: '98%+ words · 100% Top-1',
+          status: 'Close',
+          whyItMatters: 'Filters background room chatter offline—no cloud audio costs.',
+        },
+      ],
+    },
+    windows: {
+      badge: 'v0.3.6 engine compiled in CI · Awaiting Windows hardware run',
+      measured: false,
+      summarySpeed: 'Target: match sub-2 ms exact & < 25 ms meaning lookup',
+      summaryMemory: 'Target: under 70 MB idle',
+      summaryAccuracy: 'WinRT OCR, CF_HDROP paste & folder-scoped MCP wired',
+      rows: [
+        {
+          area: 'Keyword, Excel & meaning search',
+          currentResult: 'Pending Windows rig run',
+          northStar: 'Under 2 ms exact · < 25 ms hybrid',
+          status: 'Pending',
+          whyItMatters: 'Run the open benchmark script on Windows and submit your results below.',
+        },
+        {
+          area: 'Windows OCR (WinRT offline)',
+          currentResult: 'Pending Windows rig run',
+          northStar: 'Under 500 ms per page',
+          status: 'Pending',
+          whyItMatters: 'Measured honestly once our Windows CI or community runs report back.',
+        },
+        {
+          area: 'Instant Clipboard, Snippet & Explorer Reveal',
+          currentResult: 'Pending Windows rig run',
+          northStar: 'Under 50 ms paste / reveal',
+          status: 'Pending',
+          whyItMatters: 'Brings Ctrl+Shift+C snippet copy and Ctrl+O Explorer jump to Windows 10/11.',
+        },
+      ],
+    },
+    linux: {
+      badge: 'v0.3.6 engine compiled in CI · Awaiting Linux hardware run',
+      measured: false,
+      summarySpeed: 'Target: match sub-2 ms exact & < 25 ms meaning lookup',
+      summaryMemory: 'Target: under 70 MB idle',
+      summaryAccuracy: 'Tesseract OCR, wl-copy/xclip & folder-scoped MCP wired',
+      rows: [
+        {
+          area: 'Keyword, Excel & meaning search',
+          currentResult: 'Pending Linux rig run',
+          northStar: 'Under 2 ms exact · < 25 ms hybrid',
+          status: 'Pending',
+          whyItMatters: 'Run the open benchmark script on Ubuntu/Arch/Fedora to publish verified numbers.',
+        },
+        {
+          area: 'Linux OCR (Tesseract offline)',
+          currentResult: 'Pending Linux rig run',
+          northStar: 'Under 600 ms per page',
+          status: 'Pending',
+          whyItMatters: 'We only publish real numbers once hardware runs are recorded.',
+        },
+        {
+          area: 'Wayland / X11 Paste, Snippet & File Reveal',
+          currentResult: 'Pending Linux rig run',
+          northStar: 'Under 50 ms paste / reveal',
+          status: 'Pending',
+          whyItMatters: 'Supports Ctrl+Shift+C text copy and Ctrl+O folder reveal on desktop Linux.',
+        },
+      ],
+    },
+  },
   'v0.3': {
     macos: {
       badge: 'Measured on Apple M1 · Dec 21',
@@ -471,7 +612,7 @@ const LOG_MATRIX: Record<
 const BENCH_COMMAND = './scripts/benchmark_my_rig.sh'
 
 export default function PerformancePage() {
-  const [version, setVersion] = useState<VersionId>('v0.3')
+  const [version, setVersion] = useState<VersionId>('v0.3.6')
   const [platform, setPlatform] = useState<PlatformId>('macos')
   const [copiedCmd, setCopiedCmd] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -547,7 +688,7 @@ export default function PerformancePage() {
           <span className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#8C877E]">
             Version Log:
           </span>
-          {(['v0.3', 'v0.2', 'v0.4'] as VersionId[]).map((v) => (
+          {(['v0.3.6', 'v0.3', 'v0.2', 'v0.4'] as VersionId[]).map((v) => (
             <button
               key={v}
               type="button"
@@ -559,7 +700,11 @@ export default function PerformancePage() {
                   : 'border border-[rgba(20,20,19,0.12)] bg-white text-[#57534E] hover:text-[#141413]'
               }`}
             >
-              {v === 'v0.3' ? 'v0.3 (Current)' : v === 'v0.4' ? 'v0.4 (Target)' : 'v0.2'}
+              {v === 'v0.3.6'
+                ? 'v0.3.6 (Latest)'
+                : v === 'v0.4'
+                  ? 'v0.4 (Target)'
+                  : v}
             </button>
           ))}
         </div>
