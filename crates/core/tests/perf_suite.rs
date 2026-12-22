@@ -980,3 +980,118 @@ fn phase2_metadata_and_temporal_search_benchmark() {
         );
     }
 }
+
+#[test]
+fn phase3_mcp_seven_tool_and_scope_benchmark() {
+    use filo_core::mcp::{handle_mcp_request_with_policy, McpPolicy};
+
+    let mut db = Database::open_in_memory().expect("open db");
+    let dir_finance = "/Users/sakar/Documents/Finance";
+    let dir_private = "/Users/sakar/Documents/PrivateHR";
+
+    for i in 0..300 {
+        let (uri, filename, ext, cells) = if i == 42 {
+            (
+                format!("{dir_finance}/Q4_Vendor_Ledger.xlsx"),
+                "Q4_Vendor_Ledger.xlsx".to_string(),
+                "xlsx".to_string(),
+                vec![TabularCell {
+                    sheet_name: "Sheet1".to_string(),
+                    row_index: 412,
+                    col_header: "Invoice_ID".to_string(),
+                    cell_value: "8849".to_string(),
+                }],
+            )
+        } else if i == 105 {
+            (
+                format!("{dir_private}/Confidential_Payroll.xlsx"),
+                "Confidential_Payroll.xlsx".to_string(),
+                "xlsx".to_string(),
+                vec![TabularCell {
+                    sheet_name: "Payroll".to_string(),
+                    row_index: 1,
+                    col_header: "Secret".to_string(),
+                    cell_value: "99999".to_string(),
+                }],
+            )
+        } else {
+            (
+                format!("{dir_finance}/report_{i:03}.md"),
+                format!("report_{i:03}.md"),
+                "md".to_string(),
+                Vec::new(),
+            )
+        };
+
+        db.upsert_indexed_file(
+            &FileMetadata {
+                source_type: SourceType::Local,
+                external_id: None,
+                uri,
+                filename,
+                extension: ext,
+                size_bytes: 4096,
+                modified_at: 1_797_600_000 + i as i64,
+                content_hash: Some(format!("mcp_{i}")),
+                local_cache_path: None,
+            },
+            &ParsedDocument {
+                chunks: vec![format!(
+                    "Quarterly operational verification summary note item {i}."
+                )],
+                tabular_cells: cells,
+                warnings: vec![],
+            },
+        )
+        .unwrap();
+    }
+
+    let policy = McpPolicy {
+        allowed_folders: vec![dir_finance.to_string()],
+        audit_log_path: None,
+    };
+
+    // Enforce least-privilege scope: PrivateHR secret cell must be filtered out
+    let blocked_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_local_files","arguments":{"query":"99999","mode":"exact"}}}"#;
+    let blocked_reply = handle_mcp_request_with_policy(blocked_req, &db, None, &policy).unwrap();
+    assert!(!blocked_reply.contains("Confidential_Payroll.xlsx"));
+
+    let mut mcp_ns = Vec::with_capacity(60);
+    let search_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_local_files","arguments":{"query":"8849","mode":"exact"}}}"#;
+    let recent_req = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_recent_files","arguments":{"limit":5}}}"#;
+
+    let first_reply = handle_mcp_request_with_policy(search_req, &db, None, &policy).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&first_reply).unwrap();
+    let ledger_id = parsed["result"]["structuredContent"]["results"][0]["fileId"]
+        .as_str()
+        .expect("ledger fileId")
+        .to_string();
+
+    let outline_req = format!(
+        r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"get_document_outline","arguments":{{"file_id":"{ledger_id}"}}}}}}"#
+    );
+    let rows_req = format!(
+        r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"read_spreadsheet_rows","arguments":{{"file_id":"{ledger_id}","filter":"8849","limit":10}}}}}}"#
+    );
+
+    for _ in 0..20 {
+        for req in [search_req, &outline_req, &rows_req, recent_req] {
+            let t0 = Instant::now();
+            let out = handle_mcp_request_with_policy(req, &db, None, &policy).unwrap();
+            mcp_ns.push(t0.elapsed().as_nanos());
+            assert!(!out.contains("\"error\":{"));
+        }
+    }
+
+    let mcp_p50 = percentile_ms(&mcp_ns, 0.50);
+    let mcp_p95 = percentile_ms(&mcp_ns, 0.95);
+    println!(
+        "[BENCH:MCP_7TOOL] calls=80 scope_enforced=true p50={mcp_p50:.3}ms p95={mcp_p95:.3}ms"
+    );
+    if cfg!(not(debug_assertions)) {
+        assert!(
+            mcp_p95 < 3.0,
+            "strict gate: 7-tool MCP call p95 {mcp_p95:.3}ms >= 3.0ms"
+        );
+    }
+}

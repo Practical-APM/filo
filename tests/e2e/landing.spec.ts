@@ -60,7 +60,7 @@ test.describe('Fi/o Landing Page', () => {
     const cases = [
       { id: 'gmail', headline: 'Attach any file without leaving your draft.' },
       { id: 'excel', headline: 'Pull one invoice out of a thousand-row sheet.' },
-      { id: 'ocr', headline: 'Find photos by the words inside them.' },
+      { id: 'ocr', headline: 'Pick across folders and fill upload forms in one move.' },
       { id: 'mcp', headline: 'Hand your AI the right file from memory.' },
     ]
     for (const item of cases) {
@@ -126,6 +126,54 @@ test.describe('Fi/o Landing Page', () => {
     await expect(page.getByTestId('perf-download-suite-btn')).toBeVisible()
     const suiteResp = await request.head(`${BASE}/downloads/Filo_Public_Benchmark_Suite_v0.3.0.zip`)
     expect(suiteResp.status()).toBe(200)
+
+    // Test uploading JSON & CSV rig benchmark reports directly on Performance page
+    const sampleJson = JSON.stringify({
+      schemaVersion: '1.0',
+      platform: 'windows',
+      os: 'Windows 11 (AMD64)',
+      cpu: 'AMD Ryzen 7 7840U',
+      ramGb: 32,
+      timestampUtc: '2026-12-22T03:00:00Z',
+      metrics: [
+        {
+          area: 'Keyword & spreadsheet search (60k cells)',
+          measured: '0.38 ms p50 · 0.61 ms p95',
+          target: 'Under 2 ms',
+          status: 'Measured',
+        },
+        {
+          area: 'Local MCP 7-tool & scope enforcement',
+          measured: '0.45 ms p50 · 0.72 ms p95',
+          target: 'Under 3 ms',
+          status: 'Measured',
+        },
+      ],
+    })
+    await page.getByTestId('perf-upload-input').setInputFiles({
+      name: 'filo-rig-benchmark.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(sampleJson),
+    })
+    const uploadedCard = page.getByTestId('perf-uploaded-report')
+    await expect(uploadedCard).toBeVisible()
+    await expect(uploadedCard).toContainText('AMD Ryzen 7 7840U')
+    await expect(uploadedCard).toContainText('0.38 ms p50')
+
+    const sampleCsv = [
+      'Platform,OS,CPU,RAM_GB,Timestamp_UTC,Area,Measured,Target,Status',
+      'linux,"Ubuntu 24.04 (x86_64)","Intel Core Ultra 7",32,2026-12-22T03:05:00Z,"Fuzzy Typo Recall","2.9 ms p50 · 100% recall","Under 6 ms",Measured',
+    ].join('\n')
+    await page.getByTestId('perf-upload-input').setInputFiles({
+      name: 'filo-rig-benchmark.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(sampleCsv),
+    })
+    await expect(uploadedCard).toContainText('Ubuntu 24.04')
+    await expect(uploadedCard).toContainText('Intel Core Ultra 7')
+    await expect(uploadedCard).toContainText('2.9 ms p50')
+    await page.getByTestId('perf-clear-uploaded-btn').click()
+    await expect(uploadedCard).toHaveCount(0)
 
     // Navigate to Release Notes page & verify plain-English PM entries + live interactive prototypes
     await page.getByTestId('nav-releases').click()

@@ -160,10 +160,19 @@ function MacDockBar({
           scene === 'gmail' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
         }`}
       >
-        <svg viewBox="0 0 38 38" className="h-[28px] w-[28px]">
-          <path d="M19 4a15 15 0 0 1 13.6 8.7H19Z" fill="#EA4335" />
-          <path d="M32.6 12.7A15 15 0 0 1 19 34l6.5-11.3H19Z" fill="#FBBC05" />
-          <path d="M19 34A15 15 0 0 1 5.4 12.7L12.5 24l6.5-11.3Z" fill="#34A853" />
+        <svg viewBox="0 0 38 38" className="h-[28px] w-[28px]" aria-hidden="true">
+          <path
+            d="M6.43 10.82 A15 15 0 0 1 32.37 12.2 L19 12.2 A6.8 6.8 0 0 0 13.11 22.4 Z"
+            fill="#EA4335"
+          />
+          <path
+            d="M32.37 12.2 A15 15 0 0 1 18.20 33.98 L24.89 22.4 A6.8 6.8 0 0 0 19 12.2 Z"
+            fill="#FBBC05"
+          />
+          <path
+            d="M18.20 33.98 A15 15 0 0 1 6.43 10.82 L13.11 22.4 A6.8 6.8 0 0 0 24.89 22.4 Z"
+            fill="#34A853"
+          />
           <circle cx="19" cy="19" r="6.8" fill="#FFFFFF" />
           <circle cx="19" cy="19" r="5.3" fill="#1A73E8" />
         </svg>
@@ -183,15 +192,23 @@ function MacDockBar({
           scene === 'excel' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
         }`}
       >
-        <svg viewBox="0 0 38 38" className="h-[24px] w-[24px]">
-          <rect x="8" y="13" width="9" height="4" rx="2" fill="#36C5F0" />
-          <rect x="13" y="6" width="4" height="9" rx="2" fill="#36C5F0" />
-          <rect x="21" y="6" width="4" height="9" rx="2" fill="#2EB67D" />
-          <rect x="21" y="13" width="9" height="4" rx="2" fill="#2EB67D" />
-          <rect x="21" y="21" width="9" height="4" rx="2" fill="#ECB22E" />
-          <rect x="21" y="23" width="4" height="9" rx="2" fill="#ECB22E" />
-          <rect x="13" y="23" width="4" height="9" rx="2" fill="#E01E5A" />
-          <rect x="8" y="21" width="9" height="4" rx="2" fill="#E01E5A" />
+        <svg viewBox="0 0 36 36" className="h-[27px] w-[27px]" aria-hidden="true">
+          {/* Top-left Cyan */}
+          <rect x="5.8" y="12.0" width="10.6" height="4.4" rx="2.2" fill="#36C5F0" />
+          <circle cx="14.2" cy="7.8" r="2.2" fill="#36C5F0" />
+          <rect x="14.2" y="7.8" width="2.2" height="2.2" fill="#36C5F0" />
+          {/* Top-right Green */}
+          <rect x="19.6" y="5.8" width="4.4" height="10.6" rx="2.2" fill="#2EB67D" />
+          <circle cx="28.2" cy="14.2" r="2.2" fill="#2EB67D" />
+          <rect x="26.0" y="14.2" width="2.2" height="2.2" fill="#2EB67D" />
+          {/* Bottom-right Yellow */}
+          <rect x="19.6" y="19.6" width="10.6" height="4.4" rx="2.2" fill="#ECB22E" />
+          <circle cx="21.8" cy="28.2" r="2.2" fill="#ECB22E" />
+          <rect x="19.6" y="26.0" width="2.2" height="2.2" fill="#ECB22E" />
+          {/* Bottom-left Red */}
+          <rect x="12.0" y="19.6" width="4.4" height="10.6" rx="2.2" fill="#E01E5A" />
+          <circle cx="7.8" cy="21.8" r="2.2" fill="#E01E5A" />
+          <rect x="7.8" y="19.6" width="2.2" height="2.2" fill="#E01E5A" />
         </svg>
         <span
           className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${
@@ -363,16 +380,11 @@ export function DemoRecorderStage({
       }
       after(2150, () => setCursorPos({ x: 540, y: 215 }))
       after(2450, () => {
-        setCursorClicking(true)
-        setDraggingFile(SCENE_RESULTS.gmail[0])
-      })
-      after(2950, () => {
-        setCursorPos({ x: 760, y: 500 })
+        setHotkeyHud('⌘↵ Auto-Paste')
         setDropHover(true)
       })
-      after(3450, () => {
-        setCursorClicking(false)
-        setDraggingFile(null)
+      after(3150, () => {
+        setHotkeyHud(null)
         setDropHover(false)
         setOverlayOpen(false)
         setAttachedFile('Signed_Vendor_Agreement_2026.pdf')
@@ -381,13 +393,13 @@ export function DemoRecorderStage({
     } else if (scene === 'excel') {
       setCursorPos({ x: 720, y: 460 })
       after(500, () => {
-        setHotkeyHud('⌥ ⇧ Space')
+        setHotkeyHud('⌥ ⇧ Space · Voice')
         setOverlayOpen(true)
         setVoiceActive(true)
       })
       after(1100, () => setHotkeyHud(null))
-      after(1550, () => setQuery('invoice'))
-      after(2100, () => setQuery('invoice 8849'))
+      after(1550, () => setQuery('last excel'))
+      after(2100, () => setQuery('last excel file I edited · 8849'))
       after(2450, () => {
         setVoiceActive(false)
         setVoicePolishing(true)
@@ -424,14 +436,11 @@ export function DemoRecorderStage({
       after(2250, () => setMultiStagedCount(2))
       after(2550, () => setCursorPos({ x: 640, y: 225 }))
       after(2850, () => {
-        setCursorClicking(true)
-        setDraggingFile(SCENE_RESULTS.ocr[0])
-      })
-      after(3350, () => {
-        setCursorPos({ x: 580, y: 495 })
+        setHotkeyHud('⌘↵ Inject 2 Files')
         setDropHover(true)
       })
-      after(3850, () => {
+      after(3650, () => {
+        setHotkeyHud(null)
         setCursorClicking(false)
         setDraggingFile(null)
         setDropHover(false)
@@ -520,9 +529,10 @@ export function DemoRecorderStage({
               </div>
               <div className="flex h-[30px] w-[240px] items-center justify-between rounded-t-[10px] bg-white px-3 text-[12px] font-medium text-[#1F1F1F] shadow-xs">
                 <span className="flex items-center gap-2 truncate">
-                  <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-xs bg-[#EA4335] text-[9px] font-bold text-white">
-                    M
-                  </span>
+                  <svg viewBox="0 0 18 14" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                    <rect x="0.5" y="1" width="17" height="12" rx="2" fill="#FFFFFF" stroke="#DADCE0" />
+                    <path d="M1.5 2.5L9 8L16.5 2.5" fill="none" stroke="#EA4335" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
                   Inbox (14) – Gmail
                 </span>
                 <span className="text-[11px] text-[#5F6368]">×</span>
@@ -678,7 +688,7 @@ export function DemoRecorderStage({
                         <div className="inline-flex items-center gap-2.5 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3 py-1.5 text-[12.5px] font-medium text-[#141413]">
                           <FileText className="h-4 w-4 text-[#1D4ED8]" />
                           <span>{attachedFile}</span>
-                          <span className="font-mono text-[11px] text-[#15803D]">1,412 KB ✓</span>
+                          <span className="font-mono text-[11px] text-[#15803D]">Pasted via ⌘↵ ✓</span>
                         </div>
                       ) : (
                         <div

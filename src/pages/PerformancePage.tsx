@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState, type ChangeEvent } from 'react'
 import {
   Activity,
   ArrowDownToLine,
@@ -6,13 +6,167 @@ import {
   Copy,
   Cpu,
   ExternalLink,
+  FileUp,
   Gauge,
   Mic,
   Terminal,
+  Trash2,
 } from 'lucide-react'
 
 type VersionId = 'v0.3' | 'v0.2' | 'v0.4'
 type PlatformId = 'macos' | 'windows' | 'linux'
+
+interface UploadedBenchmarkReport {
+  filename: string
+  platform: string
+  os: string
+  cpu: string
+  ramGb: number
+  timestampUtc: string
+  metrics: Array<{
+    area: string
+    measured: string
+    target: string
+    status: string
+  }>
+}
+
+const STORAGE_KEY = 'filo.uploadedBenchReport.v1'
+
+function parseCsvRow(line: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let inQuotes = false
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"'
+        i += 1
+      } else {
+        inQuotes = !inQuotes
+      }
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim())
+      cur = ''
+    } else {
+      cur += ch
+    }
+  }
+  out.push(cur.trim())
+  return out
+}
+
+function parseUploadedBenchmark(filename: string, rawText: string): UploadedBenchmarkReport {
+  const lower = filename.toLowerCase()
+
+  if (lower.endsWith('.json') || rawText.trim().startsWith('{')) {
+    const parsed = JSON.parse(rawText) as Partial<UploadedBenchmarkReport>
+    if (!Array.isArray(parsed.metrics) || parsed.metrics.length === 0) {
+      throw new Error('JSON file does not contain a metrics array.')
+    }
+    return {
+      filename,
+      platform: String(parsed.platform ?? 'custom'),
+      os: String(parsed.os ?? 'Unknown OS'),
+      cpu: String(parsed.cpu ?? 'Unknown CPU'),
+      ramGb: Number(parsed.ramGb ?? 0),
+      timestampUtc: String(parsed.timestampUtc ?? 'Just uploaded'),
+      metrics: parsed.metrics.map((m) => ({
+        area: String(m.area ?? 'Metric'),
+        measured: String(m.measured ?? 'N/A'),
+        target: String(m.target ?? '-'),
+        status: String(m.status ?? 'Measured'),
+      })),
+    }
+  }
+
+  if (lower.endsWith('.csv')) {
+    const lines = rawText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+    if (lines.length < 2) {
+      throw new Error('CSV report needs a header row and at least one metric row.')
+    }
+    const headers = parseCsvRow(lines[0]).map((h) => h.toLowerCase())
+    const idxArea = headers.indexOf('area')
+    const idxMeasured = headers.indexOf('measured')
+    const idxTarget = headers.indexOf('target')
+    const idxStatus = headers.indexOf('status')
+    const idxPlatform = headers.indexOf('platform')
+    const idxOs = headers.indexOf('os')
+    const idxCpu = headers.indexOf('cpu')
+    const idxRam = headers.indexOf('ram_gb')
+    const idxTs = headers.indexOf('timestamp_utc')
+
+    if (idxArea < 0 || idxMeasured < 0) {
+      throw new Error('CSV must include Area and Measured columns.')
+    }
+    const firstCols = parseCsvRow(lines[1])
+    const metrics = lines.slice(1).map((line) => {
+      const cols = parseCsvRow(line)
+      return {
+        area: cols[idxArea] ?? 'Metric',
+        measured: cols[idxMeasured] ?? 'N/A',
+        target: idxTarget >= 0 ? (cols[idxTarget] ?? '-') : '-',
+        status: idxStatus >= 0 ? (cols[idxStatus] ?? 'Measured') : 'Measured',
+      }
+    })
+    return {
+      filename,
+      platform: idxPlatform >= 0 ? (firstCols[idxPlatform] ?? 'custom') : 'custom',
+      os: idxOs >= 0 ? (firstCols[idxOs] ?? 'Unknown OS') : 'Unknown OS',
+      cpu: idxCpu >= 0 ? (firstCols[idxCpu] ?? 'Unknown CPU') : 'Unknown CPU',
+      ramGb: idxRam >= 0 ? Number(firstCols[idxRam] ?? 0) : 0,
+      timestampUtc: idxTs >= 0 ? (firstCols[idxTs] ?? 'Just uploaded') : 'Just uploaded',
+      metrics,
+    }
+  }
+
+  // Markdown / raw [BENCH:*] parser
+  const osMatch = rawText.match(/\*\*OS:\*\*\s*(.+)/i)
+  const cpuMatch = rawText.match(/\*\*CPU:\*\*\s*(.+)/i)
+  const memMatch = rawText.match(/\*\*Memory:\*\*\s*(\d+)/i)
+  const tsMatch = rawText.match(/\*\*Timestamp.*?:\*\*\s*(.+)/i)
+  const platformMatch = rawText.match(/\*\*Platform:\*\*\s*(.+)/i)
+  const benchLines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('[BENCH:'))
+
+  if (benchLines.length === 0) {
+    throw new Error('No [BENCH:*] metric lines or JSON/CSV fields found in this file.')
+  }
+
+  const labelForTag = (line: string): string => {
+    if (line.includes('[BENCH:INDEX]')) return 'Bulk Indexing & Storage'
+    if (line.includes('[BENCH:FTS]')) return 'Keyword & Spreadsheet Search'
+    if (line.includes('[BENCH:FUZZY_1500]')) return 'Typo Forgiveness (1,500 files)'
+    if (line.includes('[BENCH:VEC_2500]')) return 'Vector Semantic Scan'
+    if (line.includes('[BENCH:VAD_AUDIO]')) return 'Audio Noise Gate CPU'
+    if (line.includes('[BENCH:LIVE_BGE]')) return 'Live Semantic Model'
+    if (line.includes('[BENCH:OCR_PHASE1]')) return 'Offline OCR (Image + PDF)'
+    if (line.includes('[BENCH:PHASE2_META]')) return 'Natural Date & Type Queries'
+    if (line.includes('[BENCH:MCP_7TOOL]')) return 'Local MCP 7-Tool Suite'
+    return 'Benchmark Metric'
+  }
+
+  return {
+    filename,
+    platform: platformMatch?.[1]?.trim() ?? 'custom',
+    os: osMatch?.[1]?.trim() ?? 'Unknown OS',
+    cpu: cpuMatch?.[1]?.trim() ?? 'Unknown CPU',
+    ramGb: Number(memMatch?.[1] ?? 0),
+    timestampUtc: tsMatch?.[1]?.trim() ?? 'Just uploaded',
+    metrics: benchLines.map((line) => ({
+      area: labelForTag(line),
+      measured: line.replace(/^\[BENCH:[^\]]+\]\s*/, ''),
+      target: 'Open Suite Gate',
+      status: line.includes('SKIPPED') ? 'Skipped' : 'Measured',
+    })),
+  }
+}
 
 interface BenchmarkRow {
   area: string
@@ -320,6 +474,17 @@ export default function PerformancePage() {
   const [version, setVersion] = useState<VersionId>('v0.3')
   const [platform, setPlatform] = useState<PlatformId>('macos')
   const [copiedCmd, setCopiedCmd] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [uploadedReport, setUploadedReport] = useState<UploadedBenchmarkReport | null>(() => {
+    if (typeof window === 'undefined') return null
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEY)
+      return saved ? (JSON.parse(saved) as UploadedBenchmarkReport) : null
+    } catch {
+      return null
+    }
+  })
 
   const current = LOG_MATRIX[version][platform]
 
@@ -331,6 +496,27 @@ export default function PerformancePage() {
     } catch {
       setCopiedCmd(false)
     }
+  }
+
+  const handleReportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      const text = await file.text()
+      const report = parseUploadedBenchmark(file.name, text)
+      setUploadedReport(report)
+      setUploadError(null)
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(report))
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Unable to read report file.')
+    }
+  }
+
+  const clearUploaded = () => {
+    setUploadedReport(null)
+    setUploadError(null)
+    window.localStorage.removeItem(STORAGE_KEY)
   }
 
   return (
@@ -565,17 +751,98 @@ export default function PerformancePage() {
               <ArrowDownToLine className="h-4 w-4" />
               Download Test Suite (.zip)
             </a>
+            <button
+              type="button"
+              data-testid="perf-upload-btn"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-2 rounded-full border border-[#1D4ED8]/30 bg-white px-4 py-2.5 text-[13.5px] font-medium text-[#1D4ED8] transition hover:border-[#1D4ED8] hover:bg-[#EFF6FF]"
+            >
+              <FileUp className="h-4 w-4" />
+              Upload .json / .csv / .md
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,.csv,.md,application/json,text/csv,text/markdown"
+              data-testid="perf-upload-input"
+              onChange={(e) => void handleReportFile(e)}
+              className="hidden"
+            />
             <a
               href="https://github.com/Practical-APM/filo/issues/new?title=Benchmark+Report"
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-2 rounded-full border border-[rgba(20,20,19,0.16)] bg-white px-4 py-2.5 text-[13.5px] font-medium text-[#141413] transition hover:border-[rgba(20,20,19,0.3)]"
             >
-              Submit Rig Results
+              GitHub Archive
               <ExternalLink className="h-3.5 w-3.5 text-[#57534E]" />
             </a>
           </div>
         </div>
+
+        <p className="mt-4 text-[13px] leading-[1.6] text-[#57534E]">
+          Running either script saves <code className="font-mono text-[12px] text-[#141413]">filo-rig-benchmark.json</code>,{' '}
+          <code className="font-mono text-[12px] text-[#141413]">.csv</code>, and{' '}
+          <code className="font-mono text-[12px] text-[#141413]">.md</code> locally—upload any of
+          them right here to inspect your hardware scores on this page.
+        </p>
+
+        {uploadError && (
+          <div
+            role="alert"
+            className="mt-4 rounded-[12px] border border-[#B45309]/30 bg-[#FEF6E8] px-4 py-2.5 text-[13px] text-[#92400E]"
+          >
+            {uploadError}
+          </div>
+        )}
+
+        {uploadedReport && (
+          <div
+            data-testid="perf-uploaded-report"
+            className="mt-5 rounded-[16px] border border-[#1D4ED8]/25 bg-white p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[rgba(20,20,19,0.08)] pb-3">
+              <div>
+                <div className="text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[#1D4ED8]">
+                  Uploaded Rig Report · {uploadedReport.filename}
+                </div>
+                <div className="mt-0.5 text-[14px] font-semibold text-[#141413]">
+                  {uploadedReport.os} · {uploadedReport.cpu}
+                  {uploadedReport.ramGb > 0 ? ` · ${uploadedReport.ramGb} GB RAM` : ''}
+                </div>
+                <div className="text-[12px] text-[#8C877E]">{uploadedReport.timestampUtc}</div>
+              </div>
+              <button
+                type="button"
+                data-testid="perf-clear-uploaded-btn"
+                onClick={clearUploaded}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.12)] px-3 py-1 text-[12px] font-medium text-[#57534E] transition hover:text-[#141413]"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Clear
+              </button>
+            </div>
+
+            <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {uploadedReport.metrics.map((row) => (
+                <div
+                  key={row.area}
+                  className="rounded-[12px] border border-[rgba(20,20,19,0.07)] bg-[#FAF8F5] p-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[12.5px] font-semibold text-[#141413]">{row.area}</span>
+                    <span className="shrink-0 rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
+                      {row.status}
+                    </span>
+                  </div>
+                  <div className="mt-1 font-mono text-[12px] font-medium text-[#1D4ED8]">
+                    {row.measured}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#8C877E]">Target: {row.target}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="mt-6 flex flex-col items-stretch justify-between gap-3 rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white px-4 py-3 sm:flex-row sm:items-center">
           <div className="min-w-0 overflow-x-auto font-mono text-[12px] leading-[1.6] text-[#141413] sm:text-[12.5px]">

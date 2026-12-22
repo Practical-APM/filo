@@ -16,32 +16,32 @@ const WORKFLOW_CASES: WorkflowCaseSpec[] = [
     contextLabel: 'Emails',
     headline: 'Attach any file without leaving your draft.',
     followUp:
-      'Stop hunting through Downloads while someone waits on your reply. Select one contract—or stage several files across folders—and drop them straight into your email.',
-    shortcutNote: 'Press Option + Space anywhere',
+      'Stop digging through Downloads while someone waits on your reply. Find your contract and press ⌘↵ to paste it straight into your open draft.',
+    shortcutNote: 'Option + Space · Press ⌘↵ to paste straight in',
   },
   {
     id: 'excel',
     contextLabel: 'Team Chats',
     headline: 'Pull one invoice out of a thousand-row sheet.',
     followUp:
-      'No opening giant spreadsheets mid-conversation. Say the invoice number out loud and drop the exact workbook straight into your chat.',
-    shortcutNote: 'Press Option + Shift + Space to speak',
+      'Ask naturally—"last excel file I edited" or say the invoice number out loud. Fi/o cleans background room chatter and drops the workbook straight into Slack.',
+    shortcutNote: 'Option + Shift + Space · Built-in noise cleanup',
   },
   {
     id: 'ocr',
-    contextLabel: 'Screenshots & Scans',
-    headline: 'Find photos by the words inside them.',
+    contextLabel: 'Screenshots & Upload Forms',
+    headline: 'Pick across folders and fill upload forms in one move.',
     followUp:
-      'Receipt screenshots and scanned contracts rarely have clear filenames. Type a single word printed on the page and grab the file immediately.',
-    shortcutNote: '100% offline text reading built in',
+      'Receipts like IMG_4821.png and scanned PDFs match by printed text. Stage files across folders and inject them straight into web upload forms.',
+    shortcutNote: 'Multi-folder batch + direct upload handoff',
   },
   {
     id: 'mcp',
     contextLabel: 'AI Tools & Notes',
     headline: 'Hand your AI the right file from memory.',
     followUp:
-      'Describe what you remember—or let your AI tools pull the right local files privately without uploading anything to the cloud.',
-    shortcutNote: 'Works with Claude, Cursor & more',
+      'Connect Claude Desktop, Cursor, or custom AI workflows in one click so they read exact local spreadsheets and contracts with zero cloud uploads.',
+    shortcutNote: '7 read-only local tools · Claude, Cursor & more',
   },
 ]
 
