@@ -60,7 +60,11 @@ const PLATFORM_META: Record<
   },
 }
 
-export default function HelpPage() {
+export default function HelpPage({
+  onOpenFeedback,
+}: {
+  onOpenFeedback?: () => void
+}) {
   const resolveHashTab = (): PlatformTab => {
     if (typeof window === 'undefined') return 'macos'
     const h = window.location.hash.replace('#', '').toLowerCase()
@@ -401,6 +405,27 @@ bash ./install_filo_linux.sh`}
           </p>
         </div>
       </section>
+
+      {onOpenFeedback && (
+        <section className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-[18px] border border-[rgba(20,20,19,0.09)] bg-white px-6 py-5">
+          <div>
+            <h3 className="text-[16px] font-semibold text-[#141413]">
+              Something not working or missing a file?
+            </h3>
+            <p className="mt-0.5 text-[13.5px] text-[#57534E]">
+              Pick what went wrong in plain English—no GitHub or technical background needed.
+            </p>
+          </div>
+          <button
+            type="button"
+            data-testid="help-report-feedback"
+            onClick={onOpenFeedback}
+            className="rounded-full bg-[#141413] px-5 py-2.5 text-[13px] font-medium text-[#FAF8F5] transition hover:bg-[#141413]/90"
+          >
+            Report an Issue
+          </button>
+        </section>
+      )}
     </main>
   )
 }

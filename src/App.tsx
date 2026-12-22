@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowDownToLine } from 'lucide-react'
+import { FeedbackModal } from './components/FeedbackModal'
 import { DMG_DOWNLOAD_PATH, SiteHeader, type LandingRoute } from './components/SiteHeader'
 import { VideoShowcase } from './components/VideoShowcase'
 import { Wordmark } from './components/Wordmark'
@@ -24,6 +25,7 @@ function resolveRouteFromLocation(): LandingRoute {
 
 export function App() {
   const [route, setRoute] = useState<LandingRoute>(() => resolveRouteFromLocation())
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
 
   useEffect(() => {
     const sync = () => setRoute(resolveRouteFromLocation())
@@ -66,7 +68,7 @@ export function App() {
       ) : route === 'releases' ? (
         <ReleaseNotesPage onNavigate={navigate} />
       ) : route === 'help' ? (
-        <HelpPage />
+        <HelpPage onOpenFeedback={() => setFeedbackOpen(true)} />
       ) : (
         <main className="mx-auto w-full max-w-[1360px] flex-1 px-4 pt-9 pb-20 text-center sm:px-8 sm:pt-14 sm:pb-24 lg:px-10 lg:pt-16">
           <h1 className="font-editorial mx-auto max-w-[780px] text-[36px] leading-[1.06] font-normal tracking-[-0.025em] text-[#141413] sm:text-[52px] md:text-[66px]">
@@ -150,6 +152,14 @@ export function App() {
             >
               Help
             </button>
+            <button
+              type="button"
+              data-testid="footer-report-feedback"
+              onClick={() => setFeedbackOpen(true)}
+              className="transition hover:text-[#141413]"
+            >
+              Report Issue / Feedback
+            </button>
             <a
               href={DMG_DOWNLOAD_PATH}
               download="Filo_0.2.0_aarch64.dmg"
@@ -160,6 +170,12 @@ export function App() {
           </div>
         </div>
       </footer>
+
+      <FeedbackModal
+        open={feedbackOpen}
+        activeRoute={route}
+        onClose={() => setFeedbackOpen(false)}
+      />
     </div>
   )
 }

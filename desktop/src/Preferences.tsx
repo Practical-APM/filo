@@ -4,14 +4,18 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   FolderOpen,
   FolderPlus,
   Github,
   Keyboard,
   LogOut,
+  Mail,
+  MessageSquarePlus,
   Mic,
   Play,
   RefreshCw,
+  ShieldCheck,
   Terminal,
   Trash2,
   User,
@@ -20,22 +24,55 @@ import {
 import { HotkeyRecorder } from './components/HotkeyRecorder'
 import { SliderToggle } from './components/SliderToggle'
 import { invokeIpc, listenIpc } from './ipcClient'
+import { platformCopy } from './types/ipc'
 import type {
   AppSettings,
   AudioInputDeviceInfo,
+  DeviceCodePrompt,
+  DiagnosticPacket,
   IndexStatus,
+  LocalReflexStats,
   McpAuditEntry,
   McpBridgeInfo,
   McpClientStatus,
   ModelsStatus,
   McpTestResult,
+  OAuthCapabilities,
   PermissionStatus,
   UpdateCheckPayload,
   UserIdentity,
   WatchedFoldersPayload,
 } from './types/ipc'
 
-type TabId = 'shortcuts' | 'folders' | 'voice' | 'mcp' | 'updates' | 'account'
+type TabId = 'shortcuts' | 'folders' | 'voice' | 'mcp' | 'updates' | 'account' | 'feedback'
+
+const SYMPTOM_CARDS: Array<{ id: string; title: string; subtitle: string }> = [
+  {
+    id: 'voice',
+    title: 'Voice heard the wrong words or cut off',
+    subtitle: 'Wrong transcription, stopped mid-sentence, or mic felt slow',
+  },
+  {
+    id: 'search_miss',
+    title: "Couldn't find a file I know exists",
+    subtitle: 'Missing PDF, spreadsheet cell, screenshot text, or folder',
+  },
+  {
+    id: 'speed',
+    title: 'Felt slow, lagged, or froze',
+    subtitle: 'Delay waking overlay, typing lag, or high memory use',
+  },
+  {
+    id: 'handoff',
+    title: "Paste or drag didn't insert into my app",
+    subtitle: 'File picker, browser upload box, Gmail, or Slack handoff issue',
+  },
+  {
+    id: 'idea',
+    title: 'Something else or a feature idea',
+    subtitle: 'Share what would make Fi/o work better in your daily flow',
+  },
+]
 
 const SIDEBAR_GROUPS: {
   title: string
@@ -57,8 +94,11 @@ const SIDEBAR_GROUPS: {
     ],
   },
   {
-    title: 'ACCOUNT',
-    items: [{ id: 'account', label: 'Account', icon: User }],
+    title: 'ACCOUNT & SUPPORT',
+    items: [
+      { id: 'account', label: 'Account & Privacy', icon: User },
+      { id: 'feedback', label: 'Report Issue', icon: MessageSquarePlus },
+    ],
   },
 ]
 
@@ -71,7 +111,7 @@ export function Preferences() {
   const [perms, setPerms] = useState<PermissionStatus | null>(null)
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([])
   const [installingMcp, setInstallingMcp] = useState<string | null>(null)
-  const [appVersion, setAppVersion] = useState('0.2.0')
+  const [appVersion, setAppVersion] = useState('0.3.2')
 
   const [mcpSnippet, setMcpSnippet] = useState('')
   const [copiedMcp, setCopiedMcp] = useState(false)
@@ -85,11 +125,28 @@ export function Preferences() {
   const [localName, setLocalName] = useState('')
   const [localEmail, setLocalEmail] = useState('')
   const [authNotice, setAuthNotice] = useState<string | null>(null)
+  const [oauthCaps, setOauthCaps] = useState<OAuthCapabilities>({
+    githubConfigured: false,
+    googleConfigured: false,
+  })
+  const [deviceCode, setDeviceCode] = useState<DeviceCodePrompt | null>(null)
+  const [reflexStats, setReflexStats] = useState<LocalReflexStats | null>(null)
 
   const [updateCheck, setUpdateCheck] = useState<UpdateCheckPayload | null>(null)
   const [checkingUpdates, setCheckingUpdates] = useState(false)
   const [installingUpdate, setInstallingUpdate] = useState(false)
+  const [updateProgress, setUpdateProgress] = useState<{
+    downloaded: number
+    total: number | null
+  } | null>(null)
   const [audioDevices, setAudioDevices] = useState<AudioInputDeviceInfo[]>([])
+
+  const [selectedSymptom, setSelectedSymptom] = useState(SYMPTOM_CARDS[0].id)
+  const [feedbackNote, setFeedbackNote] = useState('')
+  const [diagnosticPacket, setDiagnosticPacket] = useState<DiagnosticPacket | null>(null)
+  const [showReceipt, setShowReceipt] = useState(false)
+  const [copiedFeedback, setCopiedFeedback] = useState(false)
+  const pCopy = platformCopy()
 
   useEffect(() => {
     const load = () => {
@@ -114,6 +171,17 @@ export function Preferences() {
           if (Array.isArray(devs)) setAudioDevices(devs)
         })
         .catch(() => {})
+      void invokeIpc<OAuthCapabilities>('get_oauth_capabilities')
+        .then((caps) => {
+          if (caps) setOauthCaps(caps)
+        })
+        .catch(() => {})
+      void invokeIpc<LocalReflexStats>('get_local_reflex_stats')
+        .then(setReflexStats)
+        .catch(() => {})
+      void invokeIpc<DiagnosticPacket>('get_diagnostic_packet')
+        .then(setDiagnosticPacket)
+        .catch(() => {})
     }
     load()
     void invokeIpc<string>('get_mcp_config_snippet').then(setMcpSnippet)
@@ -124,16 +192,39 @@ export function Preferences() {
 
     const unAuth = listenIpc<UserIdentity>('auth:complete', (e) => {
       setAuthNotice(null)
+      setDeviceCode(null)
       setSettings((prev) => (prev ? { ...prev, account: e.payload } : prev))
     })
     const unAuthErr = listenIpc<string>('auth:error', (e) => {
+      setDeviceCode(null)
       setAuthNotice(e.payload)
     })
+    const unDeviceCode = listenIpc<DeviceCodePrompt>('auth:device-code', (e) => {
+      setDeviceCode(e.payload)
+    })
+    const unSwitchTab = listenIpc<string>('preferences:switch-tab', (e) => {
+      const next = e.payload as TabId
+      if (['shortcuts', 'folders', 'voice', 'mcp', 'updates', 'account', 'feedback'].includes(next)) {
+        setTab(next)
+      }
+    })
+    const unUpdateProgress = listenIpc<{ downloaded: number; total?: number | null }>(
+      'updater:progress',
+      (e) => {
+        setUpdateProgress({
+          downloaded: Number(e.payload?.downloaded ?? 0),
+          total: e.payload?.total ?? null,
+        })
+      },
+    )
 
     return () => {
       window.clearInterval(timer)
       void unAuth.then((fn) => fn())
       void unAuthErr.then((fn) => fn())
+      void unDeviceCode.then((fn) => fn())
+      void unSwitchTab.then((fn) => fn())
+      void unUpdateProgress.then((fn) => fn())
     }
   }, [])
 
@@ -225,6 +316,87 @@ export function Preferences() {
     } finally {
       setTestingMcp(false)
     }
+  }
+
+  const handleToggleMcpFolder = async (folder: string) => {
+    if (!settings) return
+    const current = settings.mcpAllowedFolders ?? []
+    const next = current.includes(folder)
+      ? current.filter((item) => item !== folder)
+      : [...current, folder]
+    try {
+      const updated = await invokeIpc<string[]>('set_mcp_allowed_folders', { folders: next })
+      setSettings((prev) => (prev ? { ...prev, mcpAllowedFolders: updated } : prev))
+      setMcpBridgeInfo((prev) => (prev ? { ...prev, allowedFolders: updated } : prev))
+    } catch (err) {
+      setSaveError(String(err))
+    }
+  }
+
+  const activeSymptomObj =
+    SYMPTOM_CARDS.find((c) => c.id === selectedSymptom) ?? SYMPTOM_CARDS[0]
+
+  const buildPlainFeedbackText = () => {
+    const diagLines = diagnosticPacket
+      ? [
+          `App: Fi/o v${diagnosticPacket.appVersion} (${diagnosticPacket.os} / ${diagnosticPacket.arch})`,
+          `Voice Engine: ${diagnosticPacket.voiceEngine} · Noise cleanup: ${diagnosticPacket.noiseCancellationMode}`,
+          `Modules: Semantic=${diagnosticPacket.semanticEnabled ? 'on' : 'off'}, OCR=${diagnosticPacket.ocrEnabled ? 'on' : 'off'}, DeepRead=${diagnosticPacket.deepDocReading ? 'on' : 'off'}`,
+          `Models Ready: Embeddings=${diagnosticPacket.embeddingsReady}, Voice=${diagnosticPacket.asrReady}`,
+          `Permissions: Mic=${diagnosticPacket.microphoneStatus}, FullDisk=${diagnosticPacket.fullDiskAccess}, AutoPaste=${diagnosticPacket.accessibilityGranted}`,
+          `Index Scope: ${diagnosticPacket.folderAccessMode} (${diagnosticPacket.indexedFiles} indexed files)`,
+          `Speed: lastWake=${(diagnosticPacket.lastWakeUs / 1000).toFixed(2)}ms, lastDrop=${diagnosticPacket.lastSearchToDropMs}ms`,
+        ]
+      : [`App: Fi/o v${appVersion} (${pCopy.osLabel})`]
+
+    return [
+      `## What Happened`,
+      `Category: ${activeSymptomObj.title}`,
+      ``,
+      `## What I Was Trying to Do`,
+      feedbackNote.trim() || '(No extra note entered)',
+      ``,
+      `## Privacy-Safe Technical Receipt (Zero filenames or search words included)`,
+      ...diagLines.map((line) => `- ${line}`),
+    ].join('\n')
+  }
+
+  const handleCopyFeedback = async () => {
+    await navigator.clipboard.writeText(buildPlainFeedbackText())
+    setCopiedFeedback(true)
+    window.setTimeout(() => setCopiedFeedback(false), 1800)
+  }
+
+  const handleOpenFeedbackIssue = () => {
+    const title = encodeURIComponent(`[Feedback] ${activeSymptomObj.title}`)
+    const body = encodeURIComponent(buildPlainFeedbackText())
+    const url = `https://github.com/Practical-APM/filo/issues/new?title=${title}&body=${body}`
+    void invokeIpc('open_external_link', { url })
+  }
+
+  const handleEmailFeedback = () => {
+    const subject = encodeURIComponent(`Fi/o v${appVersion} Feedback — ${activeSymptomObj.title}`)
+    const body = encodeURIComponent(buildPlainFeedbackText())
+    void invokeIpc('open_external_link', {
+      url: `mailto:support@filo.app?subject=${subject}&body=${body}`,
+    })
+  }
+
+  const handleDownloadReceiptJson = () => {
+    const payload = {
+      generatedAtUtc: new Date().toISOString(),
+      symptom: activeSymptomObj.title,
+      note: feedbackNote.trim(),
+      privacyGuarantee: 'Zero file paths, file names, search queries, or audio bytes included.',
+      diagnostics: diagnosticPacket,
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `filo-feedback-receipt-${Date.now()}.json`
+    a.click()
+    URL.revokeObjectURL(url)
   }
 
   const modelsReady = Boolean(models?.embeddingsReady && models?.asrReady)
@@ -375,8 +547,8 @@ export function Preferences() {
                     ) : null}
                   </div>
                   <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                    Lets ⌘↵ auto-paste files into apps and ↵ inject directly into open upload
-                    dialogs
+                    Lets {pCopy.pasteShortcut} auto-paste files into apps and ↵ inject directly into
+                    open upload dialogs
                   </div>
                 </div>
                 <SliderToggle
@@ -403,8 +575,8 @@ export function Preferences() {
               type="button"
               onClick={() =>
                 void saveSettings({
-                  hotkey: 'Option+Space',
-                  voiceHotkey: 'Option+Shift+Space',
+                  hotkey: pCopy.defaultSearchHotkey,
+                  voiceHotkey: pCopy.defaultVoiceHotkey,
                 })
               }
               className="text-[12px] text-[#8C877E] hover:text-[#141413] hover:underline"
@@ -529,7 +701,7 @@ export function Preferences() {
                 <div className="flex items-center justify-between gap-3 bg-[#EFF6FF] px-4 py-3 text-[12.5px]">
                   <span className="text-[#57534E]">
                     Enable <strong className="font-medium text-[#141413]">Full Disk Access</strong>{' '}
-                    to search every folder across your Mac without per-folder prompts.
+                    to search every folder across your {pCopy.deviceLabel} without per-folder prompts.
                   </span>
                   <button
                     type="button"
@@ -586,8 +758,9 @@ export function Preferences() {
               <h2 className="font-editorial text-[28px] leading-[1.1] tracking-[-0.02em]">
                 Voice &amp; Local AI
               </h2>
-              <p className="mt-1 text-[13px] text-[#57534E]">
-                Every engine stays 100% local on your Mac. Toggle any module independently.
+                <p className="mt-1 text-[13px] text-[#57534E]">
+                Every engine stays 100% local on your {pCopy.deviceLabel}. Toggle any module
+                independently.
               </p>
             </div>
 
@@ -687,7 +860,7 @@ export function Preferences() {
                   className="max-w-[230px] rounded-[10px] border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-2.5 py-1.5 text-[12px] text-[#141413] outline-none"
                 >
                   <option value="auto">Auto (Wideband Mic Priority)</option>
-                  <option value="system_default">macOS System Default</option>
+                  <option value="system_default">{pCopy.systemDefaultMic}</option>
                   {audioDevices.map((dev) => (
                     <option key={dev.name} value={dev.name}>
                       {dev.name} ({Math.round(dev.sampleRate / 1000)} kHz{dev.isBluetoothHfp ? ' · BT' : ''})
@@ -914,6 +1087,63 @@ export function Preferences() {
                 </div>
               </div>
             )}
+
+            {folders && folders.activeRoots.length > 0 && (
+              <div
+                data-testid="cc-mcp-folder-scope"
+                className="overflow-hidden rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[13.5px] font-medium text-[#141413]">
+                      MCP Folder Scope (Least-Privilege)
+                    </div>
+                    <div className="text-[12px] text-[#8C877E]">
+                      {(settings.mcpAllowedFolders?.length ?? 0) === 0
+                        ? 'Currently sharing all indexed folders with connected AI tools.'
+                        : `Restricted to ${settings.mcpAllowedFolders?.length} selected folder(s).`}
+                    </div>
+                  </div>
+                  {(settings.mcpAllowedFolders?.length ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void invokeIpc<string[]>('set_mcp_allowed_folders', { folders: [] }).then(
+                          (updated) =>
+                            setSettings((prev) =>
+                              prev ? { ...prev, mcpAllowedFolders: updated } : prev,
+                            ),
+                        )
+                      }
+                      className="text-[12px] font-medium text-[#1D4ED8] hover:underline"
+                    >
+                      Allow all indexed
+                    </button>
+                  )}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {folders.activeRoots.map((root) => {
+                    const checked = (settings.mcpAllowedFolders ?? []).includes(root)
+                    return (
+                      <button
+                        key={root}
+                        type="button"
+                        data-testid={`mcp-scope-pill-${root}`}
+                        onClick={() => void handleToggleMcpFolder(root)}
+                        className={`rounded-full border px-3 py-1 font-mono text-[11.5px] transition ${
+                          checked
+                            ? 'border-[#1D4ED8] bg-[#EFF6FF] font-medium text-[#1D4ED8]'
+                            : 'border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] text-[#57534E] hover:border-[rgba(20,20,19,0.28)]'
+                        }`}
+                      >
+                        {checked ? '✓ ' : ''}
+                        {root}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
           </section>
         )}
 
@@ -982,6 +1212,36 @@ export function Preferences() {
                       Fi/o v{updateCheck.currentVersion} is up to date.
                     </div>
                   )}
+                  {installingUpdate && updateProgress && (
+                    <div className="mt-3">
+                      <div className="flex justify-between font-mono text-[11px] text-[#57534E]">
+                        <span>Downloading release bundle…</span>
+                        <span>
+                          {(updateProgress.downloaded / (1024 * 1024)).toFixed(1)} MB
+                          {updateProgress.total
+                            ? ` / ${(updateProgress.total / (1024 * 1024)).toFixed(1)} MB`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#E5E0D8]">
+                        <div
+                          className="h-full bg-[#1D4ED8] transition-all"
+                          style={{
+                            width: `${
+                              updateProgress.total
+                                ? Math.min(
+                                    100,
+                                    Math.round(
+                                      (updateProgress.downloaded / updateProgress.total) * 100,
+                                    ),
+                                  )
+                                : 40
+                            }%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -992,10 +1252,10 @@ export function Preferences() {
           <section className="space-y-5">
             <div>
               <h2 className="font-editorial text-[28px] leading-[1.1] tracking-[-0.02em]">
-                Account &amp; Profile
+                Account &amp; Privacy
               </h2>
               <p className="mt-1 text-[13px] text-[#57534E]">
-                Optional profile for preferences &amp; upcoming v2 sync. Files stay 100% local.
+                Optional profile and opt-in anonymous speed health. Files stay 100% local.
               </p>
             </div>
 
@@ -1032,23 +1292,63 @@ export function Preferences() {
               </div>
             ) : (
               <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => void invokeIpc('start_oauth_login', { provider: 'github' })}
-                    className="flex items-center justify-center gap-2 rounded-[12px] border border-[rgba(20,20,19,0.12)] bg-white py-2.5 text-[13px] font-medium hover:bg-[#FAF8F5]"
+                {(oauthCaps.githubConfigured || oauthCaps.googleConfigured) ? (
+                  <div className="grid grid-cols-2 gap-3">
+                    {oauthCaps.githubConfigured && (
+                      <button
+                        type="button"
+                        onClick={() => void invokeIpc('start_oauth_login', { provider: 'github' })}
+                        className="flex items-center justify-center gap-2 rounded-[12px] border border-[rgba(20,20,19,0.12)] bg-white py-2.5 text-[13px] font-medium hover:bg-[#FAF8F5]"
+                      >
+                        <Github className="h-4 w-4" /> Continue with GitHub
+                      </button>
+                    )}
+                    {oauthCaps.googleConfigured && (
+                      <button
+                        type="button"
+                        onClick={() => void invokeIpc('start_oauth_login', { provider: 'google' })}
+                        className="flex items-center justify-center gap-2 rounded-[12px] border border-[rgba(20,20,19,0.12)] bg-white py-2.5 text-[13px] font-medium hover:bg-[#FAF8F5]"
+                      >
+                        <span className="font-mono font-semibold text-[#1D4ED8]">G</span> Continue
+                        with Google
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div
+                    data-testid="cc-oauth-offline-note"
+                    className="rounded-[12px] border border-[rgba(20,20,19,0.08)] bg-[#F2EFE9]/65 px-4 py-2.5 text-[12px] text-[#57534E]"
                   >
-                    <Github className="h-4 w-4" /> Continue with GitHub
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void invokeIpc('start_oauth_login', { provider: 'google' })}
-                    className="flex items-center justify-center gap-2 rounded-[12px] border border-[rgba(20,20,19,0.12)] bg-white py-2.5 text-[13px] font-medium hover:bg-[#FAF8F5]"
+                    Cloud sign-in (GitHub / Google) is off in standalone offline builds. Create a
+                    private Local Profile below with zero cloud dependency.
+                  </div>
+                )}
+
+                {deviceCode && (
+                  <div
+                    data-testid="cc-device-code-card"
+                    className="flex items-center justify-between gap-3 rounded-[12px] border border-[#1D4ED8]/25 bg-[#EFF6FF] px-4 py-3 text-[12.5px]"
                   >
-                    <span className="font-mono font-semibold text-[#1D4ED8]">G</span> Continue with
-                    Google
-                  </button>
-                </div>
+                    <div>
+                      <div className="font-medium text-[#141413]">
+                        Enter code on {deviceCode.provider}:{' '}
+                        <span className="font-mono font-semibold text-[#1D4ED8]">
+                          {deviceCode.userCode}
+                        </span>
+                      </div>
+                      <div className="text-[11.5px] text-[#57534E]">
+                        {deviceCode.verificationUri}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void navigator.clipboard.writeText(deviceCode.userCode)}
+                      className="rounded-full bg-[#1D4ED8] px-3 py-1 text-[11.5px] font-medium text-white"
+                    >
+                      Copy Code
+                    </button>
+                  </div>
+                )}
 
                 <form
                   onSubmit={(e) => void handleLocalSignIn(e)}
@@ -1084,6 +1384,182 @@ export function Preferences() {
                 {authNotice && <p className="text-[12px] text-[#1D4ED8]">{authNotice}</p>}
               </div>
             )}
+
+            {settings && (
+              <div className="overflow-hidden rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white divide-y divide-[rgba(20,20,19,0.06)]">
+                <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                  <div>
+                    <div className="flex items-center gap-2 text-[13.5px] font-medium text-[#141413]">
+                      <ShieldCheck className="h-4 w-4 text-[#15803D]" />
+                      <span>Local Speed &amp; Health Counters (Opt-In)</span>
+                    </div>
+                    <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                      Tracks wake speed and successful drops on this device only. Never records
+                      filenames, paths, search text, or voice audio.
+                    </div>
+                  </div>
+                  <SliderToggle
+                    testId="cc-toggle-telemetry"
+                    ariaLabel="Local Speed and Health Counters"
+                    accent="green"
+                    checked={settings.telemetryOptIn}
+                    onChange={(telemetryOptIn) =>
+                      void saveSettings({ telemetryOptIn }).then(() =>
+                        invokeIpc<LocalReflexStats>('get_local_reflex_stats')
+                          .then(setReflexStats)
+                          .catch(() => {}),
+                      )
+                    }
+                  />
+                </div>
+
+                {settings.telemetryOptIn && reflexStats && (
+                  <div
+                    data-testid="cc-reflex-stats-panel"
+                    className="grid grid-cols-3 gap-3 bg-[#FAF8F5] px-4 py-3 text-[12px]"
+                  >
+                    <div>
+                      <div className="text-[#8C877E]">Wakes / Drops</div>
+                      <div className="mt-0.5 font-mono font-semibold text-[#141413]">
+                        {reflexStats.hotkeyWakeCount} / {reflexStats.dropCount}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[#8C877E]">Avg Wake Speed</div>
+                      <div className="mt-0.5 font-mono font-semibold text-[#15803D]">
+                        {(reflexStats.avgWakeUs / 1000).toFixed(2)} ms
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[#8C877E]">Last Search-to-Drop</div>
+                      <div className="mt-0.5 font-mono font-semibold text-[#1D4ED8]">
+                        {reflexStats.lastSearchToDropMs} ms
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === 'feedback' && (
+          <section data-testid="cc-feedback-section" className="space-y-5">
+            <div>
+              <h2 className="font-editorial text-[28px] leading-[1.1] tracking-[-0.02em]">
+                Tell Fi/o What Happened
+              </h2>
+              <p className="mt-1 text-[13px] text-[#57534E]">
+                No technical jargon needed. Pick what felt off and preview every detail before
+                sending.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {SYMPTOM_CARDS.map((card) => {
+                const active = selectedSymptom === card.id
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    data-testid={`feedback-symptom-${card.id}`}
+                    onClick={() => setSelectedSymptom(card.id)}
+                    className={`rounded-[12px] border p-3 text-left transition ${
+                      active
+                        ? 'border-[#1D4ED8] bg-[#EFF6FF]/75'
+                        : 'border-[rgba(20,20,19,0.09)] bg-white hover:border-[rgba(20,20,19,0.22)]'
+                    }`}
+                  >
+                    <div className="text-[13px] font-medium text-[#141413]">{card.title}</div>
+                    <div className="mt-0.5 text-[11.5px] text-[#8C877E]">{card.subtitle}</div>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
+              <label
+                htmlFor="cc-feedback-note"
+                className="block text-[12.5px] font-medium text-[#141413]"
+              >
+                What were you trying to do? (1 sentence is plenty)
+              </label>
+              <textarea
+                id="cc-feedback-note"
+                data-testid="cc-feedback-note"
+                rows={3}
+                value={feedbackNote}
+                onChange={(e) => setFeedbackNote(e.target.value)}
+                placeholder="Example: I asked for my tax receipt screenshot while writing an email, and nothing showed up."
+                className="mt-2 w-full rounded-[10px] border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-3 py-2 text-[13px] text-[#141413] placeholder:text-[#8C877E] focus:border-[#1D4ED8] focus:outline-none"
+              />
+
+              <div className="mt-3 rounded-[10px] border border-[rgba(20,20,19,0.07)] bg-[#FAF8F5] px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[12px] font-medium text-[#15803D]">
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    <span>Privacy-Safe Technical Receipt · Zero filenames or search words</span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="cc-toggle-receipt"
+                    onClick={() => setShowReceipt((prev) => !prev)}
+                    className="text-[11.5px] font-medium text-[#1D4ED8] hover:underline"
+                  >
+                    {showReceipt ? 'Hide details' : 'Preview what is included'}
+                  </button>
+                </div>
+
+                {showReceipt && (
+                  <pre
+                    data-testid="cc-diagnostic-preview"
+                    className="mt-2.5 overflow-x-auto rounded-[8px] bg-[#141413] p-3 font-mono text-[11px] leading-[1.55] text-[#FAF8F5]"
+                  >
+                    {buildPlainFeedbackText()}
+                  </pre>
+                )}
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  data-testid="cc-feedback-github"
+                  onClick={handleOpenFeedbackIssue}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-[#1E40AF]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Open Pre-Filled Report
+                </button>
+                <button
+                  type="button"
+                  data-testid="cc-feedback-email"
+                  onClick={handleEmailFeedback}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#141413] hover:bg-[#FAF8F5]"
+                >
+                  <Mail className="h-3.5 w-3.5" /> Email Support
+                </button>
+                <button
+                  type="button"
+                  data-testid="cc-feedback-copy"
+                  onClick={() => void handleCopyFeedback()}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#141413] hover:bg-[#FAF8F5]"
+                >
+                  {copiedFeedback ? (
+                    <Check className="h-3.5 w-3.5 text-[#15803D]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedFeedback ? 'Copied Report' : 'Copy Report'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="cc-feedback-download"
+                  onClick={handleDownloadReceiptJson}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#141413] hover:bg-[#FAF8F5]"
+                >
+                  <Download className="h-3.5 w-3.5" /> Save .json Receipt
+                </button>
+              </div>
+            </div>
           </section>
         )}
       </main>

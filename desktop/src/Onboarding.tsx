@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { SliderToggle } from './components/SliderToggle'
 import { invokeIpc, listenIpc } from './ipcClient'
-import { formatShortcutDisplay } from './types/ipc'
+import { formatShortcutDisplay, platformCopy } from './types/ipc'
 import type {
   AppSettings,
   IndexStatus,
@@ -204,6 +204,7 @@ export function Onboarding() {
     }
   }
 
+  const pCopy = platformCopy()
   const allModelsReady = Boolean(models?.embeddingsReady && models?.asrReady)
   const pct =
     progress && progress.totalBytes
@@ -245,7 +246,7 @@ export function Onboarding() {
                 Ready in <em className="italic text-[#1D4ED8]">ten seconds.</em>
               </h1>
               <p className="mt-1 text-[13px] text-[#57534E]">
-                Flip access on — search runs 100% locally and read-only on your Mac.
+                Flip access on — search runs 100% locally and read-only on your {pCopy.deviceLabel}.
               </p>
             </div>
 
@@ -281,7 +282,7 @@ export function Onboarding() {
                   </div>
                   <SliderToggle
                     testId="toggle-folders-permission"
-                    ariaLabel="Full System Access — search every folder on Mac"
+                    ariaLabel={`Full System Access — search every folder on ${pCopy.deviceLabel}`}
                     accent="green"
                     disabled={permBusy}
                     checked={Boolean(
@@ -463,13 +464,13 @@ export function Onboarding() {
               <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
                 <div className="text-[11.5px] text-[#8C877E]">Type Search</div>
                 <div className="mt-1 font-mono text-[15px] font-medium text-[#141413]">
-                  {formatShortcutDisplay(settings?.hotkey ?? 'Option+Space')}
+                  {formatShortcutDisplay(settings?.hotkey ?? pCopy.defaultSearchHotkey)}
                 </div>
               </div>
               <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
                 <div className="text-[11.5px] text-[#8C877E]">Voice Search</div>
                 <div className="mt-1 font-mono text-[15px] font-medium text-[#1D4ED8]">
-                  {formatShortcutDisplay(settings?.voiceHotkey ?? 'Option+Shift+Space')}
+                  {formatShortcutDisplay(settings?.voiceHotkey ?? pCopy.defaultVoiceHotkey)}
                 </div>
               </div>
             </div>

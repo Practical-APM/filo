@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, FileSpreadsheet, FileText, GripVertical, Image as ImageIcon, Mic, RotateCcw } from 'lucide-react'
 import { invokeIpc, listenIpc, startNativeDrag } from './ipcClient'
+import { platformCopy } from './types/ipc'
 import type {
   HandoffOutcome,
   IndexStatus,
@@ -159,6 +160,7 @@ export function App() {
     directHandoffEnabled: false,
   })
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null)
+  const pCopy = platformCopy()
 
   const containerRef = useRef<HTMLElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -725,13 +727,22 @@ export function App() {
           className="flex h-[54px] items-center justify-between border-t border-[rgba(20,20,19,0.07)] px-5 text-[13px] text-[#57534E]"
         >
           <span>No results found for &ldquo;{query.trim()}&rdquo;</span>
-          <button
-            type="button"
-            onClick={() => void invokeIpc('open_preferences_window')}
-            className="text-[12px] text-[#1D4ED8] hover:underline"
-          >
-            Check folders
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void invokeIpc('open_preferences_window', { tab: 'feedback' })}
+              className="text-[12px] text-[#8C877E] hover:text-[#141413] hover:underline"
+            >
+              Report miss
+            </button>
+            <button
+              type="button"
+              onClick={() => void invokeIpc('open_preferences_window', { tab: 'folders' })}
+              className="text-[12px] text-[#1D4ED8] hover:underline"
+            >
+              Check folders
+            </button>
+          </div>
         </div>
       )}
 
@@ -914,9 +925,11 @@ export function App() {
                   data-testid="overlay-handoff-staged"
                   onClick={() => void handleDirectHandoff(stagedFiles)}
                   className="shrink-0 whitespace-nowrap rounded-full bg-[#1D4ED8] px-2.5 py-0.5 font-medium text-white hover:bg-[#1E40AF]"
-                  title="Auto-paste or inject staged files into target window (⌘↵)"
+                  title={`Auto-paste or inject staged files into target window (${pCopy.pasteShortcut})`}
                 >
-                  {targetContext.isFileDialog ? `↵ Insert ${stagedFiles.length}` : `⌘↵ Paste ${stagedFiles.length}`}
+                  {targetContext.isFileDialog
+                    ? `↵ Insert ${stagedFiles.length}`
+                    : `${pCopy.pasteShortcut} Paste ${stagedFiles.length}`}
                 </button>
                 <button
                   type="button"
@@ -981,6 +994,14 @@ export function App() {
                 >
                   <RotateCcw className="h-3 w-3 text-[#1D4ED8]" /> Retry
                 </button>
+                <button
+                  type="button"
+                  data-testid="overlay-voice-report"
+                  onClick={() => void invokeIpc('open_preferences_window', { tab: 'feedback' })}
+                  className="shrink-0 text-[11px] text-[#57534E] hover:text-[#141413] hover:underline"
+                >
+                  Report
+                </button>
               </div>
             </>
           ) : voiceState === 'starting' ? (
@@ -1004,7 +1025,7 @@ export function App() {
           ) : folderAccessBlocked ? (
             <>
               <span className="min-w-0 truncate text-[#B45309]">
-                Downloads &amp; Desktop paused by macOS permission
+                Downloads &amp; Desktop paused by {pCopy.osLabel} permission
               </span>
               <button
                 type="button"
@@ -1021,7 +1042,8 @@ export function App() {
           ) : targetContext.isFileDialog ? (
             <span data-testid="overlay-dialog-detected" className="flex items-center gap-1.5 text-[#1D4ED8]">
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#1D4ED8]" />
-              Upload dialog detected{targetContext.targetApp ? ` in ${targetContext.targetApp}` : ''} — press ⌘↵ or ↵ to insert
+              Upload dialog detected{targetContext.targetApp ? ` in ${targetContext.targetApp}` : ''} — press{' '}
+              {pCopy.pasteShortcut} or ↵ to insert
             </span>
           ) : (
             <span className="flex items-center gap-1.5 text-[#8C877E]">

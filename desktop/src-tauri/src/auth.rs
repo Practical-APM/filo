@@ -253,6 +253,10 @@ fn run_google_loopback_pkce() -> Result<UserIdentity, String> {
 
     let code = extract_query_param(path_and_query, "code")
         .ok_or_else(|| "Google sign-in did not return an authorization code".to_string())?;
+    let returned_state = extract_query_param(path_and_query, "state").unwrap_or_default();
+    if returned_state != state_tok {
+        return Err("Google sign-in state mismatch — please try again".to_string());
+    }
 
     let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:-apple-system,sans-serif;background:#FAF8F5;color:#141413;padding:48px;text-align:center\"><h2>Signed in to Fi/o</h2><p>You can close this browser tab and return to Fi/o.</p></body></html>";
     let _ = stream.write_all(html.as_bytes());

@@ -59,7 +59,7 @@ const ROADMAP_PHASES: RoadmapPhase[] = [
       'Finds exact filenames, typos, and single numbers hidden inside large spreadsheets in under 1 ms.',
       'Select single files or build a multi-file batch across different searches, then drag or copy them together.',
       'Understands everyday questions like "invoice from last Tuesday" or "screenshots from yesterday" offline—even in noisy rooms.',
-      'Lets you choose Manual Folders or opt-in Full System Access, and exposes 5 read-only tools over Local MCP.',
+      'Lets you choose Manual Folders or opt-in Full System Access, and exposes 7 read-only tools over Local MCP.',
     ],
     outcome: 'Locate and drop the right file into your work in under three seconds.',
   },

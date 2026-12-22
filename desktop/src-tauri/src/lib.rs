@@ -303,6 +303,7 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
                 stats.last_wake_us = elapsed_us;
                 let n = stats.hotkey_wake_count;
                 stats.avg_wake_us = ((stats.avg_wake_us * (n - 1)) + elapsed_us) / n;
+                save_reflex_stats(&stats);
             }
         }
         let (onboarding_pending, full_mode, watched) = state
@@ -394,6 +395,7 @@ fn record_drop_metric(state: &DesktopState) {
         stats.enabled = true;
         stats.drop_count += 1;
         stats.last_search_to_drop_ms = elapsed_ms;
+        save_reflex_stats(&stats);
     }
 }
 
@@ -1379,6 +1381,18 @@ fn update_settings(
         }
     }
 
+    if prev.telemetry_opt_in != next.telemetry_opt_in {
+        if let Ok(mut stats) = state.reflex_stats.lock() {
+            if next.telemetry_opt_in {
+                stats.enabled = true;
+                save_reflex_stats(&stats);
+            } else {
+                *stats = LocalReflexStats::default();
+                clear_reflex_stats();
+            }
+        }
+    }
+
     {
         let mut guard = state
             .settings
@@ -1555,8 +1569,11 @@ fn sign_out_account(state: State<'_, DesktopState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn open_preferences_window(app: AppHandle) {
+fn open_preferences_window(app: AppHandle, tab: Option<String>) {
     open_window_by_label(&app, "preferences");
+    if let Some(tab_id) = tab {
+        let _ = app.emit("preferences:switch-tab", tab_id);
+    }
 }
 
 #[tauri::command]
@@ -1642,6 +1659,112 @@ fn open_external_link(url: String) -> Result<(), String> {
 #[tauri::command]
 fn get_entitlements() -> Entitlements {
     Entitlements::default()
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticPacket {
+    pub app_version: String,
+    pub os: String,
+    pub arch: String,
+    pub voice_engine: String,
+    pub noise_cancellation_mode: String,
+    pub semantic_enabled: bool,
+    pub ocr_enabled: bool,
+    pub deep_doc_reading: bool,
+    pub folder_access_mode: String,
+    pub watched_folders_count: usize,
+    pub indexed_files: u64,
+    pub mcp_localhost_enabled: bool,
+    pub embeddings_ready: bool,
+    pub asr_ready: bool,
+    pub microphone_status: String,
+    pub accessibility_granted: bool,
+    pub full_disk_access: bool,
+    pub telemetry_opt_in: bool,
+    pub last_wake_us: u64,
+    pub avg_wake_us: u64,
+    pub drop_count: u64,
+    pub last_search_to_drop_ms: u64,
+}
+
+fn reflex_stats_path() -> PathBuf {
+    AppSettings::app_support_dir().join("reflex_stats.json")
+}
+
+fn load_reflex_stats(enabled: bool) -> LocalReflexStats {
+    if !enabled {
+        return LocalReflexStats::default();
+    }
+    if let Ok(raw) = std::fs::read_to_string(reflex_stats_path()) {
+        if let Ok(mut parsed) = serde_json::from_str::<LocalReflexStats>(&raw) {
+            parsed.enabled = true;
+            return parsed;
+        }
+    }
+    LocalReflexStats {
+        enabled: true,
+        ..Default::default()
+    }
+}
+
+fn save_reflex_stats(stats: &LocalReflexStats) {
+    if !stats.enabled {
+        return;
+    }
+    let path = reflex_stats_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(body) = serde_json::to_string_pretty(stats) {
+        let _ = std::fs::write(path, body);
+    }
+}
+
+fn clear_reflex_stats() {
+    let _ = std::fs::remove_file(reflex_stats_path());
+}
+
+#[tauri::command]
+fn get_diagnostic_packet(app: AppHandle, state: State<'_, DesktopState>) -> DiagnosticPacket {
+    let settings = state.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    let idx = state.indexer.status();
+    let mods = models_status(&state.models_dir);
+    let perms = macos_native::check_permissions(false);
+    let stats = state
+        .reflex_stats
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+
+    DiagnosticPacket {
+        app_version: app.package_info().version.to_string(),
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        voice_engine: if settings.use_system_dictation {
+            "system_dictation".to_string()
+        } else {
+            "offline_neural".to_string()
+        },
+        noise_cancellation_mode: settings.noise_cancellation_mode,
+        semantic_enabled: settings.semantic_enabled,
+        ocr_enabled: settings.ocr_enabled,
+        deep_doc_reading: settings.deep_doc_reading,
+        folder_access_mode: settings.folder_access_mode,
+        watched_folders_count: settings.watched_folders.len(),
+        indexed_files: idx.indexed_files,
+        mcp_localhost_enabled: settings.mcp_localhost_enabled,
+        embeddings_ready: mods.embeddings_ready,
+        asr_ready: mods.asr_ready,
+        microphone_status: perms.microphone_status,
+        accessibility_granted: perms.accessibility_granted,
+        full_disk_access: perms.full_disk_access,
+        telemetry_opt_in: settings.telemetry_opt_in,
+        last_wake_us: state.last_wake_us.load(Ordering::Relaxed),
+        avg_wake_us: stats.avg_wake_us,
+        drop_count: stats.drop_count,
+        last_search_to_drop_ms: stats.last_search_to_drop_ms,
+    }
 }
 
 #[tauri::command]
@@ -2081,11 +2204,26 @@ fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
     let prefs_item = MenuItem::with_id(app, "open_prefs", "Command Center...", true, None::<&str>)?;
     let setup_item = MenuItem::with_id(app, "open_setup", "Setup Wizard...", true, None::<&str>)?;
     let reindex_item = MenuItem::with_id(app, "reindex", "Re-index Folders", true, None::<&str>)?;
+    let feedback_item = MenuItem::with_id(
+        app,
+        "open_feedback",
+        "Report Bug / Feedback...",
+        true,
+        None::<&str>,
+    )?;
 
+    #[cfg(target_os = "macos")]
     let shortcuts = [
         "Option+Space",
         "Option+Shift+Space",
         "Command+Shift+Space",
+        "Control+Space",
+    ];
+    #[cfg(not(target_os = "macos"))]
+    let shortcuts = [
+        "Alt+Space",
+        "Alt+Shift+Space",
+        "Control+Shift+Space",
         "Control+Space",
     ];
     let mut shortcut_menu_items = Vec::new();
@@ -2129,6 +2267,7 @@ fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
             &sep1,
             &shortcut_submenu,
             &mcp_toggle,
+            &feedback_item,
             &sep2,
             &quit_item,
         ],
@@ -2163,6 +2302,9 @@ fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
                 toggle_overlay(app);
             } else if id == "open_prefs" {
                 open_window_by_label(app, "preferences");
+            } else if id == "open_feedback" {
+                open_window_by_label(app, "preferences");
+                let _ = app.emit("preferences:switch-tab", "feedback");
             } else if id == "open_setup" {
                 open_window_by_label(app, "onboarding");
             } else if id == "reindex" {
@@ -2430,10 +2572,7 @@ pub fn run() {
                 last_wake_us: AtomicU64::new(0),
                 wake_started: Mutex::new(None),
                 target_context: Mutex::new(None),
-                reflex_stats: Mutex::new(LocalReflexStats {
-                    enabled: initial_settings.telemetry_opt_in,
-                    ..Default::default()
-                }),
+                reflex_stats: Mutex::new(load_reflex_stats(initial_settings.telemetry_opt_in)),
                 drag_icon_path,
                 db_path,
                 models_dir,
@@ -2526,6 +2665,7 @@ pub fn run() {
             get_entitlements,
             get_local_reflex_stats,
             get_reflex_metrics,
+            get_diagnostic_packet,
             get_mcp_clients_status,
             install_mcp_client,
             get_mcp_config_snippet,

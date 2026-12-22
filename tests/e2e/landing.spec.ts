@@ -186,6 +186,18 @@ test.describe('Fi/o Landing Page', () => {
     await expect(page.getByTestId('release-card-v0.2.0')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.1')).toHaveCount(0)
 
+    // Non-tech Quick Feedback Modal accessible from footer
+    await page.getByTestId('footer-report-feedback').click()
+    await expect(page.getByTestId('feedback-modal')).toBeVisible()
+    await page.getByTestId('web-symptom-voice').click()
+    await page.getByTestId('web-feedback-note').fill('Voice stopped early in quiet room')
+    await expect(page.getByTestId('web-feedback-github')).toHaveAttribute(
+      'href',
+      /issues\/new\?title=/,
+    )
+    await page.getByTestId('feedback-modal-close').click()
+    await expect(page.getByTestId('feedback-modal')).toHaveCount(0)
+
     expect(errors).toEqual([])
   })
 

@@ -279,6 +279,42 @@ async function installFiloBridge(page: Page) {
             }
           case 'get_app_version':
             return '0.2.0'
+          case 'get_local_reflex_stats':
+            return {
+              enabled: state.settings.telemetryOptIn,
+              hotkeyWakeCount: state.settings.telemetryOptIn ? 12 : 0,
+              lastWakeUs: state.settings.telemetryOptIn ? 8400 : 0,
+              avgWakeUs: state.settings.telemetryOptIn ? 9100 : 0,
+              dropCount: state.settings.telemetryOptIn ? 9 : 0,
+              lastSearchToDropMs: state.settings.telemetryOptIn ? 1420 : 0,
+            }
+          case 'set_mcp_allowed_folders':
+            return Array.isArray(args?.folders) ? args.folders : []
+          case 'get_diagnostic_packet':
+            return {
+              appVersion: '0.3.2',
+              os: 'macos',
+              arch: 'aarch64',
+              voiceEngine: 'offline_neural',
+              noiseCancellationMode: 'auto',
+              semanticEnabled: true,
+              ocrEnabled: true,
+              deepDocReading: true,
+              folderAccessMode: state.settings.folderAccessMode,
+              watchedFoldersCount: state.settings.watchedFolders.length,
+              indexedFiles: 315,
+              mcpLocalhostEnabled: state.settings.mcpLocalhostEnabled,
+              embeddingsReady: true,
+              asrReady: true,
+              microphoneStatus: state.perms.microphoneStatus,
+              accessibilityGranted: state.perms.accessibilityGranted,
+              fullDiskAccess: state.perms.fullDiskAccess,
+              telemetryOptIn: state.settings.telemetryOptIn,
+              lastWakeUs: 8400,
+              avgWakeUs: 9100,
+              dropCount: 9,
+              lastSearchToDropMs: 1420,
+            }
           case 'check_for_updates':
             return {
               available: false,
@@ -497,20 +533,33 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await page.getByTestId('cc-add-folder').click()
     await expect(page.getByText('/Users/sakar/Projects')).toBeVisible()
 
-    // MCP tab: 1-click Add to Claude & live Test Connection
+    // MCP tab: 1-click Add to Claude, folder scope toggle & live Test Connection
     await page.getByTestId('cc-tab-mcp').click()
     await page.getByTestId('mcp-client-claude').getByRole('button').click()
     await expect(page.getByTestId('mcp-client-claude')).toContainText('Added')
+    await expect(page.getByTestId('cc-mcp-folder-scope')).toBeVisible()
     await page.getByTestId('cc-test-mcp').click()
     await expect(page.getByTestId('cc-mcp-test-result')).toContainText('Verified live stdio MCP')
 
-    // Account tab: Sign in -> Sign out
+    // Account & Privacy tab: shows honest offline OAuth notice, local sign-in/out & opt-in reflex telemetry
     await page.getByTestId('cc-tab-account').click()
+    await expect(page.getByTestId('cc-oauth-offline-note')).toBeVisible()
     await page.getByTestId('cc-local-name').fill('Sakar')
     await page.getByTestId('cc-local-signin-btn').click()
     await expect(page.getByTestId('cc-account-name')).toHaveText('Sakar')
+    await page.getByTestId('cc-toggle-telemetry').check()
+    await expect(page.getByTestId('cc-reflex-stats-panel')).toContainText('12 / 9')
     await page.getByTestId('cc-sign-out').click()
     await expect(page.getByTestId('cc-local-name')).toBeVisible()
+
+    // Support / Report Issue tab: non-tech 1-tap symptom picker & transparent privacy-safe receipt
+    await page.getByTestId('cc-tab-feedback').click()
+    await expect(page.getByTestId('cc-feedback-section')).toBeVisible()
+    await page.getByTestId('feedback-symptom-search_miss').click()
+    await page.getByTestId('cc-feedback-note').fill('Could not find Q4 vendor tax receipt')
+    await page.getByTestId('cc-toggle-receipt').click()
+    await expect(page.getByTestId('cc-diagnostic-preview')).toContainText('indexed files')
+    await expect(page.getByTestId('cc-diagnostic-preview')).toContainText('v0.3.2')
 
     // Updates tab: check for updates
     await page.getByTestId('cc-tab-updates').click()

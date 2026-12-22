@@ -146,6 +146,91 @@ export interface McpAuditEntry {
   resultCount: number
 }
 
+export interface DeviceCodePrompt {
+  provider: string
+  userCode: string
+  verificationUri: string
+}
+
+export interface LocalReflexStats {
+  enabled: boolean
+  hotkeyWakeCount: number
+  lastWakeUs: number
+  avgWakeUs: number
+  dropCount: number
+  lastSearchToDropMs: number
+}
+
+export interface DiagnosticPacket {
+  appVersion: string
+  os: string
+  arch: string
+  voiceEngine: string
+  noiseCancellationMode: string
+  semanticEnabled: boolean
+  ocrEnabled: boolean
+  deepDocReading: boolean
+  folderAccessMode: string
+  watchedFoldersCount: number
+  indexedFiles: number
+  mcpLocalhostEnabled: boolean
+  embeddingsReady: boolean
+  asrReady: boolean
+  microphoneStatus: string
+  accessibilityGranted: boolean
+  fullDiskAccess: boolean
+  telemetryOptIn: boolean
+  lastWakeUs: number
+  avgWakeUs: number
+  dropCount: number
+  lastSearchToDropMs: number
+}
+
+export type DesktopPlatform = 'macos' | 'windows' | 'linux'
+
+export function detectDesktopPlatform(): DesktopPlatform {
+  if (typeof navigator === 'undefined') return 'macos'
+  const nav = `${navigator.platform ?? ''} ${navigator.userAgent ?? ''}`.toLowerCase()
+  if (nav.includes('win')) return 'windows'
+  if (nav.includes('linux') && !nav.includes('android')) return 'linux'
+  return 'macos'
+}
+
+export function platformCopy(os?: DesktopPlatform) {
+  const active = os ?? detectDesktopPlatform()
+  if (active === 'windows') {
+    return {
+      os: active,
+      deviceLabel: 'PC',
+      osLabel: 'Windows',
+      defaultSearchHotkey: 'Alt+Space',
+      defaultVoiceHotkey: 'Alt+Shift+Space',
+      pasteShortcut: 'Ctrl+↵',
+      systemDefaultMic: 'Windows System Default',
+    }
+  }
+  if (active === 'linux') {
+    return {
+      os: active,
+      deviceLabel: 'Linux desktop',
+      osLabel: 'Linux',
+      defaultSearchHotkey: 'Alt+Space',
+      defaultVoiceHotkey: 'Alt+Shift+Space',
+      pasteShortcut: 'Ctrl+↵',
+      systemDefaultMic: 'System Default Mic',
+    }
+  }
+  return {
+    os: active,
+    deviceLabel: 'Mac',
+    osLabel: 'macOS',
+    defaultSearchHotkey: 'Option+Space',
+    defaultVoiceHotkey: 'Option+Shift+Space',
+    pasteShortcut: '⌘↵',
+    systemDefaultMic: 'macOS System Default',
+  }
+}
+
 export function formatShortcutDisplay(raw: string): string {
   return raw
     .replace(/\bCommand\b/gi, '⌘')

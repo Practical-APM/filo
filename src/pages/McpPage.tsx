@@ -320,6 +320,19 @@ export default function McpPage({ onNavigate }: McpPageProps) {
             <pre className="mt-4 overflow-x-auto rounded-[12px] bg-[#141413] p-4 font-mono text-[12.5px] leading-[1.65] text-[#FAF8F5]">
               {activeFw.code}
             </pre>
+            {(fwTab === 'typescript' || fwTab === 'python') && (
+              <p className="mt-3 text-[12.5px] text-[#57534E]">
+                Unzip{' '}
+                <code className="font-mono text-[12px]">Filo_MCP_SDK_Bundle_v0.3.0.zip</code> and
+                install locally with{' '}
+                <code className="font-mono text-[12px]">
+                  {fwTab === 'typescript'
+                    ? 'npm install ./filo-mcp-ts'
+                    : 'pip install ./filo-mcp-py'}
+                </code>{' '}
+                (zero external runtime dependencies).
+              </p>
+            )}
           </div>
         </div>
       </section>
