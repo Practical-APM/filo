@@ -13,13 +13,17 @@ import {
   Mail,
   MessageSquarePlus,
   Mic,
+  Pencil,
   Play,
   RefreshCw,
+  Search,
   ShieldCheck,
+  Tag,
   Terminal,
   Trash2,
   User,
   UserCheck,
+  X,
 } from 'lucide-react'
 import { HotkeyRecorder } from './components/HotkeyRecorder'
 import { SliderToggle } from './components/SliderToggle'
@@ -30,6 +34,7 @@ import type {
   AudioInputDeviceInfo,
   DeviceCodePrompt,
   DiagnosticPacket,
+  FileAliasRecord,
   IndexStatus,
   LocalReflexStats,
   McpAuditEntry,
@@ -39,12 +44,13 @@ import type {
   McpTestResult,
   OAuthCapabilities,
   PermissionStatus,
+  SearchResult,
   UpdateCheckPayload,
   UserIdentity,
   WatchedFoldersPayload,
 } from './types/ipc'
 
-type TabId = 'shortcuts' | 'folders' | 'voice' | 'mcp' | 'updates' | 'account' | 'feedback'
+type TabId = 'shortcuts' | 'folders' | 'voice' | 'safety' | 'mcp' | 'updates' | 'account' | 'feedback'
 
 const SYMPTOM_CARDS: Array<{ id: string; title: string; subtitle: string }> = [
   {
@@ -84,6 +90,7 @@ const SIDEBAR_GROUPS: {
       { id: 'shortcuts', label: 'Hotkeys', icon: Keyboard },
       { id: 'folders', label: 'Folders', icon: FolderOpen },
       { id: 'voice', label: 'Voice & AI', icon: Mic },
+      { id: 'safety', label: 'Safety & Aliases', icon: ShieldCheck },
     ],
   },
   {
@@ -111,7 +118,7 @@ export function Preferences() {
   const [perms, setPerms] = useState<PermissionStatus | null>(null)
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([])
   const [installingMcp, setInstallingMcp] = useState<string | null>(null)
-  const [appVersion, setAppVersion] = useState('0.3.6')
+  const [appVersion, setAppVersion] = useState('0.4.0')
   const [showAdvancedEngines, setShowAdvancedEngines] = useState(false)
 
   const [mcpSnippet, setMcpSnippet] = useState('')
@@ -149,7 +156,95 @@ export function Preferences() {
   const [copiedFeedback, setCopiedFeedback] = useState(false)
   const [sendingFeedback, setSendingFeedback] = useState(false)
   const [feedbackBanner, setFeedbackBanner] = useState<{ ok: boolean; text: string } | null>(null)
+  const [fileAliases, setFileAliases] = useState<FileAliasRecord[]>([])
+  const [aliasSearchQuery, setAliasSearchQuery] = useState('')
+  const [aliasFileHits, setAliasFileHits] = useState<SearchResult[]>([])
+  const [selectedAliasFile, setSelectedAliasFile] = useState<SearchResult | null>(null)
+  const [aliasPhraseDraft, setAliasPhraseDraft] = useState('')
+  const [aliasFormError, setAliasFormError] = useState<string | null>(null)
+  const [savingAlias, setSavingAlias] = useState(false)
+  const [editingAliasId, setEditingAliasId] = useState<string | null>(null)
+  const [editingAliasDraft, setEditingAliasDraft] = useState('')
+  const [blockedTermDraft, setBlockedTermDraft] = useState('')
   const pCopy = platformCopy()
+
+  useEffect(() => {
+    if (tab !== 'safety') return
+    let active = true
+    const timer = window.setTimeout(() => {
+      void invokeIpc<SearchResult[]>('search_files_for_alias', {
+        query: aliasSearchQuery.trim(),
+        limit: 5,
+      })
+        .then((rows) => {
+          if (active && Array.isArray(rows)) setAliasFileHits(rows)
+        })
+        .catch(() => {})
+    }, 90)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [tab, aliasSearchQuery])
+
+  const handleBrowseAliasFile = async () => {
+    setAliasFormError(null)
+    try {
+      const picked = await invokeIpc<SearchResult | null>('pick_alias_file')
+      if (picked) {
+        setSelectedAliasFile(picked)
+        setAliasSearchQuery('')
+      }
+    } catch (err) {
+      setAliasFormError(String(err))
+    }
+  }
+
+  const handleCreateAlias = async () => {
+    const target = selectedAliasFile
+    const clean = aliasPhraseDraft.trim()
+    if (!target) {
+      setAliasFormError('Pick a file or browse from your computer first.')
+      return
+    }
+    if (clean.length < 2) {
+      setAliasFormError('Enter at least 2 characters for the voice nickname.')
+      return
+    }
+    setSavingAlias(true)
+    setAliasFormError(null)
+    try {
+      const rec = await invokeIpc<FileAliasRecord>('set_file_alias', {
+        fileId: target.fileId,
+        alias: clean,
+      })
+      setFileAliases((prev) => [rec, ...prev.filter((item) => item.id !== rec.id)])
+      setSelectedAliasFile(null)
+      setAliasPhraseDraft('')
+      setAliasSearchQuery('')
+    } catch (err) {
+      setAliasFormError(String(err))
+    } finally {
+      setSavingAlias(false)
+    }
+  }
+
+  const handleSaveEditedAlias = async (row: FileAliasRecord) => {
+    const clean = editingAliasDraft.trim()
+    if (clean.length < 2) return
+    try {
+      const updated = await invokeIpc<FileAliasRecord>('rename_file_alias', {
+        fileId: row.fileId,
+        oldAlias: row.alias,
+        newAlias: clean,
+      })
+      setFileAliases((prev) => [updated, ...prev.filter((item) => item.id !== row.id && item.id !== updated.id)])
+      setEditingAliasId(null)
+      setEditingAliasDraft('')
+    } catch (err) {
+      setAliasFormError(String(err))
+    }
+  }
 
   useEffect(() => {
     const load = () => {
@@ -185,6 +280,11 @@ export function Preferences() {
       void invokeIpc<DiagnosticPacket>('get_diagnostic_packet')
         .then(setDiagnosticPacket)
         .catch(() => {})
+      void invokeIpc<FileAliasRecord[]>('list_file_aliases')
+        .then((rows) => {
+          if (Array.isArray(rows)) setFileAliases(rows)
+        })
+        .catch(() => {})
     }
     load()
     void invokeIpc<string>('get_mcp_config_snippet').then(setMcpSnippet)
@@ -207,7 +307,11 @@ export function Preferences() {
     })
     const unSwitchTab = listenIpc<string>('preferences:switch-tab', (e) => {
       const next = e.payload as TabId
-      if (['shortcuts', 'folders', 'voice', 'mcp', 'updates', 'account', 'feedback'].includes(next)) {
+      if (
+        ['shortcuts', 'folders', 'voice', 'safety', 'mcp', 'updates', 'account', 'feedback'].includes(
+          next,
+        )
+      ) {
         setTab(next)
       }
     })
@@ -600,6 +704,8 @@ export function Preferences() {
               <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
                 <span>↵ Copy</span>
                 <span>{pCopy.pasteShortcut} Paste / Fill popup</span>
+                <span>{pCopy.osLabel === 'macOS' ? '⌘K' : 'Ctrl+K'} Actions &amp; Convert</span>
+                <span>{pCopy.osLabel === 'macOS' ? '⌘⇧↵' : 'Ctrl+Shift+↵'} Run &amp; Copy</span>
                 <span>{pCopy.snippetShortcut} Copy snippet</span>
                 <span>{pCopy.revealShortcut} Show in {pCopy.fileManagerLabel}</span>
               </div>
@@ -965,6 +1071,350 @@ export function Preferences() {
                       onChange={(useSystemDictation) => void saveSettings({ useSystemDictation })}
                     />
                   </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {tab === 'safety' && settings && (
+          <section className="space-y-5">
+            <div>
+              <h2 className="font-editorial text-[28px] leading-[1.1] tracking-[-0.02em]">
+                Safety &amp; Personal Aliases
+              </h2>
+              <p className="mt-1 text-[13px] text-[#57534E]">
+                Protect credential files automatically, choose whether to preview before pasting, and
+                manage your personal voice nicknames.
+              </p>
+            </div>
+
+            <div className="overflow-hidden rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white divide-y divide-[rgba(20,20,19,0.06)]">
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div>
+                  <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                    <span>Sensitive-File Vault Exclusion</span>
+                    <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
+                      {settings.sensitiveGuardrailEnabled !== false ? 'Protected' : 'Off'}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                    Blocks <code className="font-mono">.ssh</code>, <code className="font-mono">Keychain</code>,{' '}
+                    <code className="font-mono">Passwords</code>, <code className="font-mono">*credentials*</code>,{' '}
+                    <code className="font-mono">*secret*</code>, <code className="font-mono">*seed*</code>, and{' '}
+                    <code className="font-mono">.pem/.kdbx</code> files from both search results and AI MCP tools
+                  </div>
+                </div>
+                <SliderToggle
+                  testId="cc-toggle-guardrail"
+                  ariaLabel="Sensitive-File Vault Exclusion"
+                  accent="green"
+                  checked={settings.sensitiveGuardrailEnabled !== false}
+                  onChange={(sensitiveGuardrailEnabled) =>
+                    void saveSettings({ sensitiveGuardrailEnabled })
+                  }
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div>
+                  <div className="text-[13.5px] font-medium">
+                    Confirm Preview Card Before Paste / Insert
+                  </div>
+                  <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                    Shows filename, size, modified date &amp; local transform buttons on Enter before pasting into an app
+                  </div>
+                </div>
+                <SliderToggle
+                  testId="cc-toggle-confirm-buffer"
+                  ariaLabel="Confirm Preview Card Before Paste"
+                  checked={Boolean(settings.confirmBeforeInsert)}
+                  onChange={(confirmBeforeInsert) => void saveSettings({ confirmBeforeInsert })}
+                />
+              </div>
+
+              <div className="px-4 py-3.5">
+                <div className="text-[13px] font-medium text-[#141413]">Custom Blocked Keywords</div>
+                <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                  Any filename or path containing these words stays hidden when the guardrail is active.
+                </div>
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  {(settings.customBlockedTerms ?? []).map((term) => (
+                    <span
+                      key={term}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-2.5 py-0.5 text-[11.5px] text-[#141413]"
+                    >
+                      <span>{term}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void saveSettings({
+                            customBlockedTerms: (settings.customBlockedTerms ?? []).filter(
+                              (t) => t !== term,
+                            ),
+                          })
+                        }
+                        className="text-[#8C877E] hover:text-[#141413]"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  <input
+                    data-testid="cc-blocked-term-input"
+                    type="text"
+                    value={blockedTermDraft}
+                    onChange={(e) => setBlockedTermDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        const clean = blockedTermDraft.trim()
+                        if (clean.length < 2) return
+                        const next = Array.from(
+                          new Set([...(settings.customBlockedTerms ?? []), clean]),
+                        )
+                        setBlockedTermDraft('')
+                        void saveSettings({ customBlockedTerms: next })
+                      }
+                    }}
+                    placeholder="Add keyword (e.g. tax_return)…"
+                    className="min-w-[180px] rounded-full border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-3 py-1 text-[12px] text-[#141413] placeholder:text-[#8C877E] focus:border-[#1D4ED8] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    data-testid="cc-blocked-term-add"
+                    onClick={() => {
+                      const clean = blockedTermDraft.trim()
+                      if (clean.length < 2) return
+                      const next = Array.from(
+                        new Set([...(settings.customBlockedTerms ?? []), clean]),
+                      )
+                      setBlockedTermDraft('')
+                      void saveSettings({ customBlockedTerms: next })
+                    }}
+                    className="rounded-full bg-[#141413] px-3 py-1 text-[11.5px] font-medium text-[#FAF8F5]"
+                  >
+                    Block
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-hidden rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white">
+              <div className="flex items-center justify-between border-b border-[rgba(20,20,19,0.06)] bg-[#FAF8F5] px-4 py-2.5">
+                <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#141413]">
+                  <Tag className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                  <span>Personal Voice Dictionary &amp; Pinned Aliases</span>
+                </div>
+                <span className="font-mono text-[11px] text-[#8C877E]">
+                  {fileAliases.length} saved
+                </span>
+              </div>
+
+              {/* Direct Alias Composer straight inside Command Center */}
+              <div className="space-y-2.5 border-b border-[rgba(20,20,19,0.06)] bg-[#FAF8F5]/45 px-4 py-3.5">
+                {selectedAliasFile ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#1D4ED8]/25 bg-[#EFF6FF]/65 px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-[12.5px] font-medium text-[#141413]">
+                        {selectedAliasFile.filename}
+                      </div>
+                      <div className="truncate font-mono text-[10.5px] text-[#57534E]">
+                        {selectedAliasFile.uri}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAliasFile(null)}
+                      aria-label="Clear selected file"
+                      className="rounded-full p-1 text-[#57534E] hover:bg-white hover:text-[#141413]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8C877E]" />
+                        <input
+                          data-testid="cc-alias-search-input"
+                          type="text"
+                          value={aliasSearchQuery}
+                          onChange={(e) => {
+                            setAliasSearchQuery(e.target.value)
+                            setAliasFormError(null)
+                          }}
+                          placeholder="Search indexed files (or browse any file)…"
+                          className="w-full rounded-full border border-[rgba(20,20,19,0.12)] bg-white py-1.5 pr-3 pl-8 text-[12px] text-[#141413] placeholder:text-[#8C877E] focus:border-[#1D4ED8] focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="cc-alias-browse-btn"
+                        onClick={() => void handleBrowseAliasFile()}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3 py-1.5 text-[11.5px] font-medium text-[#141413] hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        Browse File…
+                      </button>
+                    </div>
+                    {aliasFileHits.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {aliasFileHits.slice(0, 4).map((hit, idx) => (
+                          <button
+                            key={hit.fileId}
+                            type="button"
+                            data-testid={`cc-alias-pick-${idx}`}
+                            onClick={() => {
+                              setSelectedAliasFile(hit)
+                              setAliasFormError(null)
+                            }}
+                            className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.1)] bg-white px-2.5 py-1 text-[11px] text-[#141413] hover:border-[#1D4ED8] hover:bg-[#EFF6FF]/60"
+                            title={hit.uri}
+                          >
+                            <span className="truncate font-medium">{hit.filename}</span>
+                            <span className="shrink-0 font-mono text-[10px] text-[#8C877E]">
+                              .{hit.extension || 'file'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <input
+                    data-testid="cc-alias-phrase-input"
+                    type="text"
+                    value={aliasPhraseDraft}
+                    onChange={(e) => {
+                      setAliasPhraseDraft(e.target.value)
+                      setAliasFormError(null)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        void handleCreateAlias()
+                      }
+                    }}
+                    placeholder='Voice nickname (e.g. "my PAN card", "Q4 deck")'
+                    className="min-w-0 flex-1 rounded-full border border-[rgba(20,20,19,0.12)] bg-white px-3.5 py-1.5 text-[12px] text-[#141413] placeholder:text-[#8C877E] focus:border-[#1D4ED8] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    data-testid="cc-alias-save-btn"
+                    disabled={savingAlias}
+                    onClick={() => void handleCreateAlias()}
+                    className="shrink-0 rounded-full bg-[#141413] px-4 py-1.5 text-[12px] font-medium text-[#FAF8F5] transition hover:bg-[#1D4ED8] disabled:opacity-50"
+                  >
+                    {savingAlias ? 'Pinning…' : 'Pin Alias'}
+                  </button>
+                </div>
+
+                {aliasFormError && (
+                  <div className="text-[11.5px] text-[#B45309]">{aliasFormError}</div>
+                )}
+              </div>
+
+              {fileAliases.length === 0 ? (
+                <div className="px-4 py-5 text-[12.5px] leading-[1.55] text-[#8C877E]">
+                  No pinned aliases yet. Pick or search a file above to teach Fi/o nicknames like
+                  &ldquo;my PAN card&rdquo; or &ldquo;Q4 deck&rdquo;, or press{' '}
+                  <strong className="font-medium text-[#141413]">
+                    {pCopy.osLabel === 'macOS' ? '⌘K' : 'Ctrl+K'}
+                  </strong>{' '}
+                  inside the search bar anytime.
+                </div>
+              ) : (
+                <div className="divide-y divide-[rgba(20,20,19,0.06)]">
+                  {fileAliases.map((row) => (
+                    <div
+                      key={row.id}
+                      data-testid="cc-alias-row"
+                      className="flex items-center justify-between gap-3 px-4 py-3 text-[12.5px]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        {editingAliasId === row.id ? (
+                          <div className="flex items-center gap-2">
+                            <input
+                              data-testid="cc-alias-edit-input"
+                              type="text"
+                              value={editingAliasDraft}
+                              onChange={(e) => setEditingAliasDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault()
+                                  void handleSaveEditedAlias(row)
+                                } else if (e.key === 'Escape') {
+                                  setEditingAliasId(null)
+                                }
+                              }}
+                              autoFocus
+                              className="w-48 rounded-full border border-[#1D4ED8] bg-white px-2.5 py-0.5 text-[11.5px] text-[#141413] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              data-testid="cc-alias-edit-save"
+                              onClick={() => void handleSaveEditedAlias(row)}
+                              className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-2.5 py-0.5 text-[11px] font-medium text-white"
+                            >
+                              <Check className="h-3 w-3" /> Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingAliasId(null)}
+                              className="text-[11px] text-[#8C877E] hover:text-[#141413]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-medium text-[#1D4ED8]">
+                              {row.alias}
+                            </span>
+                            <span className="truncate font-medium text-[#141413]">
+                              {row.filename}
+                            </span>
+                          </div>
+                        )}
+                        <div className="mt-0.5 truncate font-mono text-[11px] text-[#8C877E]">
+                          {row.uri}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="cc-alias-edit-btn"
+                          title="Rename voice alias"
+                          onClick={() => {
+                            setEditingAliasId(row.id)
+                            setEditingAliasDraft(row.alias)
+                          }}
+                          className="rounded p-1 text-[#8C877E] hover:bg-[#FAF8F5] hover:text-[#141413]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Remove alias"
+                          onClick={() =>
+                            void invokeIpc<boolean>('remove_file_alias', {
+                              fileId: row.fileId,
+                              alias: row.alias,
+                            }).then(() =>
+                              setFileAliases((prev) => prev.filter((item) => item.id !== row.id)),
+                            )
+                          }
+                          className="rounded p-1 text-[#8C877E] hover:bg-[#FAF8F5] hover:text-[#1D4ED8]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

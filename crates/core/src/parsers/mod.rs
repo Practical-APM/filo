@@ -416,7 +416,7 @@ fn parse_image(path: &Path, size_bytes: u64) -> Result<ParsedDocument> {
     })
 }
 
-fn acquire_pdfium(pdfium_dir: Option<&Path>) -> Option<Pdfium> {
+pub(crate) fn acquire_pdfium(pdfium_dir: Option<&Path>) -> Option<Pdfium> {
     use pdfium_render::prelude::PdfiumError;
     static PDFIUM_INIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = PDFIUM_INIT_LOCK.lock().ok()?;

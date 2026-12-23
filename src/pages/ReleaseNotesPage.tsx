@@ -21,10 +21,45 @@ interface ReleaseEntry {
 
 const RELEASES: ReleaseEntry[] = [
   {
+    id: 'v0.4.0',
+    version: 'v0.4.0',
+    kind: 'Major Update',
+    date: 'Phase 4 Complete · Quick Actions & Safe Context',
+    headline: 'Convert & slice files in place, pin voice aliases, and protect sensitive folders automatically.',
+    pmStory:
+      'Finding a file fast is great—until you realize a PDF needs to be a Word doc, a screenshot is twice too wide, or a spreadsheet has 4,000 extra rows. Version 0.4.0 completes Phase 4: prepare clean ready-to-drop copies right inside Fi/o without touching your originals, pin personal voice nicknames, and block credential files automatically.',
+    highlights: [
+      {
+        badge: 'New',
+        title: 'All-Type Local Convert, Receipts → PDF, Sheet Tables & Batch Rename',
+        detail:
+          'Turn PDFs into Word (.docx), plain text (.txt), single PNGs, All-Pages PNG zips, or lighter split/merged PDFs; wrap Word, Notes, Code, Spreadsheets, or multiple receipt photos straight into clean multi-page PDFs; slice Excel/CSV rows; strip photo backgrounds; and batch-rename or ZIP files without touching originals.',
+      },
+      {
+        badge: 'New',
+        title: 'Slash Shortcuts, ⌘K Action Palette, Copy Full Text & ⌘⇧↵ Run & Copy',
+        detail:
+          'Drop quick shortcuts (/pdf, /docx, /txt, /webp, /nobg, /resize 800, /split 1-3) or open the ⌘K action palette to filter actions with arrow keys, copy a file’s full readable text in one click, or run + copy/paste converted files in a single keystroke.',
+      },
+      {
+        badge: 'New',
+        title: 'Personal Voice Aliases ("my PAN card", "Q4 deck")',
+        detail:
+          'Pin any everyday phrase to a file right inside Actions and manage your saved nicknames under Command Center → Safety & Aliases—plus smarter learning from your frequent picks.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Sensitive-File Guardrail ON by default',
+        detail:
+          'Automatically keeps .ssh keys, Passwords, Keychain files, credentials, and custom blocked words out of both overlay search results and Local MCP AI tools.',
+      },
+    ],
+  },
+  {
     id: 'v0.3.6',
     version: 'v0.3.6',
     kind: 'Feature Update',
-    date: 'Latest · Silky Speed & In-Place Actions',
+    date: 'Silky Speed & In-Place Actions',
     headline: 'Instant zero-lag copy, in-place snippet & folder actions, and a calmer Command Center.',
     pmStory:
       'You should not have to drag an entire spreadsheet just to copy one invoice line—or wade through technical toggles to adjust your mic. Version 0.3.6 removes subtle pauses, adds single-keystroke snippet & folder actions, and makes everyday controls effortless.',

@@ -12,15 +12,26 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use auth::{open_external_url, OAuthCapabilities};
-use filo_core::db::Database;
+use filo_core::db::{Database, FileAliasRecord, FileMetadata};
 use filo_core::embeddings::EmbeddingEngine;
 use filo_core::entitlements::{Entitlements, LocalReflexStats};
+use filo_core::guardrails::is_sensitive_path;
 use filo_core::indexer::{resolve_watch_roots_scoped, IndexStatus, IndexerHandle, IndexerOptions};
 use filo_core::mcp::{
     read_mcp_audit_logs, McpHttpHandle, McpPolicy, StagedBrowserFile, StagedHandoffBatch,
 };
 use filo_core::models::{download_missing_models, models_status, ModelsStatus};
-use filo_core::search::{search_fts, search_hybrid, SearchMode, SearchResult};
+use filo_core::search::context::context_app_profile_label;
+use filo_core::search::{
+    count_hidden_sensitive_matches, search_fts_with_options, search_hybrid_with_options,
+    short_parent_hint, MatchType, SearchMode, SearchOptions, SearchResult, SourceType,
+};
+use filo_core::transforms::{
+    execute_batch_transform_to_cache, execute_transform_to_cache, inspect_file_media_meta,
+    parse_command_intent, resolve_transform_for_file, supported_actions_for_extension,
+    BatchTransformAction, BatchTransformOutput, CommandActionHint, ParsedCommandIntent,
+    TransformAction, TransformActionSpec, TransformOutput,
+};
 use filo_core::voice::{
     list_audio_input_devices as list_core_audio_devices, AudioInputDeviceInfo,
     FallbackCaptureSession, MoonshineAsrEngine,
@@ -48,10 +59,12 @@ pub enum ActiveVoiceSession {
 
 pub struct SearchRequest {
     seq: u64,
+    raw_query: String,
     query: String,
     mode: SearchMode,
     limit: usize,
     fts_ids: Vec<String>,
+    options: SearchOptions,
 }
 
 pub struct DesktopState {
@@ -97,9 +110,28 @@ pub struct VoiceErrorPayload {
 pub struct OverlayWokePayload {
     pub mode: String,
     pub target_app: Option<String>,
+    pub context_label: Option<String>,
     pub is_file_dialog: bool,
     pub accessibility_granted: bool,
     pub direct_handoff_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilePreviewInfo {
+    pub file_id: String,
+    pub filename: String,
+    pub extension: String,
+    pub uri: String,
+    pub size_bytes: u64,
+    pub modified_at: i64,
+    pub aliases: Vec<String>,
+    pub supported_actions: Vec<TransformActionSpec>,
+    pub context_label: Option<String>,
+    pub preview_excerpt: Option<String>,
+    pub page_count: Option<usize>,
+    pub dimensions: Option<(u32, u32)>,
+    pub sheet_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -263,12 +295,14 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
         .unwrap_or((handoff::has_accessibility_permission(), false));
 
     center_on_active_monitor(app, &window);
+    let context_label = context_app_profile_label(target_app.as_deref()).map(ToString::to_string);
     macos_native::show_overlay(app, &window);
     let _ = app.emit(
         "overlay:woke",
         OverlayWokePayload {
             mode: mode.to_string(),
             target_app,
+            context_label,
             is_file_dialog,
             accessibility_granted,
             direct_handoff_enabled,
@@ -372,9 +406,61 @@ fn restore_accessory_if_idle(app: &AppHandle) {
 }
 
 fn resolve_file_path(state: &DesktopState, file_id: &str) -> Option<PathBuf> {
+    if let Some(raw_staged) = file_id.strip_prefix("staged:") {
+        let candidate = PathBuf::from(raw_staged);
+        let cache_root = PathBuf::from(filo_core::TEMP_CACHE_DIR);
+        if let (Ok(canon_root), Ok(canon_cand)) =
+            (cache_root.canonicalize(), candidate.canonicalize())
+        {
+            if canon_cand.starts_with(&canon_root) && canon_cand.is_file() {
+                return Some(canon_cand);
+            }
+        }
+        return None;
+    }
     let db = state.read_db.lock().ok()?;
     let record = db.get_file_by_id(file_id).ok().flatten()?;
     Some(PathBuf::from(record.local_cache_path.unwrap_or(record.uri)))
+}
+
+fn spawn_record_selection(db_path: PathBuf, file_ids: Vec<String>) {
+    let real_ids: Vec<String> = file_ids
+        .into_iter()
+        .filter(|id| !id.is_empty() && !id.starts_with("staged:"))
+        .collect();
+    if real_ids.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Ok(db) = Database::open(&db_path) {
+            for id in real_ids {
+                let _ = db.record_file_selection(&id);
+            }
+        }
+    });
+}
+
+fn build_search_options(state: &DesktopState) -> SearchOptions {
+    let target_app = state
+        .target_context
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|ctx| ctx.app_name.clone()));
+    let (guardrail, blocked) = state
+        .settings
+        .lock()
+        .map(|s| {
+            (
+                s.sensitive_guardrail_enabled,
+                s.custom_blocked_terms.clone(),
+            )
+        })
+        .unwrap_or((true, Vec::new()));
+    SearchOptions {
+        target_app,
+        sensitive_guardrail: guardrail,
+        custom_blocked_terms: blocked,
+    }
 }
 
 fn record_drop_metric_with_action(state: &DesktopState, exit_action: &str, staged_count: usize) {
@@ -452,13 +538,22 @@ fn search_files(
     let max_results = limit.unwrap_or(6).clamp(1, 20);
     let seq = state.search_seq.fetch_add(1, Ordering::Relaxed) + 1;
     let search_mode = mode.unwrap_or_default();
+    let options = build_search_options(&state);
+    let parsed_cmd = parse_command_intent(&query);
+    let effective_query =
+        if parsed_cmd.action_hint.is_some() && !parsed_cmd.clean_search_query.is_empty() {
+            parsed_cmd.clean_search_query
+        } else {
+            query.clone()
+        };
 
     // Always return `< 2ms` FTS5 hits immediately so typing never blocks on cold ONNX loads.
     let fts_hits = {
         let Ok(db) = state.read_db.lock() else {
             return Vec::new();
         };
-        search_fts(db.conn(), &query, max_results).unwrap_or_default()
+        search_fts_with_options(db.conn(), &effective_query, max_results, &options)
+            .unwrap_or_default()
     };
 
     let semantic_enabled = state
@@ -467,7 +562,7 @@ fn search_files(
         .map(|s| s.semantic_enabled)
         .unwrap_or(true);
 
-    let trimmed = query.trim();
+    let trimmed = effective_query.trim();
     let looks_like_ext = trimmed.contains('.')
         && !trimmed.contains(' ')
         && trimmed
@@ -485,10 +580,12 @@ fn search_files(
         let fts_ids: Vec<String> = fts_hits.iter().map(|r| r.file_id.clone()).collect();
         let _ = state.search_tx.send(SearchRequest {
             seq,
-            query,
+            raw_query: query,
+            query: effective_query,
             mode: search_mode,
             limit: max_results,
             fts_ids,
+            options,
         });
     }
 
@@ -496,8 +593,29 @@ fn search_files(
 }
 
 #[tauri::command]
+fn parse_search_command(query: String) -> ParsedCommandIntent {
+    parse_command_intent(&query)
+}
+
+#[tauri::command]
+fn check_guardrail_hidden_count(state: State<'_, DesktopState>, query: String) -> usize {
+    let options = build_search_options(&state);
+    let parsed_cmd = parse_command_intent(&query);
+    let effective = if parsed_cmd.action_hint.is_some() && !parsed_cmd.clean_search_query.is_empty()
+    {
+        parsed_cmd.clean_search_query
+    } else {
+        query
+    };
+    let Ok(db) = state.read_db.lock() else {
+        return 0;
+    };
+    count_hidden_sensitive_matches(db.conn(), &effective, &options)
+}
+
+#[tauri::command]
 fn resize_overlay(window: tauri::Window, height: f64) -> Result<(), String> {
-    let clamped = height.clamp(68.0, 500.0);
+    let clamped = height.clamp(68.0, 660.0);
     window
         .set_size(LogicalSize::new(640.0, clamped))
         .map_err(|err| err.to_string())
@@ -815,6 +933,7 @@ fn start_drag_out(state: State<'_, DesktopState>, file_id: String) -> Result<Dra
     if !filo_core::platform::verify_readable(&path) {
         return Err(format!("file is no longer readable: {}", path.display()));
     }
+    spawn_record_selection(state.db_path.clone(), vec![file_id]);
     state.is_dragging.store(true, Ordering::Relaxed);
     Ok(DragPayload {
         uri: path.to_string_lossy().to_string(),
@@ -854,13 +973,14 @@ fn copy_files_to_clipboard(
     file_ids: Vec<String>,
 ) -> Result<(), String> {
     let mut paths = Vec::with_capacity(file_ids.len());
-    for file_id in file_ids {
-        let path = resolve_file_path(&state, &file_id)
+    for file_id in &file_ids {
+        let path = resolve_file_path(&state, file_id)
             .ok_or_else(|| format!("unknown file id: {file_id}"))?;
         paths.push(path);
     }
     let copied_count = paths.len();
     macos_native::copy_files_to_pasteboard(&paths)?;
+    spawn_record_selection(state.db_path.clone(), file_ids);
     let target = state.target_context.lock().ok().and_then(|g| g.clone());
     record_drop_metric_with_action(&state, "copy", copied_count);
     if let Ok(listener_guard) = state.mcp_listener.lock() {
@@ -936,6 +1056,82 @@ fn copy_text_to_clipboard(
 }
 
 #[tauri::command]
+fn copy_extracted_file_text(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    file_id: String,
+) -> Result<usize, String> {
+    let (resolved_path, chunks_text) = if file_id.starts_with("staged:") {
+        let staged = resolve_file_path(&state, &file_id)
+            .ok_or_else(|| format!("staged file no longer available: {file_id}"))?;
+        (staged, String::new())
+    } else {
+        let db = state
+            .read_db
+            .lock()
+            .map_err(|_| "db lock poisoned".to_string())?;
+        let record = db
+            .get_file_by_id(&file_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("unknown file id: {file_id}"))?;
+        let chunk_joined = db
+            .read_file_chunks(&file_id, 0, 40)
+            .ok()
+            .map(|(_, rows)| {
+                rows.into_iter()
+                    .map(|(_, t)| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            })
+            .unwrap_or_default();
+        let combined = if !chunk_joined.is_empty() {
+            chunk_joined
+        } else {
+            db.read_spreadsheet_rows(&file_id, None, 50)
+                .ok()
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|(meta, text)| format!("{meta}: {text}"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default()
+        };
+        let path = PathBuf::from(record.local_cache_path.unwrap_or(record.uri));
+        (path, combined)
+    };
+
+    let mut final_text = chunks_text;
+    if final_text.trim().is_empty() {
+        if let Ok(meta) = std::fs::metadata(&resolved_path) {
+            let pdfium_dir = resolve_pdfium_dir(&app);
+            if let Ok(parsed) =
+                filo_core::parsers::parse_file(&resolved_path, meta.len(), pdfium_dir.as_deref())
+            {
+                final_text = parsed.chunks.join("\n\n");
+            }
+        }
+    }
+
+    let cleaned: String = final_text.trim().chars().take(64_000).collect();
+    if cleaned.is_empty() {
+        return Err("no extractable text found in this file".to_string());
+    }
+
+    let char_count = cleaned.chars().count();
+    macos_native::copy_text_to_pasteboard(&cleaned)?;
+    spawn_record_selection(state.db_path.clone(), vec![file_id]);
+    let target = state.target_context.lock().ok().and_then(|g| g.clone());
+    record_drop_metric_with_action(&state, "copy_text", 1);
+    if let Some(window) = app.get_webview_window("overlay") {
+        macos_native::hide_overlay(&app, &window);
+    }
+    handoff::restore_target_focus(target.as_ref());
+    Ok(char_count)
+}
+
+#[tauri::command]
 fn reveal_file_in_finder(
     app: AppHandle,
     state: State<'_, DesktopState>,
@@ -961,8 +1157,8 @@ fn handoff_files(
     mode: Option<String>,
 ) -> Result<HandoffOutcome, String> {
     let mut paths = Vec::with_capacity(file_ids.len());
-    for file_id in file_ids {
-        let path = resolve_file_path(&state, &file_id)
+    for file_id in &file_ids {
+        let path = resolve_file_path(&state, file_id)
             .ok_or_else(|| format!("unknown file id: {file_id}"))?;
         if !filo_core::platform::verify_readable(&path) {
             return Err(format!("file is no longer readable: {}", path.display()));
@@ -974,6 +1170,7 @@ fn handoff_files(
     }
 
     macos_native::copy_files_to_pasteboard(&paths)?;
+    spawn_record_selection(state.db_path.clone(), file_ids);
 
     let target = state.target_context.lock().ok().and_then(|g| g.clone());
     let allow_direct = state
@@ -1444,6 +1641,8 @@ fn update_settings(
     if prev.mcp_localhost_enabled != next.mcp_localhost_enabled
         || prev.mcp_allowed_folders != next.mcp_allowed_folders
         || prev.mcp_localhost_port != next.mcp_localhost_port
+        || prev.sensitive_guardrail_enabled != next.sensitive_guardrail_enabled
+        || prev.custom_blocked_terms != next.custom_blocked_terms
     {
         let port_changed = prev.mcp_localhost_port != next.mcp_localhost_port;
         if port_changed && next.mcp_localhost_enabled {
@@ -1455,6 +1654,8 @@ fn update_settings(
                 handle.update_policy(McpPolicy {
                     allowed_folders: next.mcp_allowed_folders.clone(),
                     audit_log_path: Some(AppSettings::app_support_dir().join("mcp_audit.jsonl")),
+                    sensitive_guardrail: next.sensitive_guardrail_enabled,
+                    custom_blocked_terms: next.custom_blocked_terms.clone(),
                 });
             }
         }
@@ -2229,15 +2430,337 @@ fn set_mcp_allowed_folders(
         settings.save()?;
         settings.mcp_allowed_folders.clone()
     };
+    let (guardrail_on, custom_blocked) = state
+        .settings
+        .lock()
+        .map(|s| {
+            (
+                s.sensitive_guardrail_enabled,
+                s.custom_blocked_terms.clone(),
+            )
+        })
+        .unwrap_or((true, Vec::new()));
     if let Ok(listener_guard) = state.mcp_listener.lock() {
         if let Some(ref handle) = *listener_guard {
             handle.update_policy(McpPolicy {
                 allowed_folders: updated.clone(),
                 audit_log_path: Some(AppSettings::app_support_dir().join("mcp_audit.jsonl")),
+                sensitive_guardrail: guardrail_on,
+                custom_blocked_terms: custom_blocked,
             });
         }
     }
     Ok(updated)
+}
+
+#[tauri::command]
+fn get_file_preview_info(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    file_id: String,
+    active_query: Option<String>,
+) -> Result<FilePreviewInfo, String> {
+    let (record, aliases, preview_excerpt) = {
+        let db = state
+            .read_db
+            .lock()
+            .map_err(|_| "db lock poisoned".to_string())?;
+        let record = db
+            .get_file_by_id(&file_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("unknown file id: {file_id}"))?;
+        let aliases = db.aliases_for_file(&file_id).unwrap_or_default();
+        let excerpt = db
+            .read_file_chunks(&file_id, 0, 1)
+            .ok()
+            .and_then(|(_, rows)| rows.into_iter().next().map(|(_, text)| text))
+            .map(|t| {
+                let compact: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
+                compact.chars().take(160).collect::<String>()
+            })
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                db.read_spreadsheet_rows(&file_id, active_query.as_deref(), 1)
+                    .ok()
+                    .and_then(|rows| rows.into_iter().next())
+                    .map(|(meta, text)| {
+                        let line = format!("{meta}: {text}");
+                        line.chars().take(160).collect::<String>()
+                    })
+                    .filter(|s| !s.is_empty())
+            });
+        (record, aliases, excerpt)
+    };
+    let path = PathBuf::from(record.local_cache_path.as_ref().unwrap_or(&record.uri));
+    let pdfium_dir = resolve_pdfium_dir(&app);
+    let media = inspect_file_media_meta(&path, &record.extension, pdfium_dir.as_deref());
+    let target_app = state
+        .target_context
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|ctx| ctx.app_name.clone()));
+    Ok(FilePreviewInfo {
+        file_id: record.id,
+        filename: record.filename,
+        extension: record.extension.clone(),
+        uri: record.uri,
+        size_bytes: record.size_bytes,
+        modified_at: record.modified_at,
+        aliases,
+        supported_actions: supported_actions_for_extension(
+            &record.extension,
+            active_query.as_deref(),
+        ),
+        context_label: context_app_profile_label(target_app.as_deref()).map(ToString::to_string),
+        preview_excerpt,
+        page_count: media.page_count,
+        dimensions: media.dimensions,
+        sheet_names: media.sheet_names,
+    })
+}
+
+#[tauri::command]
+fn transform_and_stage_file(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    file_id: String,
+    action: TransformAction,
+) -> Result<TransformOutput, String> {
+    let path =
+        resolve_file_path(&state, &file_id).ok_or_else(|| format!("unknown file id: {file_id}"))?;
+    let pdfium_dir = resolve_pdfium_dir(&app);
+    let out = execute_transform_to_cache(&path, &action, pdfium_dir.as_deref())
+        .map_err(|e| e.to_string())?;
+    spawn_record_selection(state.db_path.clone(), vec![file_id]);
+    Ok(out)
+}
+
+#[tauri::command]
+fn execute_action_hint_on_file(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    file_id: String,
+    hint: CommandActionHint,
+    active_query: Option<String>,
+) -> Result<TransformOutput, String> {
+    let path =
+        resolve_file_path(&state, &file_id).ok_or_else(|| format!("unknown file id: {file_id}"))?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let action = resolve_transform_for_file(&hint, &ext, active_query.as_deref().unwrap_or(""))
+        .ok_or_else(|| format!("that action is not available for .{ext} files"))?;
+    let pdfium_dir = resolve_pdfium_dir(&app);
+    let out = execute_transform_to_cache(&path, &action, pdfium_dir.as_deref())
+        .map_err(|e| e.to_string())?;
+    spawn_record_selection(state.db_path.clone(), vec![file_id]);
+    Ok(out)
+}
+
+#[tauri::command]
+fn batch_transform_and_stage(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    file_ids: Vec<String>,
+    action: BatchTransformAction,
+) -> Result<BatchTransformOutput, String> {
+    let mut paths = Vec::with_capacity(file_ids.len());
+    for fid in &file_ids {
+        let p = resolve_file_path(&state, fid).ok_or_else(|| format!("unknown file id: {fid}"))?;
+        paths.push(p);
+    }
+    let pdfium_dir = resolve_pdfium_dir(&app);
+    let out = execute_batch_transform_to_cache(&paths, &action, pdfium_dir.as_deref())
+        .map_err(|e| e.to_string())?;
+    spawn_record_selection(state.db_path.clone(), file_ids);
+    Ok(out)
+}
+
+#[tauri::command]
+fn set_file_alias(
+    state: State<'_, DesktopState>,
+    file_id: String,
+    alias: String,
+) -> Result<FileAliasRecord, String> {
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    db.set_file_alias(&file_id, &alias)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_file_alias(
+    state: State<'_, DesktopState>,
+    file_id: String,
+    old_alias: String,
+    new_alias: String,
+) -> Result<FileAliasRecord, String> {
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    db.rename_file_alias(&file_id, &old_alias, &new_alias)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_file_alias(
+    state: State<'_, DesktopState>,
+    file_id: String,
+    alias: String,
+) -> Result<bool, String> {
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    db.remove_file_alias(&file_id, &alias)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_file_aliases(state: State<'_, DesktopState>) -> Result<Vec<FileAliasRecord>, String> {
+    let db = state
+        .read_db
+        .lock()
+        .map_err(|_| "db lock poisoned".to_string())?;
+    db.list_file_aliases().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn search_files_for_alias(
+    state: State<'_, DesktopState>,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<SearchResult>, String> {
+    let cap = limit.unwrap_or(6).clamp(1, 15);
+    let (guardrail_on, custom_blocked) = state
+        .settings
+        .lock()
+        .map(|s| {
+            (
+                s.sensitive_guardrail_enabled,
+                s.custom_blocked_terms.clone(),
+            )
+        })
+        .unwrap_or((true, Vec::new()));
+
+    let db = state
+        .read_db
+        .lock()
+        .map_err(|_| "db lock poisoned".to_string())?;
+
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        let mut recent = db
+            .list_recent_files(cap * 2, None, None)
+            .map_err(|e| e.to_string())?;
+        if guardrail_on {
+            recent.retain(|r| !is_sensitive_path(&r.uri, &r.filename, &custom_blocked));
+        }
+        return Ok(recent
+            .into_iter()
+            .take(cap)
+            .map(|r| SearchResult {
+                file_id: r.id,
+                filename: r.filename,
+                extension: r.extension,
+                snippet: short_parent_hint(&r.uri),
+                uri: r.uri,
+                source_type: r.source_type,
+                match_type: MatchType::Filename,
+                modified_at: r.modified_at,
+                score: 1.0,
+                matched_alias: None,
+            })
+            .collect());
+    }
+
+    let opts = SearchOptions {
+        sensitive_guardrail: guardrail_on,
+        custom_blocked_terms: custom_blocked,
+        ..Default::default()
+    };
+    search_fts_with_options(db.conn(), trimmed, cap, &opts).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn pick_alias_file(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<Option<SearchResult>, String> {
+    let app_clone = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app_clone.dialog().file().blocking_pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(file_resp) = picked else {
+        return Ok(None);
+    };
+    let path = file_resp.into_path().map_err(|e| e.to_string())?;
+    let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let uri = canonical.to_string_lossy().to_string();
+
+    let filename = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .to_string();
+    let extension = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let meta = std::fs::metadata(&canonical).map_err(|e| e.to_string())?;
+    let size_bytes = meta.len();
+    let modified_at = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+
+    let mut db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    if let Some(existing) = db.get_file_by_uri(&uri).map_err(|e| e.to_string())? {
+        return Ok(Some(SearchResult {
+            file_id: existing.id,
+            filename: existing.filename,
+            extension: existing.extension,
+            snippet: short_parent_hint(&existing.uri),
+            uri: existing.uri,
+            source_type: existing.source_type,
+            match_type: MatchType::Filename,
+            modified_at: existing.modified_at,
+            score: 1.0,
+            matched_alias: None,
+        }));
+    }
+
+    let entry = FileMetadata {
+        source_type: SourceType::Local,
+        external_id: None,
+        uri: uri.clone(),
+        filename,
+        extension,
+        size_bytes,
+        modified_at,
+        content_hash: None,
+        local_cache_path: None,
+    };
+    db.upsert_filename_batch(&[entry])
+        .map_err(|e| e.to_string())?;
+    let saved = db
+        .get_file_by_uri(&uri)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "could not register selected file".to_string())?;
+    Ok(Some(SearchResult {
+        file_id: saved.id,
+        filename: saved.filename,
+        extension: saved.extension,
+        snippet: short_parent_hint(&saved.uri),
+        uri: saved.uri,
+        source_type: saved.source_type,
+        match_type: MatchType::Filename,
+        modified_at: saved.modified_at,
+        score: 1.0,
+        matched_alias: None,
+    }))
 }
 
 #[tauri::command]
@@ -2258,6 +2781,8 @@ fn apply_mcp_listener(app: &AppHandle, enabled: bool, port: u16) -> Result<(), S
                 McpPolicy {
                     allowed_folders: s.mcp_allowed_folders.clone(),
                     audit_log_path: Some(AppSettings::app_support_dir().join("mcp_audit.jsonl")),
+                    sensitive_guardrail: s.sensitive_guardrail_enabled,
+                    custom_blocked_terms: s.custom_blocked_terms.clone(),
                 },
                 s.mcp_bridge_token.clone(),
             )
@@ -2618,12 +3143,13 @@ pub fn run() {
                                 refiner_embedder.set_search_active(false);
                                 continue;
                             }
-                            let hybrid_res = search_hybrid(
+                            let hybrid_res = search_hybrid_with_options(
                                 db.conn(),
                                 &req.query,
                                 req.mode,
                                 Some(&refiner_embedder),
                                 req.limit,
+                                &req.options,
                             );
                             refiner_embedder.set_search_active(false);
                             let Ok(hybrid) = hybrid_res else {
@@ -2638,7 +3164,7 @@ pub fn run() {
                                 let _ = refiner_app.emit(
                                     "search:refined",
                                     RefinedSearchPayload {
-                                        query: req.query,
+                                        query: req.raw_query,
                                         results: hybrid,
                                     },
                                 );
@@ -2657,6 +3183,8 @@ pub fn run() {
                         audit_log_path: Some(
                             AppSettings::app_support_dir().join("mcp_audit.jsonl"),
                         ),
+                        sensitive_guardrail: initial_settings.sensitive_guardrail_enabled,
+                        custom_blocked_terms: initial_settings.custom_blocked_terms.clone(),
                     },
                     initial_settings.mcp_bridge_token.clone(),
                 )
@@ -2776,6 +3304,7 @@ pub fn run() {
             copy_file_to_clipboard,
             copy_files_to_clipboard,
             copy_text_to_clipboard,
+            copy_extracted_file_text,
             reveal_file_in_finder,
             handoff_files,
             get_index_status,
@@ -2822,6 +3351,18 @@ pub fn run() {
             get_mcp_bridge_info,
             get_mcp_audit_logs,
             set_mcp_allowed_folders,
+            get_file_preview_info,
+            transform_and_stage_file,
+            execute_action_hint_on_file,
+            batch_transform_and_stage,
+            parse_search_command,
+            check_guardrail_hidden_count,
+            set_file_alias,
+            rename_file_alias,
+            remove_file_alias,
+            list_file_aliases,
+            search_files_for_alias,
+            pick_alias_file,
             dismiss_overlay,
         ])
         .build(tauri::generate_context!())

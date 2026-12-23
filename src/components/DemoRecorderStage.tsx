@@ -1129,7 +1129,7 @@ export function DemoRecorderStage({
               </div>
               <div className="flex items-center gap-2">
                 <span className="rounded-full border border-[#60A5FA]/35 bg-[#60A5FA]/12 px-2.5 py-0.5 font-mono text-[10.5px] text-[#93C5FD]">
-                  Scope: ~/Finance · PrivateHR blocked ✓
+                  Scope: ~/Finance · Vault &amp; ~/.ssh blocked ✓
                 </span>
                 <span className="rounded-full border border-[#15803D]/35 bg-[#15803D]/15 px-2.5 py-0.5 font-mono text-[11px] text-[#86EFAC]">
                   ● filo --mcp (7 tools)
@@ -1326,9 +1326,14 @@ export function DemoRecorderStage({
                     </div>
                     <div className="flex items-center gap-2">
                       {selected && (
-                        <span className="rounded-[6px] bg-[#F2EFE9] px-2 py-0.5 font-mono text-[11px] text-[#57534E]">
-                          ⌘↵ Paste
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded-[6px] border border-[rgba(20,20,19,0.1)] bg-[#FAF8F5] px-2 py-0.5 font-mono text-[10.5px] text-[#57534E]">
+                            ⌘K Convert
+                          </span>
+                          <span className="rounded-[6px] bg-[#F2EFE9] px-2 py-0.5 font-mono text-[11px] text-[#141413]">
+                            ⌘↵ Paste
+                          </span>
+                        </div>
                       )}
                       <GripVertical className="h-4 w-4 text-[#8C877E]" />
                     </div>
@@ -1341,9 +1346,14 @@ export function DemoRecorderStage({
           {multiStagedCount > 0 && (
             <div className="flex h-[34px] items-center justify-between border-t border-[rgba(20,20,19,0.08)] bg-[#FAF8F5] px-4 text-[12px]">
               <span className="font-medium text-[#1D4ED8]">{multiStagedCount} files selected across folders</span>
-              <span className="rounded-full bg-[#1D4ED8] px-2.5 py-0.5 font-medium text-white">
-                ⌘↵ Paste {multiStagedCount}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="rounded-full border border-[rgba(20,20,19,0.12)] bg-white px-2.5 py-0.5 font-mono text-[10.5px] text-[#57534E]">
+                  /pdf Combine · ⌘⇧↵
+                </span>
+                <span className="rounded-full bg-[#1D4ED8] px-2.5 py-0.5 font-medium text-white">
+                  ⌘↵ Paste {multiStagedCount}
+                </span>
+              </div>
             </div>
           )}
         </div>

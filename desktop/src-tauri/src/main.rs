@@ -1,9 +1,50 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::fs;
 use std::path::PathBuf;
 
 use filo_core::mcp::{mcp_manifest, run_mcp_http_blocking, run_mcp_stdio_with_policy, McpPolicy};
 use filo_core::{BUNDLE_ID, DB_FILENAME};
+use serde::Deserialize;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CliSavedMcpSettings {
+    #[serde(default = "default_true")]
+    sensitive_guardrail_enabled: bool,
+    #[serde(default)]
+    custom_blocked_terms: Vec<String>,
+    #[serde(default)]
+    mcp_allowed_folders: Vec<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn load_cli_mcp_policy(app_dir: &std::path::Path, cli_scopes: Vec<String>) -> McpPolicy {
+    let saved = fs::read_to_string(app_dir.join("settings.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<CliSavedMcpSettings>(&raw).ok())
+        .unwrap_or_else(|| CliSavedMcpSettings {
+            sensitive_guardrail_enabled: true,
+            custom_blocked_terms: Vec::new(),
+            mcp_allowed_folders: Vec::new(),
+        });
+
+    let allowed_folders = if cli_scopes.is_empty() {
+        saved.mcp_allowed_folders
+    } else {
+        cli_scopes
+    };
+
+    McpPolicy {
+        allowed_folders,
+        audit_log_path: Some(app_dir.join("mcp_audit.jsonl")),
+        sensitive_guardrail: saved.sensitive_guardrail_enabled,
+        custom_blocked_terms: saved.custom_blocked_terms,
+    }
+}
 
 fn parse_scope_flags(args: &[String]) -> Vec<String> {
     let mut scopes = Vec::new();
@@ -59,10 +100,7 @@ fn main() {
             .join(BUNDLE_ID);
         let db_path = app_dir.join(DB_FILENAME);
         let models_dir = app_dir.join("models");
-        let policy = McpPolicy {
-            allowed_folders: parse_scope_flags(&args),
-            audit_log_path: Some(app_dir.join("mcp_audit.jsonl")),
-        };
+        let policy = load_cli_mcp_policy(&app_dir, parse_scope_flags(&args));
 
         if let Some(port) = parse_http_port(&args) {
             eprintln!("Fi/o MCP listening on http://127.0.0.1:{port} (POST /mcp, POST /v1/call)");

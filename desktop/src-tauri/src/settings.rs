@@ -92,6 +92,12 @@ pub struct AppSettings {
     pub telemetry_id_rotated_at: i64,
     #[serde(default)]
     pub account: Option<UserIdentity>,
+    #[serde(default = "default_true")]
+    pub sensitive_guardrail_enabled: bool,
+    #[serde(default)]
+    pub custom_blocked_terms: Vec<String>,
+    #[serde(default)]
+    pub confirm_before_insert: bool,
 }
 
 impl Default for AppSettings {
@@ -123,6 +129,9 @@ impl Default for AppSettings {
             telemetry_install_id: String::new(),
             telemetry_id_rotated_at: 0,
             account: None,
+            sensitive_guardrail_enabled: true,
+            custom_blocked_terms: Vec::new(),
+            confirm_before_insert: false,
         }
     }
 }

@@ -11,6 +11,7 @@ export interface SearchResult {
   snippet: string
   modifiedAt: number
   score: number
+  matchedAlias?: string | null
 }
 
 export interface IndexStatus {
@@ -53,6 +54,71 @@ export interface AppSettings {
   onboardingVersion: number
   telemetryOptIn: boolean
   account: UserIdentity | null
+  sensitiveGuardrailEnabled?: boolean
+  customBlockedTerms?: string[]
+  confirmBeforeInsert?: boolean
+}
+
+export interface TransformActionSpec {
+  id: string
+  label: string
+  hint: string
+  targetExtension: string
+  action: Record<string, unknown>
+}
+
+export interface TransformOutput {
+  sourcePath: string
+  stagedPath: string
+  filename: string
+  extension: string
+  sizeBytes: number
+  actionLabel: string
+  summary: string
+}
+
+export interface FilePreviewInfo {
+  fileId: string
+  filename: string
+  extension: string
+  uri: string
+  sizeBytes: number
+  modifiedAt: number
+  aliases: string[]
+  supportedActions: TransformActionSpec[]
+  contextLabel?: string | null
+  previewExcerpt?: string | null
+  pageCount?: number | null
+  dimensions?: [number, number] | null
+  sheetNames?: string[]
+}
+
+export interface BatchTransformOutput {
+  stagedPath: string
+  allStagedPaths: string[]
+  filename: string
+  extension: string
+  sizeBytes: number
+  actionLabel: string
+  summary: string
+}
+
+export interface ParsedCommandIntent {
+  rawQuery: string
+  cleanSearchQuery: string
+  actionHint?: Record<string, unknown> | null
+  actionLabel?: string | null
+  actionSummary?: string | null
+}
+
+export interface FileAliasRecord {
+  id: string
+  fileId: string
+  alias: string
+  filename: string
+  extension: string
+  uri: string
+  createdAt: number
 }
 
 export interface PermissionStatus {
@@ -66,6 +132,7 @@ export interface PermissionStatus {
 export interface OverlayWokePayload {
   mode: string
   targetApp?: string | null
+  contextLabel?: string | null
   isFileDialog?: boolean
   accessibilityGranted?: boolean
   directHandoffEnabled?: boolean

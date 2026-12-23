@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 
 export type ReleaseDemoId =
+  | 'v0.4.0'
   | 'v0.3.6'
   | 'v0.3.2'
   | 'v0.3.1'
@@ -33,6 +34,20 @@ interface ReleaseStepMeta {
 }
 
 const DEMO_STEPS: Record<ReleaseDemoId, ReleaseStepMeta[]> = {
+  'v0.4.0': [
+    {
+      label: '1. Slash & ⌘K Actions',
+      caption: 'Type /pdf, /docx, /nobg or press ⌘K to convert, combine receipts, copy text, or ⌘⇧↵ Run & Copy.',
+    },
+    {
+      label: '2. Pin voice alias',
+      caption: 'Save "my PAN card" or "Q4 deck" on any file so saying it once always pulls that exact file first.',
+    },
+    {
+      label: '3. Vault guardrails',
+      caption: '.ssh keys, Passwords, credentials, and private folders stay blocked in search and Local MCP.',
+    },
+  ],
   'v0.3.6': [
     {
       label: '1. Copy row text',
@@ -206,6 +221,7 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
 
       {/* Live Visual Stage Canvas */}
       <div className="relative min-h-[248px] bg-gradient-to-br from-[#201F1D] via-[#191816] to-[#121211] p-3.5 sm:min-h-[264px] sm:p-5">
+        {releaseId === 'v0.4.0' && <DemoV040 step={stepIdx} />}
         {releaseId === 'v0.3.6' && <DemoV036 step={stepIdx} />}
         {releaseId === 'v0.3.2' && <DemoV032 step={stepIdx} />}
         {releaseId === 'v0.3.1' && <DemoV031 step={stepIdx} />}
@@ -242,6 +258,101 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
         </div>
         <p className="mt-2 text-[12.5px] leading-[1.5] text-[#D6D1C7]">{activeMeta.caption}</p>
       </div>
+    </div>
+  )
+}
+
+function DemoV040({ step }: { step: number }) {
+  return (
+    <div className="space-y-3">
+      {step === 0 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex items-center justify-between border-b border-black/8 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[11.5px] font-semibold text-[#141413]">
+                receipts /pdf
+              </span>
+              <span className="rounded-full bg-[#F2EFE9] px-2 py-0.5 font-mono text-[10px] text-[#57534E]">
+                ⌘K Actions
+              </span>
+            </div>
+            <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+              Ready for Slack
+            </span>
+          </div>
+          <div className="mt-2.5 rounded-[10px] border border-black/10 bg-white p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileText className="h-4 w-4 text-[#1D4ED8]" />
+                <span className="text-[12.5px] font-semibold">Q4_Vendor_Contract.pdf</span>
+                <span className="rounded-full bg-[#F2EFE9] px-2 py-0.5 font-mono text-[10px] text-[#57534E]">
+                  1.4 MB
+                </span>
+              </div>
+              <span className="rounded-full bg-[#141413] px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#FAF8F5]">
+                ⌘⇧↵ Run &amp; Copy
+              </span>
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10.5px]">
+              <span className="rounded-full border border-[#1D4ED8]/35 bg-[#EFF6FF] px-2 py-0.5 font-medium text-[#1D4ED8]">
+                → Word (.docx)
+              </span>
+              <span className="rounded-full border border-black/12 bg-white px-2 py-0.5 text-[#57534E]">
+                Receipts → PDF
+              </span>
+              <span className="rounded-full border border-black/12 bg-white px-2 py-0.5 text-[#57534E]">
+                Copy Full Text
+              </span>
+              <span className="rounded-full border border-black/12 bg-white px-2 py-0.5 text-[#57534E]">
+                Slice / Clean PNG
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {step === 1 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex items-center justify-between border-b border-black/8 pb-2">
+            <span className="font-mono text-[12px] text-[#141413]">my PAN card</span>
+            <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+              Alias · #1 Match
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between rounded-[10px] border border-black/10 bg-white px-3 py-2.5">
+            <div>
+              <div className="text-[12.5px] font-semibold">scan_doc_2024_final.pdf</div>
+              <div className="text-[11px] text-[#57534E]">
+                Alias · &ldquo;my PAN card&rdquo; · Documents/Identity
+              </div>
+            </div>
+            <span className="rounded bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
+              Frecency boosted
+            </span>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex items-center gap-2 text-[12px] font-semibold">
+            <ShieldCheck className="h-4 w-4 text-[#15803D]" />
+            <span>Sensitive-File Vault Exclusion · Protected</span>
+          </div>
+          <div className="mt-2.5 space-y-1.5 rounded-[10px] border border-black/8 bg-white p-3 text-[11.5px]">
+            <div className="flex items-center justify-between text-[#8C877E]">
+              <span>~/.ssh/id_ed25519 · Passwords/ · *.pem · *credentials*</span>
+              <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10px] font-medium text-[#15803D]">
+                Hidden
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[#141413]">
+              <span>Enforced across both Overlay Search &amp; AI MCP tools</span>
+              <Check className="h-3.5 w-3.5 text-[#15803D]" />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -354,7 +465,7 @@ function DemoV032({ step }: { step: number }) {
             <span>Zero filenames or search words included</span>
           </div>
           <div className="mt-2.5 rounded-lg bg-[#141413] p-2.5 font-mono text-[10.5px] leading-[1.55] text-[#FAF8F5]">
-            <div>App: Fi/o v0.3.2 (macOS / aarch64)</div>
+            <div>App: Fi/o v0.4.0 (macOS / aarch64)</div>
             <div>Voice: Offline Neural · Noise: Auto</div>
             <div>Index: 1,420 files · Wake: 0.41 ms</div>
           </div>

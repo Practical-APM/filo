@@ -36,6 +36,7 @@ BGE_LINE="$(grep '\[BENCH:LIVE_BGE\]' "$RAW_LOG" || true)"
 OCR_LINE="$(grep '\[BENCH:OCR_PHASE1\]' "$RAW_LOG" || true)"
 META_LINE="$(grep '\[BENCH:PHASE2_META\]' "$RAW_LOG" || true)"
 MCP_LINE="$(grep '\[BENCH:MCP_7TOOL\]' "$RAW_LOG" || true)"
+PHASE4_LINE="$(grep '\[BENCH:PHASE4\]' "$RAW_LOG" || true)"
 
 OUT_MD="filo-rig-benchmark.md"
 OUT_JSON="filo-rig-benchmark.json"
@@ -65,6 +66,7 @@ vad_line = next((l for l in lines if "[BENCH:VAD_AUDIO]" in l), "")
 ocr_line = next((l for l in lines if "[BENCH:OCR_PHASE1]" in l), "")
 meta_line = next((l for l in lines if "[BENCH:PHASE2_META]" in l), "")
 mcp_line = next((l for l in lines if "[BENCH:MCP_7TOOL]" in l), "")
+phase4_line = next((l for l in lines if "[BENCH:PHASE4]" in l), "")
 bge_line = next((l for l in lines if "[BENCH:LIVE_BGE]" in l), "")
 idx_line = next((l for l in lines if "[BENCH:INDEX]" in l), "")
 
@@ -76,13 +78,14 @@ metrics = [
     {"area": "Vector semantic scan (2,500 chunks)", "measured": f"{find_num(r'p50=([0-9.]+)ms', vec_line) or 'N/A'} ms p50 · {find_num(r'p95=([0-9.]+)ms', vec_line) or 'N/A'} ms p95", "target": "Under 15 ms", "status": "Measured"},
     {"area": "OCR on receipt image & scanned PDF", "measured": f"{find_num(r'img_ocr=([0-9.]+)ms', ocr_line) or 'N/A'} ms img · {find_num(r'scanned_pdf_ocr=([0-9.]+)ms', ocr_line) or 'N/A'} ms pdf", "target": "Under 500 ms/page", "status": "Measured"},
     {"area": "Local MCP 7-tool & scope enforcement", "measured": f"{find_num(r'p50=([0-9.]+)ms', mcp_line) or 'N/A'} ms p50 · {find_num(r'p95=([0-9.]+)ms', mcp_line) or 'N/A'} ms p95", "target": "Under 3 ms", "status": "Measured"},
+    {"area": "Phase 4 Transforms, Aliases & Guardrails", "measured": f"{find_num(r'alias_context_ms=([0-9.]+)', phase4_line) or 'N/A'} ms alias · {find_num(r'webp_convert_ms=([0-9.]+)', phase4_line) or 'N/A'} ms WebP · {find_num(r'doc_to_pdf_ms=([0-9.]+)', phase4_line) or 'N/A'} ms PDF · {find_num(r'text_to_docx_ms=([0-9.]+)', phase4_line) or 'N/A'} ms Word · {find_num(r'csv_5k_slice_ms=([0-9.]+)', phase4_line) or 'N/A'} ms 5k CSV slice", "target": "Under 5 ms alias · < 500 ms prep", "status": "Measured"},
     {"area": "Real-time audio frame VAD CPU", "measured": f"{find_num(r'p50=([0-9.]+)ms', vad_line) or 'N/A'} ms per 10ms frame", "target": "Under 1 ms", "status": "Measured"},
     {"area": "Live semantic model (when cached)", "measured": "Not cached on rig (skipped)" if "SKIPPED" in bge_line else f"{find_num(r'hybrid_p50=([0-9.]+)ms', bge_line) or 'N/A'} ms · R@1 {find_num(r'R@1=([0-9.]+)%', bge_line) or 'N/A'}%", "target": "Under 30 ms · 80%+ R@3", "status": "Skipped" if "SKIPPED" in bge_line else "Measured"},
 ]
 
 payload = {
     "schemaVersion": "1.0",
-    "filoVersion": "v0.3",
+    "filoVersion": "v0.4",
     "platform": os.environ["PLATFORM"],
     "os": f'{os.environ["OS_NAME"]} ({os.environ["ARCH_NAME"]})',
     "cpu": os.environ["CPU_MODEL"],
@@ -122,6 +125,7 @@ $BGE_LINE
 $OCR_LINE
 $META_LINE
 $MCP_LINE
+$PHASE4_LINE
 \`\`\`
 EOF
 

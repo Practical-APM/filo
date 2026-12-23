@@ -133,3 +133,28 @@ This living document captures product-management findings, user-friction risks, 
    - Bumped `CURRENT_ONBOARDING_VERSION = 2` so upgraded installs open the 4-step guided wizard automatically, framed every macOS permission with contextual explanations before TCC prompts, added GitHub Device Flow / Google Loopback PKCE + offline local profile sign-in/sign-out ([auth.rs](file:///Users/sakar/Filo/desktop/src-tauri/src/auth.rs)), and upgraded Preferences into a 6-tab **Command Center** with `tauri-plugin-updater` (`Check for Updates`, `Install & Relaunch`).
 5. **Paginated Landing Experience (`/`), Working `.dmg` Download & 4 Mac Demos:**
    - Code-split the landing page into 4 lazy routes (`Overview`, `Workflows`, `Step-by-Step Guide`, `Developers & MCP`), embedded 4 self-playing + interactive macOS desktop demos with 3-step visual playbooks ([MacWorkflowDemos.tsx](file:///Users/sakar/Filo/src/components/MacWorkflowDemos.tsx)), and exposed `/downloads/Filo_0.2.0_aarch64.dmg` so clicking **Download for macOS** downloads the real installer directly.
+
+---
+
+## v0.4.0 Release — Phase 4 Implementation & Post-Phase-4 Competitive Analysis vs. Wispr Flow
+
+### What Shipped in Phase 4 (`v0.4.0`)
+1. **One-Keystroke Confirm & Insert (`Human Buffer`):** Added `Actions` / `⌘P` preview drawer (plus optional `confirmBeforeInsert` Command Center toggle) displaying filename, size, modified date, matching snippet, target app (`Ready for Slack`), and explicit `Confirm & Insert` / `Confirm & Copy Staged` buttons.
+2. **100% Local Action Pipelines (`crates/core/src/transforms/mod.rs`):** Strictly read-only on source files (`File::open`), staging outputs into `/tmp/filo-cache/transforms/`:
+   - **PDF:** `PDF -> Word (.docx)` OOXML export, `PDF -> PNG` page render, and `Compact PDF` image-compressed repack.
+   - **Images:** `Resize (1280px)`, `Compact JPG`, and `WebP` conversion (`8.95 ms` measured for `1600×900 PNG → WebP` in `--release`) with automatic EXIF metadata stripping.
+   - **Spreadsheets:** `Slice Matching Rows (.csv)` (`3.90 ms` measured for 5,000-row CSV) extracting header + rows matching the active search filter.
+3. **Personal Dictionary / Voice Aliases & Frecency (`file_aliases` + `file_usage`):** Users can pin voice/text nicknames (`"my PAN card"`, `"Q4 deck"`) inside the overlay drawer (`1.24 ms` lookup measured) and manage them under **Command Center → Safety & Aliases**, while past picks boost frequent files above generic ambiguity.
+4. **Foreground Context Ranking (`crates/core/src/search/context.rs`):** Zero-overhead deterministic ranking boost using the captured active app (`Cursor`/`VS Code`/`Terminal` prioritizes code/configs/docs; `Mail`/`Slack`/`Chrome` prioritizes PDFs, sheets & decks; `Figma`/`Preview` prioritizes visual formats).
+5. **Sensitive-File Vault Guardrail (`crates/core/src/guardrails.rs`):** Enabled by default (`sensitive_guardrail_enabled: true`) across BOTH overlay search and all 7 MCP tools + `resources/*`, blocking `.ssh`, `Keychain`, `Passwords`, `*credentials*`, `*secret*`, `*seed*`, `.pem`, `.kdbx`, `.1pux`, plus user-defined blocked keywords.
+
+### Honest Competitive Reality Check: Fi/o (Post-Phase 4) vs. Wispr Flow
+- **Where Fi/o Now Beats or Matches Wispr Flow:**
+  - **Privacy & Unit Economics:** `$0` per-user variable API cost; 100% local & offline SQLite + ONNX + native OCR; originals never leave the machine or get mutated; Sensitive-File Guardrail protects credentials cleanly.
+  - **Deterministic Structured Precision:** Sub-millisecond (`0.32 ms`) exact spreadsheet cell lookup (`[Sheet · Row · Col]`), alias pinning (`"my PAN card"`), and in-place read-only transforms (`DOCX`, `PNG`, `WebP`, `CSV slice`) are things a pure dictation tool cannot do natively.
+  - **Agent Ecosystem Moat (MCP):** Dual `stdio` + folder-scoped HTTP/REST MCP server with audit logs and browser MV3 extension handoff turns local knowledge into a structured AI coworker backend.
+- **Where Wispr Flow Still Holds Real Advantages (Honest Gaps Remaining):**
+  1. **OS-Level Polish & Code-Signing Gatekeeper Friction:** Until an Apple Developer ID certificate (`notarytool`) signs Fi/o for macOS and EV/OV code-signing signs Windows `.exe`, first-time testers still see unverified developer prompts. Wispr Flow ships notarized zero-friction installers + polished auto-updates.
+  2. **Cold Speech Recognition Tail & Accent Adaptation:** Wispr Flow runs huge cloud Whisper + LLM rewrite models (`$10-15/mo` funded). Fi/o's 100% offline engine hits `97.89%` on synthetic benchmarks with zero API cost, yet live conversational jargon or heavy ambient cafeteria noise without an Apple Speech fallback still trails tuned cloud acoustics—meaning Personal File Aliases + phonetic recovery remain crucial compensatory moats.
+  3. **Hardware Matrix Proof Across Windows & Linux:** macOS Apple Silicon numbers are benchmarked and verified live, whereas Windows `.exe`/WinRT OCR and Linux `.AppImage`/Tesseract are compiled cleanly in CI but await real-hardware benchmark submissions on community rigs.
+  4. **Cross-Device Account Memory (Phase 5 / v2):** Wispr Flow syncs dictionary/snippets cleanly across devices via user accounts; Fi/o v1 stores aliases and frecency strictly locally (no cloud account database sync yet, and Phase 5 on-device local LLM Q&A remains planned).

@@ -4,15 +4,15 @@ import { Wordmark } from './Wordmark'
 
 export type LandingRoute = 'home' | 'roadmap' | 'performance' | 'mcp' | 'releases' | 'help'
 
-export const DMG_DOWNLOAD_PATH = '/downloads/Filo_0.3.6_aarch64.dmg'
+export const DMG_DOWNLOAD_PATH = '/downloads/Filo_0.4.0_aarch64.dmg'
 export const WIN_DOWNLOAD_PATH =
-  'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_x64-setup.exe'
+  'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_x64-setup.exe'
 export const WIN_MSI_DOWNLOAD_PATH =
-  'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_x64_en-US.msi'
+  'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_x64_en-US.msi'
 export const LINUX_DOWNLOAD_PATH =
-  'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_amd64.AppImage'
+  'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_amd64.AppImage'
 export const LINUX_DEB_DOWNLOAD_PATH =
-  'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_amd64.deb'
+  'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_amd64.deb'
 export const WIN_KIT_DOWNLOAD_PATH = '/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip'
 export const LINUX_KIT_DOWNLOAD_PATH = '/downloads/Filo_Linux_Setup_Kit_v0.3.0.zip'
 
@@ -136,14 +136,14 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
               <a
                 role="menuitem"
                 href={DMG_DOWNLOAD_PATH}
-                download="Filo_0.3.6_aarch64.dmg"
+                download="Filo_0.4.0_aarch64.dmg"
                 data-testid="platform-option-macos"
                 onClick={() => setMenuOpen(false)}
                 className="flex items-center justify-between gap-3 rounded-[11px] px-3 py-2.5 transition hover:bg-[#F5F2EC]"
               >
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-semibold text-[#141413]">macOS</div>
-                  <div className="text-[11.5px] text-[#57534E]">Apple Silicon · v0.3.6</div>
+                  <div className="text-[11.5px] text-[#57534E]">Apple Silicon · v0.4.0</div>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8]">
                   <ArrowDownToLine className="h-3 w-3" />
@@ -156,7 +156,7 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
               <a
                 role="menuitem"
                 href={WIN_DOWNLOAD_PATH}
-                download="Filo_0.3.6_x64-setup.exe"
+                download="Filo_0.4.0_x64-setup.exe"
                 data-testid="platform-option-windows"
                 onClick={() => {
                   setMenuOpen(false)
@@ -166,7 +166,7 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
               >
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium text-[#141413]">Windows</div>
-                  <div className="text-[11.5px] text-[#57534E]">Windows 10/11 · v0.3.6</div>
+                  <div className="text-[11.5px] text-[#57534E]">Windows 10/11 · v0.4.0</div>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8]">
                   <ArrowDownToLine className="h-3 w-3" />
@@ -177,7 +177,7 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
               <a
                 role="menuitem"
                 href={LINUX_DOWNLOAD_PATH}
-                download="Filo_0.3.6_amd64.AppImage"
+                download="Filo_0.4.0_amd64.AppImage"
                 data-testid="platform-option-linux"
                 onClick={() => {
                   setMenuOpen(false)
@@ -187,7 +187,7 @@ export function SiteHeader({ activeRoute, onNavigate }: SiteHeaderProps) {
               >
                 <div className="min-w-0">
                   <div className="text-[13.5px] font-medium text-[#141413]">Linux</div>
-                  <div className="text-[11.5px] text-[#57534E]">AppImage / .deb · v0.3.6</div>
+                  <div className="text-[11.5px] text-[#57534E]">AppImage / .deb · v0.4.0</div>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8]">
                   <ArrowDownToLine className="h-3 w-3" />

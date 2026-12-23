@@ -63,6 +63,23 @@ CREATE TABLE IF NOT EXISTS tabular_cells (
     cell_value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS file_aliases (
+    id TEXT PRIMARY KEY,
+    file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    alias TEXT NOT NULL,
+    alias_norm TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_file_aliases_unique ON file_aliases(file_id, alias_norm);
+CREATE INDEX IF NOT EXISTS idx_file_aliases_norm ON file_aliases(alias_norm);
+
+CREATE TABLE IF NOT EXISTS file_usage (
+    file_id TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    select_count INTEGER NOT NULL DEFAULT 0,
+    last_selected_at INTEGER NOT NULL
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS fts_index USING fts5(
     file_id UNINDEXED,
     entity_type UNINDEXED,
@@ -118,6 +135,19 @@ pub struct FileRecord {
 pub struct OutlineSheetSummary {
     pub name: String,
     pub row_count: usize,
+}
+
+/// Stored personal voice/text alias pinned to a local file.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileAliasRecord {
+    pub id: String,
+    pub file_id: String,
+    pub alias: String,
+    pub filename: String,
+    pub extension: String,
+    pub uri: String,
+    pub created_at: i64,
 }
 
 /// First-line preview of an indexed text/OCR chunk.
@@ -628,6 +658,33 @@ impl Database {
         Ok(record)
     }
 
+    /// Fetch full file metadata by normalized path URI.
+    pub fn get_file_by_uri(&self, uri: &str) -> Result<Option<FileRecord>> {
+        let record = self
+            .conn
+            .query_row(
+                "SELECT id, source_type, external_id, uri, filename, extension, size_bytes, modified_at, content_hash, local_cache_path FROM files WHERE uri = ?1",
+                params![uri],
+                |row| {
+                    let st_raw: String = row.get(1)?;
+                    Ok(FileRecord {
+                        id: row.get(0)?,
+                        source_type: parse_source_type(&st_raw),
+                        external_id: row.get(2)?,
+                        uri: row.get(3)?,
+                        filename: row.get(4)?,
+                        extension: row.get(5)?,
+                        size_bytes: row.get::<_, i64>(6)?.max(0) as u64,
+                        modified_at: row.get(7)?,
+                        content_hash: row.get(8)?,
+                        local_cache_path: row.get(9)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(record)
+    }
+
     /// Return paginated indexed text/OCR chunks for a file (used by MCP `read_file_excerpt` & resources).
     pub fn read_file_chunks(
         &self,
@@ -966,6 +1023,144 @@ impl Database {
                 })?;
         Ok((count.max(0) as u64, latest.unwrap_or(0)))
     }
+
+    /// Pin a custom voice/search alias (e.g. `"my PAN card"`, `"Q4 deck"`) to an indexed file.
+    pub fn set_file_alias(&self, file_id: &str, alias: &str) -> Result<FileAliasRecord> {
+        let clean = alias.split_whitespace().collect::<Vec<_>>().join(" ");
+        if clean.chars().count() < 2 {
+            return Err(crate::FiloError::InvalidArgument(
+                "alias must be at least 2 characters".to_string(),
+            ));
+        }
+        let Some(rec) = self.get_file_by_id(file_id)? else {
+            return Err(crate::FiloError::InvalidArgument(format!(
+                "file not indexed yet: {file_id}"
+            )));
+        };
+        let norm = clean.to_ascii_lowercase();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let id = format!("alias_{}_{}", file_id, norm.replace(' ', "_"));
+        self.conn.execute(
+            "INSERT INTO file_aliases (id, file_id, alias, alias_norm, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(file_id, alias_norm) DO UPDATE SET
+                 alias = excluded.alias,
+                 created_at = excluded.created_at",
+            params![id, rec.id, clean, norm, now],
+        )?;
+        Ok(FileAliasRecord {
+            id,
+            file_id: rec.id,
+            alias: clean,
+            filename: rec.filename,
+            extension: rec.extension,
+            uri: rec.uri,
+            created_at: now,
+        })
+    }
+
+    /// Rename an existing custom alias atomically, validating length first.
+    pub fn rename_file_alias(
+        &self,
+        file_id: &str,
+        old_alias: &str,
+        new_alias: &str,
+    ) -> Result<FileAliasRecord> {
+        let updated = self.set_file_alias(file_id, new_alias)?;
+        let old_norm = old_alias
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase();
+        let new_norm = updated.alias.to_ascii_lowercase();
+        if old_norm != new_norm {
+            let _ = self.remove_file_alias(file_id, old_alias);
+        }
+        Ok(updated)
+    }
+
+    /// Remove a custom alias from a file.
+    pub fn remove_file_alias(&self, file_id: &str, alias: &str) -> Result<bool> {
+        let norm = alias
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase();
+        let affected = self.conn.execute(
+            "DELETE FROM file_aliases WHERE file_id = ?1 AND alias_norm = ?2",
+            params![file_id, norm],
+        )?;
+        Ok(affected > 0)
+    }
+
+    /// Return all aliases assigned to a specific file ID.
+    pub fn aliases_for_file(&self, file_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT alias FROM file_aliases WHERE file_id = ?1 ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![file_id], |row| row.get::<_, String>(0))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
+    /// List every saved personal file alias alongside its target file metadata.
+    pub fn list_file_aliases(&self) -> Result<Vec<FileAliasRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT a.id, a.file_id, a.alias, f.filename, f.extension, f.uri, a.created_at
+             FROM file_aliases a
+             JOIN files f ON f.id = a.file_id
+             ORDER BY a.created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(FileAliasRecord {
+                id: row.get(0)?,
+                file_id: row.get(1)?,
+                alias: row.get(2)?,
+                filename: row.get(3)?,
+                extension: row.get(4)?,
+                uri: row.get(5)?,
+                created_at: row.get(6)?,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
+    /// Record a user selection/copy/drag event to improve frecency ranking.
+    pub fn record_file_selection(&self, file_id: &str) -> Result<()> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        self.record_file_selection_at(file_id, now)
+    }
+
+    /// Deterministic timestamp-injectable version of [`Database::record_file_selection`].
+    pub fn record_file_selection_at(&self, file_id: &str, now_unix: i64) -> Result<()> {
+        let exists: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM files WHERE id = ?1",
+                params![file_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if exists == 0 {
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO file_usage (file_id, select_count, last_selected_at)
+             VALUES (?1, 1, ?2)
+             ON CONFLICT(file_id) DO UPDATE SET
+                 select_count = file_usage.select_count + 1,
+                 last_selected_at = excluded.last_selected_at",
+            params![file_id, now_unix],
+        )?;
+        Ok(())
+    }
 }
 
 pub fn metadata_kind_label(extension: &str) -> &'static str {
@@ -1232,5 +1427,56 @@ mod tests {
         let (purged_cells, purged_vecs) = db.cleanup_legacy_bloat().expect("cleanup");
         assert_eq!(purged_cells, 2);
         assert_eq!(purged_vecs, 1);
+    }
+
+    #[test]
+    fn manages_file_aliases_and_selection_usage() {
+        let mut db = Database::open_in_memory().expect("open db");
+        let meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/tmp/scan_001.pdf".to_string(),
+            filename: "scan_001.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 1024,
+            modified_at: 1_797_000_000,
+            content_hash: None,
+            local_cache_path: None,
+        };
+        let fid = db
+            .upsert_indexed_file(&meta, &ParsedDocument::default())
+            .expect("upsert");
+
+        let rec = db.set_file_alias(&fid, "my PAN card").expect("set alias");
+        assert_eq!(rec.alias, "my PAN card");
+        assert_eq!(db.aliases_for_file(&fid).unwrap(), vec!["my PAN card"]);
+        assert_eq!(db.list_file_aliases().unwrap().len(), 1);
+        assert_eq!(
+            db.get_file_by_uri("/tmp/scan_001.pdf").unwrap().unwrap().id,
+            fid
+        );
+
+        let renamed = db
+            .rename_file_alias(&fid, "my PAN card", "tax identity card")
+            .expect("rename alias");
+        assert_eq!(renamed.alias, "tax identity card");
+        assert_eq!(
+            db.aliases_for_file(&fid).unwrap(),
+            vec!["tax identity card"]
+        );
+
+        db.record_file_selection_at(&fid, 1_797_000_500).unwrap();
+        let count: i64 = db
+            .conn()
+            .query_row(
+                "SELECT select_count FROM file_usage WHERE file_id = ?1",
+                [&fid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+
+        assert!(db.remove_file_alias(&fid, "TAX IDENTITY CARD").unwrap());
+        assert!(db.list_file_aliases().unwrap().is_empty());
     }
 }

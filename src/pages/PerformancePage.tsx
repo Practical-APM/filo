@@ -13,7 +13,7 @@ import {
   Trash2,
 } from 'lucide-react'
 
-type VersionId = 'v0.3.6' | 'v0.3' | 'v0.2' | 'v0.4'
+type VersionId = 'v0.4' | 'v0.3.6' | 'v0.3' | 'v0.2'
 type PlatformId = 'macos' | 'windows' | 'linux'
 
 interface UploadedBenchmarkReport {
@@ -149,6 +149,7 @@ function parseUploadedBenchmark(filename: string, rawText: string): UploadedBenc
     if (line.includes('[BENCH:OCR_PHASE1]')) return 'Offline OCR (Image + PDF)'
     if (line.includes('[BENCH:PHASE2_META]')) return 'Natural Date & Type Queries'
     if (line.includes('[BENCH:MCP_7TOOL]')) return 'Local MCP 7-Tool Suite'
+    if (line.includes('[BENCH:PHASE4]')) return 'Phase 4 Transforms, Aliases & Guardrails'
     return 'Benchmark Metric'
   }
 
@@ -545,64 +546,99 @@ const LOG_MATRIX: Record<
   },
   'v0.4': {
     macos: {
-      badge: 'Planned Milestone · Target Metrics',
-      measured: false,
-      summarySpeed: 'Goal: < 0.25 ms exact · < 15 ms meaning · < 1.2 s cold voice',
-      summaryMemory: 'Goal: < 48 MB idle across all apps',
-      summaryAccuracy: 'Goal: 98.5%+ noisy-room voice accuracy',
+      badge: 'Measured on Apple Silicon · Dec 24 (v0.4.0 Phase 4 Release)',
+      measured: true,
+      summarySpeed: '0.32 ms cell lookup · 0.29 ms Text→PDF · 49.96 ms multi-receipt PDF',
+      summaryMemory: '14.5–20.6 MB core idle · 0.0 MB OCR/transform add-ons',
+      summaryAccuracy: '100% alias + date Top-1 · 0.85 ms context lookup',
       rows: [
         {
-          area: 'Idle memory',
-          currentResult: 'Planned for v0.4',
-          northStar: 'Under 48 MB idle',
-          status: 'Pending',
-          whyItMatters: 'Shrinks baseline window overhead even further during all-day runs.',
+          area: 'Keyword & spreadsheet search (60k cells)',
+          currentResult: '0.32 ms p50 · 0.35 ms p95',
+          northStar: 'Under 2 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Instant exact lookup across huge spreadsheets stays unaffected by Phase 4.',
         },
         {
-          area: 'Voice cold wake speed',
-          currentResult: 'Planned for v0.4',
-          northStar: 'Under 1.2 s first load',
-          status: 'Pending',
-          whyItMatters: 'Cuts first-time voice model warmup after waking from sleep.',
+          area: 'Personal alias & context-aware lookup',
+          currentResult: '0.85 ms · Guardrail enforced',
+          northStar: 'Under 5 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Nicknames like "my PAN card" win #1 while private keys stay blocked.',
         },
         {
-          area: 'Quick in-place file actions (Phase 4)',
-          currentResult: 'Planned for v0.4',
-          northStar: 'Under 400 ms convert / compress',
-          status: 'Pending',
-          whyItMatters: 'Convert formats or shrink large attachments right inside the search bar.',
+          area: 'Local Docs → PDF & Text → Word (.docx)',
+          currentResult: '0.29 ms Docs→PDF · 1.24 ms TXT→Word',
+          northStar: 'Under 100 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Converts drafts and notes into clean shareable PDF or Word copies offline.',
+        },
+        {
+          area: 'Receipts & Image → PDF / WebP + Exif Strip',
+          currentResult: '10.17 ms WebP · 16.08 ms Clean PNG · 25.72 ms Img→PDF',
+          northStar: 'Under 500 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Preps crisp light images or PDFs locally without ever editing originals.',
+        },
+        {
+          area: 'Multi-receipt Combine → PDF & Excel Slice/PDF',
+          currentResult: '49.96 ms multi-img PDF · 3.04 ms 5k CSV slice · 2.77 ms Sheet→PDF',
+          northStar: 'Under 250 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Merges receipts or slices matching spreadsheet rows cleanly for quick sharing.',
+        },
+        {
+          area: 'Local AI tools (MCP 7-tool & guardrail check)',
+          currentResult: '0.19 ms p50 · 0.32 ms p95',
+          northStar: 'Under 3 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Agents get scoped read-only context with zero secret exposure.',
+        },
+        {
+          area: 'Searching by meaning (live AI)',
+          currentResult: '22.69 ms p50 · 100% Top-1',
+          northStar: 'Under 25 ms warm',
+          status: 'Beats Goal',
+          whyItMatters: 'Finds what you meant offline without uploading document bytes.',
+        },
+        {
+          area: 'Voice accuracy (quiet & noisy rooms)',
+          currentResult: '97.89% words · 100% Top-1',
+          northStar: '98%+ words · 100% Top-1',
+          status: 'Close',
+          whyItMatters: 'Handles natural spoken requests offline even with room chatter.',
         },
       ],
     },
     windows: {
-      badge: 'Planned Milestone · Signed .exe + Community Logs',
+      badge: 'Phase 4 engine wired in CI · Awaiting Windows hardware run',
       measured: false,
-      summarySpeed: 'Goal: Match macOS sub-2ms FTS & < 20ms hybrid',
-      summaryMemory: 'Goal: < 55 MB idle',
-      summaryAccuracy: 'Target: 98%+ voice accuracy',
+      summarySpeed: 'Target: match sub-2 ms FTS & < 50 ms transforms',
+      summaryMemory: 'Target: under 70 MB idle',
+      summaryAccuracy: 'WinRT OCR, CF_HDROP paste, transforms & guardrails wired',
       rows: [
         {
-          area: 'Signed .exe / .msi + Full Community Suite',
-          currentResult: 'Planned for v0.4',
-          northStar: 'Measured across Windows 10 & 11 rigs',
+          area: 'Keyword, Excel & Phase 4 Local Transforms',
+          currentResult: 'Pending Windows rig run',
+          northStar: 'Under 2 ms exact · < 100 ms slice',
           status: 'Pending',
-          whyItMatters: 'Public telemetry-free benchmarks submitted across Intel & AMD laptops.',
+          whyItMatters: 'Run the open benchmark script on Windows and upload your report below.',
         },
       ],
     },
     linux: {
-      badge: 'Planned Milestone · Signed AppImage / .deb',
+      badge: 'Phase 4 engine wired in CI · Awaiting Linux hardware run',
       measured: false,
-      summarySpeed: 'Goal: Match macOS sub-2ms FTS & < 20ms hybrid',
-      summaryMemory: 'Goal: < 50 MB idle',
-      summaryAccuracy: 'Target: 98%+ voice accuracy',
+      summarySpeed: 'Target: match sub-2 ms FTS & < 50 ms transforms',
+      summaryMemory: 'Target: under 70 MB idle',
+      summaryAccuracy: 'Tesseract OCR, Wayland/X11 handoff, transforms & guardrails wired',
       rows: [
         {
-          area: 'Signed .AppImage / .deb + Wayland Suite',
-          currentResult: 'Planned for v0.4',
-          northStar: 'Measured across Ubuntu, Fedora & Arch rigs',
+          area: 'Keyword, Excel & Phase 4 Local Transforms',
+          currentResult: 'Pending Linux rig run',
+          northStar: 'Under 2 ms exact · < 100 ms slice',
           status: 'Pending',
-          whyItMatters: 'Community-verified speed across X11 and Wayland desktops.',
+          whyItMatters: 'Run the open benchmark script on Ubuntu/Arch/Fedora to publish verified numbers.',
         },
       ],
     },
@@ -612,7 +648,7 @@ const LOG_MATRIX: Record<
 const BENCH_COMMAND = './scripts/benchmark_my_rig.sh'
 
 export default function PerformancePage() {
-  const [version, setVersion] = useState<VersionId>('v0.3.6')
+  const [version, setVersion] = useState<VersionId>('v0.4')
   const [platform, setPlatform] = useState<PlatformId>('macos')
   const [copiedCmd, setCopiedCmd] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -688,7 +724,7 @@ export default function PerformancePage() {
           <span className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#8C877E]">
             Version Log:
           </span>
-          {(['v0.3.6', 'v0.3', 'v0.2', 'v0.4'] as VersionId[]).map((v) => (
+          {(['v0.4', 'v0.3.6', 'v0.3', 'v0.2'] as VersionId[]).map((v) => (
             <button
               key={v}
               type="button"
@@ -700,11 +736,7 @@ export default function PerformancePage() {
                   : 'border border-[rgba(20,20,19,0.12)] bg-white text-[#57534E] hover:text-[#141413]'
               }`}
             >
-              {v === 'v0.3.6'
-                ? 'v0.3.6 (Latest)'
-                : v === 'v0.4'
-                  ? 'v0.4 (Target)'
-                  : v}
+              {v === 'v0.4' ? 'v0.4 (Latest)' : v}
             </button>
           ))}
         </div>

@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowDownToLine } from 'lucide-react'
 import { FeedbackModal } from './components/FeedbackModal'
-import { DMG_DOWNLOAD_PATH, SiteHeader, type LandingRoute } from './components/SiteHeader'
+import {
+  DMG_DOWNLOAD_PATH,
+  LINUX_DOWNLOAD_PATH,
+  SiteHeader,
+  WIN_DOWNLOAD_PATH,
+  type LandingRoute,
+} from './components/SiteHeader'
 import { VideoShowcase } from './components/VideoShowcase'
 import { Wordmark } from './components/Wordmark'
 import AdminDashboardPage from './pages/AdminDashboardPage'
@@ -10,6 +16,35 @@ import McpPage from './pages/McpPage'
 import PerformancePage from './pages/PerformancePage'
 import ReleaseNotesPage from './pages/ReleaseNotesPage'
 import RoadmapPage from './pages/RoadmapPage'
+
+function resolveVisitorDownload(): {
+  href: string
+  filename: string
+  caption: string
+} {
+  if (typeof navigator !== 'undefined') {
+    const sig = `${navigator.platform ?? ''} ${navigator.userAgent ?? ''}`.toLowerCase()
+    if (sig.includes('win')) {
+      return {
+        href: WIN_DOWNLOAD_PATH,
+        filename: 'Filo_0.4.0_x64-setup.exe',
+        caption: 'Windows 10/11 · Single & multi-file drop · Folder access by your choice',
+      }
+    }
+    if (sig.includes('linux') && !sig.includes('android')) {
+      return {
+        href: LINUX_DOWNLOAD_PATH,
+        filename: 'Filo_0.4.0_amd64.AppImage',
+        caption: 'Linux x64 (.AppImage) · Single & multi-file drop · Folder access by your choice',
+      }
+    }
+  }
+  return {
+    href: DMG_DOWNLOAD_PATH,
+    filename: 'Filo_0.4.0_aarch64.dmg',
+    caption: 'Apple Silicon · Single & multi-file drop · Folder access by your choice',
+  }
+}
 
 type AppRoute = LandingRoute | 'admin'
 
@@ -30,6 +65,7 @@ function resolveRouteFromLocation(): AppRoute {
 export function App() {
   const [route, setRoute] = useState<AppRoute>(() => resolveRouteFromLocation())
   const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const primaryDownload = resolveVisitorDownload()
 
   useEffect(() => {
     const sync = () => setRoute(resolveRouteFromLocation())
@@ -91,8 +127,8 @@ export function App() {
 
           <div className="mt-7 flex flex-col items-center gap-3 sm:mt-8">
             <a
-              href={DMG_DOWNLOAD_PATH}
-              download="Filo_0.3.6_aarch64.dmg"
+              href={primaryDownload.href}
+              download={primaryDownload.filename}
               data-testid="landing-download-btn"
               className="inline-flex w-full max-w-[260px] items-center justify-center gap-2 rounded-full bg-[#1D4ED8] px-7 py-3 text-[15px] font-medium text-white shadow-[0_12px_28px_rgba(29,78,216,0.26)] transition hover:bg-[#1E40AF] sm:w-auto"
             >
@@ -100,7 +136,7 @@ export function App() {
               Download
             </a>
             <span className="max-w-[340px] text-[12px] leading-[1.5] text-[#8C877E] sm:max-w-none sm:text-[12.5px]">
-              Apple Silicon · Single &amp; multi-file drop · Folder access by your choice
+              {primaryDownload.caption}
             </span>
           </div>
 
@@ -169,8 +205,8 @@ export function App() {
               Report Issue / Feedback
             </button>
             <a
-              href={DMG_DOWNLOAD_PATH}
-              download="Filo_0.3.6_aarch64.dmg"
+              href={primaryDownload.href}
+              download={primaryDownload.filename}
               className="font-medium text-[#1D4ED8] hover:underline"
             >
               Download

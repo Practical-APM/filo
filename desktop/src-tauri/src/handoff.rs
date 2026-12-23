@@ -178,7 +178,7 @@ pub fn resolve_dialog_injection_target(paths: &[PathBuf]) -> Result<DialogInject
         }
     }
 
-    let batch_dir = stage_multi_folder_batch_in(Path::new("/tmp/filo-cache"), paths)?;
+    let batch_dir = stage_multi_folder_batch_in(&filo_core::default_cache_dir(), paths)?;
     Ok(DialogInjectionTarget::StagedBatch {
         dir: batch_dir,
         count: paths.len(),

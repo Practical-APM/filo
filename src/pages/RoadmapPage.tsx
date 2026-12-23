@@ -49,9 +49,9 @@ const ROADMAP_PHASES: RoadmapPhase[] = [
     id: 2,
     shortName: 'Phase 2',
     title: 'Search by Voice & Meaning',
-    badge: 'You are here',
+    badge: 'Complete',
     status: 'shipped',
-    statusLabel: 'Complete · Live Today',
+    statusLabel: 'Complete',
     summary:
       'Find the exact file in a split second by typing, speaking naturally, or describing what you remember.',
     goal: 'Beat digging through folders or trying to remember exact filenames.',
@@ -67,7 +67,7 @@ const ROADMAP_PHASES: RoadmapPhase[] = [
     id: 3,
     shortName: 'Phase 3',
     title: 'Direct App Handoff',
-    badge: 'Available now',
+    badge: 'Complete',
     status: 'shipped',
     statusLabel: 'Complete',
     summary:
@@ -83,19 +83,20 @@ const ROADMAP_PHASES: RoadmapPhase[] = [
   {
     id: 4,
     shortName: 'Phase 4',
-    title: 'Quick In-Place Actions',
-    badge: 'Planned',
-    status: 'planned',
-    statusLabel: 'Planned',
+    title: 'Quick In-Place Actions & Safe Context',
+    badge: 'You are here',
+    status: 'shipped',
+    statusLabel: 'Complete · Live Today',
     summary:
-      'Fix, convert, or shrink a file right inside Filo—without opening separate apps first.',
-    goal: 'Handle everyday file chores in the same quick keystroke.',
+      'Convert formats, slice matching spreadsheet rows, pin personal voice aliases, and protect sensitive folders—right inside Fi/o without touching originals.',
+    goal: 'Prepare the exact file you need safely in one calm keystroke.',
     capabilities: [
-      'Convert documents and images to the format you need directly from the search bar.',
-      'Split or combine multi-page documents, rename in batches, or bundle files into a zip.',
-      'Shrink oversized attachments with simple requests like "make this smaller and copy it."',
+      'One-keystroke Confirm & Insert shows a clean preview card (filename, size, modified date, page count, dimensions, and matching excerpt) with instant Copy Full Text and a keyboard-navigable action palette.',
+      'Speak, type natural commands ("find my resume convert pdf to docx"), or drop fast slash shortcuts (/pdf, /docx, /txt, /webp, /nobg, /split) and press Run & Copy to convert and paste in one move.',
+      'Full local manipulation suite without editing originals: PDF ↔ Word/Text/PNG, All Pages → PNG (.zip), Split/Merge PDFs, Spreadsheets → Filtered CSV or PDF Table, Images/Receipts → Multi-Page PDF + Resize/WebP/Background Strip, Batch Prefix Rename, and ZIP bundles.',
+      'Pin personal voice aliases ("my PAN card", "Q4 deck"), rank files automatically by the open app (Cursor vs Slack/Gmail), and keep password vaults, SSH keys & credentials hidden via Sensitive-File Guardrail.',
     ],
-    outcome: 'Find a file and prepare it to send in one uninterrupted flow.',
+    outcome: 'Find, verify, transform safely, and drop the right file into your workflow without opening heavy editors.',
   },
   {
     id: 5,
@@ -136,8 +137,8 @@ export default function RoadmapPage({
 }: {
   onGoHomeDownload: () => void
 }) {
-  const [selectedPhaseId, setSelectedPhaseId] = useState<number>(3)
-  const activePhase = ROADMAP_PHASES.find((p) => p.id === selectedPhaseId) ?? ROADMAP_PHASES[2]
+  const [selectedPhaseId, setSelectedPhaseId] = useState<number>(4)
+  const activePhase = ROADMAP_PHASES.find((p) => p.id === selectedPhaseId) ?? ROADMAP_PHASES[3]
 
   const phase1 = ROADMAP_PHASES[0]
   const phase2 = ROADMAP_PHASES[1]
@@ -161,15 +162,15 @@ export default function RoadmapPage({
         <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2 border-y border-[rgba(20,20,19,0.08)] py-3.5 text-[13.5px]">
           <div className="flex items-center gap-2 font-medium text-[#15803D]">
             <CheckCircle2 className="h-4 w-4" />
-            <span>3 of 5 phases shipped</span>
+            <span>4 of 5 phases shipped</span>
           </div>
           <div className="flex items-center gap-2 font-medium text-[#1D4ED8]">
             <ArrowRight className="h-4 w-4" />
-            <span>Live now: Phase 3 · Direct Handoff</span>
+            <span>Live now: Phase 4 · Actions, Aliases &amp; Guardrails</span>
           </div>
           <div className="flex items-center gap-2 text-[#57534E]">
             <Clock className="h-4 w-4 text-[#8C877E]" />
-            <span>Up next: Quick In-Place File Actions (Phase 4)</span>
+            <span>Up next: Private File Answers (Phase 5)</span>
           </div>
         </div>
       </div>

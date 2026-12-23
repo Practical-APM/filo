@@ -5,7 +5,7 @@ const GUIDE_STEPS = [
     num: '01',
     icon: FolderCheck,
     title: 'Ten-Second Permission Setup',
-    body: 'Download Filo_0.2.0_aarch64.dmg, drag Fi/o into Applications, and open it. Flip two switches — Full Disk Access (all folders except Library & caches) and Microphone — directly via macOS. On first preview launch, Right-Click → Open approves Gatekeeper.',
+    body: 'Download Filo_0.4.0_aarch64.dmg, drag Fi/o into Applications, and open it. Choose your everyday folders (or flip Full System Access on) and enable your Microphone right inside the welcome screen.',
     pill: 'Step 1 of 2',
   },
   {

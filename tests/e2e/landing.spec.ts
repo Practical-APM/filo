@@ -28,9 +28,9 @@ test.describe('Fi/o Landing Page', () => {
     const downloadBtn = page.getByTestId('landing-download-btn')
     await expect(downloadBtn).toBeVisible()
     await expect(downloadBtn).toHaveText(/Download/)
-    await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.3.6_aarch64.dmg')
+    await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.4.0_aarch64.dmg')
 
-    const dmgResp = await request.head(`${BASE}/downloads/Filo_0.3.6_aarch64.dmg`)
+    const dmgResp = await request.head(`${BASE}/downloads/Filo_0.4.0_aarch64.dmg`)
     expect(dmgResp.status()).toBe(200)
     const dmgSize = Number(dmgResp.headers()['content-length'] ?? 0)
     expect(dmgSize).toBeGreaterThan(1_000_000)
@@ -38,16 +38,16 @@ test.describe('Fi/o Landing Page', () => {
     // Header platform dropdown: macOS .dmg, Windows .exe (GitHub v0.3.6), Linux .AppImage (GitHub v0.3.6)
     await page.getByTestId('header-download-dropdown').click()
     const macOption = page.getByTestId('platform-option-macos')
-    await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.3.6_aarch64.dmg')
+    await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.4.0_aarch64.dmg')
     const winOption = page.getByTestId('platform-option-windows')
     await expect(winOption).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_x64-setup.exe',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_x64-setup.exe',
     )
     const linuxOption = page.getByTestId('platform-option-linux')
     await expect(linuxOption).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_amd64.AppImage',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_amd64.AppImage',
     )
     const extResp = await request.head(`${BASE}/downloads/Filo_Chrome_Edge_Extension_v0.3.0.zip`)
     expect(extResp.status()).toBe(200)
@@ -101,30 +101,41 @@ test.describe('Fi/o Landing Page', () => {
     await page.getByTestId('help-tab-windows').click()
     await expect(page.getByTestId('help-download-windows')).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_x64-setup.exe',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_x64-setup.exe',
     )
     await page.getByTestId('help-tab-linux').click()
     await expect(page.getByTestId('help-download-linux')).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_amd64.AppImage',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_amd64.AppImage',
     )
+    await expect(page.getByTestId('help-tab-extension')).toBeVisible()
+    await page.getByTestId('help-tab-macos').click()
+    await expect(page.getByTestId('help-page')).toContainText('⌘ K · /pdf')
+    await expect(page.getByTestId('help-page')).toContainText('⌘ ⇧ ↵')
     await page.getByTestId('help-tab-extension').click()
     await expect(page.getByTestId('help-download-extension')).toBeVisible()
 
     // Navigate to Roadmap page & verify interactive flowchart + progress state (plain English copy)
     await page.getByTestId('nav-roadmap').click()
     await expect(page.getByTestId('roadmap-page')).toBeVisible()
-    await expect(page.getByTestId('roadmap-page')).toContainText('3 of 5 phases shipped')
+    await expect(page.getByTestId('roadmap-page')).toContainText('4 of 5 phases shipped')
     await expect(page.getByTestId('roadmap-page')).not.toContainText('AXUIElement')
     await page.getByTestId('roadmap-step-4').click()
-    await expect(page.getByTestId('roadmap-phase-detail')).toContainText('Quick In-Place Actions')
+    await expect(page.getByTestId('roadmap-phase-detail')).toContainText(
+      'Quick In-Place Actions & Safe Context',
+    )
 
     // Navigate to Performance page & verify versioned + platform logs and open test suite
     await page.getByTestId('nav-performance').click()
     await expect(page.getByTestId('performance-page')).toBeVisible()
     const perfTable = page.getByTestId('performance-metrics-table')
     await expect(perfTable).toBeVisible()
-    await expect(page.getByTestId('perf-version-v0.3.6')).toBeVisible()
+    await expect(page.getByTestId('perf-version-v0.4')).toBeVisible()
+    await expect(perfTable).toContainText('0.32 ms p50')
+    await expect(perfTable).toContainText('0.29 ms Docs→PDF')
+    await expect(perfTable).toContainText('10.17 ms WebP')
+    await expect(perfTable).toContainText('49.96 ms multi-img PDF')
+    await page.getByTestId('perf-version-v0.3.6').click()
     await expect(perfTable).toContainText('0.31 ms p50')
     await expect(perfTable).toContainText('0.27 ms p50')
     await expect(perfTable).toContainText('67.2 MB')
@@ -133,8 +144,6 @@ test.describe('Fi/o Landing Page', () => {
     await expect(perfTable).not.toContainText('Why we track it')
     await page.getByTestId('perf-platform-windows').click()
     await expect(perfTable).toContainText('Pending Windows rig run')
-    await page.getByTestId('perf-version-v0.4').click()
-    await expect(page.getByTestId('performance-page')).toContainText('v0.4 Logs')
     await expect(page.getByTestId('perf-download-suite-btn')).toBeVisible()
     const suiteResp = await request.head(`${BASE}/downloads/Filo_Public_Benchmark_Suite_v0.3.0.zip`)
     expect(suiteResp.status()).toBe(200)
@@ -190,11 +199,13 @@ test.describe('Fi/o Landing Page', () => {
     // Navigate to Release Notes page & verify plain-English PM entries + live interactive prototypes
     await page.getByTestId('nav-releases').click()
     await expect(page.getByTestId('releases-page')).toBeVisible()
+    await expect(page.getByTestId('release-card-v0.4.0')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.6')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.2')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.1')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.0')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.1.0')).toBeVisible()
+    await expect(page.getByTestId('release-demo-v0.4.0')).toBeVisible()
     await expect(page.getByTestId('release-demo-v0.3.6')).toBeVisible()
     await expect(page.getByTestId('release-demo-v0.3.2')).toBeVisible()
     await expect(page.getByTestId('releases-page')).not.toContainText('/admin')

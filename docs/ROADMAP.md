@@ -49,14 +49,15 @@ This roadmap is structured for a lean 4-week v1 MVP build followed by v1.5/v2 ex
 
 ---
 
-## Phase 4: Local MCP Server, Entitlements Stub & Beta Release (Week 4)
-- **Goal:** Ship a rock-solid v1 beta and make the core engine plug-and-play for OpenAI/Anthropic agents.
+## Phase 4: Local MCP, Quick In-Place Actions & Safe Context (Week 4 — Complete)
+- **Goal:** Ship local in-place file actions, personal voice aliases, foreground context ranking, sensitive-file guardrails, and plug-and-play MCP integration.
 - **Deliverables:**
-  - Local MCP server (`filo --mcp` over `stdio` primary integration + opt-in off-by-default `127.0.0.1` tray toggle) exposing `search_local_files` and `get_file_handle`.
-  - Offline `Entitlements` struct (defaulting to unlocked) + strictly opt-in anonymous reflex metrics (hotkey count, ms-to-drop).
-  - Signed macOS (`.dmg`) build linked from the root landing page (Windows `.exe`/`.msi` CI deferred until macOS v1 verification).
-  - Onboarding flow (folder + mic permissions + one-time ONNX model download with progress indicator in <15 seconds, zero login).
-- **Exit Criteria:** 10 beta testers install from the landing page, use it daily, and connect it to Claude Desktop via MCP with zero manual config.
+  - Local MCP server (`filo --mcp` over `stdio` primary integration + opt-in off-by-default `127.0.0.1` tray toggle) exposing 7 read-only tools + folder scope + audit log.
+  - **One-Keystroke Confirm & Insert (`Enter` / `Cmd+Enter`)** preview buffer (filename, size, modified date, snippet, target app badge).
+  - **100% Local Action Pipelines (`Transform -> Stage` into `/tmp/filo-cache/`):** PDF → DOCX / PNG / Compact PDF, Image Resize / Compress / WebP + EXIF strip, and CSV/Excel matching row slice—strictly read-only on original files.
+  - **Personal Voice Dictionary & Frecency Auto-Ranking:** Pin aliases like `"my PAN card"` or `"Q4 deck"` to files and learn from past selections.
+  - **Context-Aware Ranking + Sensitive-File Guardrail (ON by default):** Boost files matching the foreground app (`Cursor` vs `Slack`/`Gmail`) and exclude `.ssh`, `Keychain`, `Passwords`, `*credentials*`, `*secret*`, `*seed*`, and custom blocked keywords from both overlay search and MCP tools.
+- **Exit Criteria:** Users can find by voice or alias, optionally convert/slice safely into cache, confirm in one glance, and drop straight into their target app in seconds.
 
 ---
 

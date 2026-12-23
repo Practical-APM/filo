@@ -1,5 +1,6 @@
 //! Hybrid search contracts, SQLite FTS5 + `sqlite-vec` search, and RRF scoring.
 
+pub mod context;
 pub mod intent;
 
 use std::collections::HashMap;
@@ -13,6 +14,8 @@ pub use intent::{now_unix_secs, parse_query_intent, QueryIntent};
 
 use crate::db::parse_source_type;
 use crate::embeddings::EmbeddingEngine;
+use crate::guardrails::{filter_sensitive_results, is_sensitive_path};
+use crate::search::context::{alias_match_strength, compute_frecency_boost, context_app_boost};
 use crate::Result;
 
 /// Search execution mode matching `docs/CONTRACTS.md`.
@@ -58,6 +61,26 @@ pub struct SearchResult {
     pub snippet: String,
     pub modified_at: i64,
     pub score: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_alias: Option<String>,
+}
+
+/// Phase 4 search-time context and safety guardrail options.
+#[derive(Debug, Clone)]
+pub struct SearchOptions {
+    pub target_app: Option<String>,
+    pub sensitive_guardrail: bool,
+    pub custom_blocked_terms: Vec<String>,
+}
+
+impl Default for SearchOptions {
+    fn default() -> Self {
+        Self {
+            target_app: None,
+            sensitive_guardrail: true,
+            custom_blocked_terms: Vec::new(),
+        }
+    }
 }
 
 /// RRF constant `k` and deterministic match boosts from `docs/CONTRACTS.md`.
@@ -834,6 +857,7 @@ fn collect_constrained_fts_candidates(
             snippet,
             modified_at: row.get(5)?,
             score: 0.0,
+            matched_alias: None,
         })
     })?;
 
@@ -976,6 +1000,7 @@ fn collect_metadata_candidates(
             match_type: MatchType::Filename,
             modified_at: row.get(5)?,
             score: 0.0,
+            matched_alias: None,
         })
     })?;
 
@@ -1022,7 +1047,13 @@ fn compute_metadata_boost(intent: &QueryIntent, res: &SearchResult) -> f64 {
 
 /// Execute sub-2ms FTS5 + metadata search across filenames, text chunks, and structured Excel cells.
 pub fn search_fts(conn: &Connection, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
-    search_fts_at(conn, query, limit, now_unix_secs())
+    search_fts_with_options_at(
+        conn,
+        query,
+        limit,
+        now_unix_secs(),
+        &SearchOptions::default(),
+    )
 }
 
 /// Deterministic timestamp-injectable version of [`search_fts`] for natural-language date tests.
@@ -1032,14 +1063,40 @@ pub fn search_fts_at(
     limit: usize,
     now_unix: i64,
 ) -> Result<Vec<SearchResult>> {
+    search_fts_with_options_at(conn, query, limit, now_unix, &SearchOptions::default())
+}
+
+/// FTS5 + metadata + alias + context-aware search honoring sensitive-file guardrails.
+pub fn search_fts_with_options(
+    conn: &Connection,
+    query: &str,
+    limit: usize,
+    options: &SearchOptions,
+) -> Result<Vec<SearchResult>> {
+    search_fts_with_options_at(conn, query, limit, now_unix_secs(), options)
+}
+
+/// Deterministic timestamp-injectable version of [`search_fts_with_options`].
+pub fn search_fts_with_options_at(
+    conn: &Connection,
+    query: &str,
+    limit: usize,
+    now_unix: i64,
+    options: &SearchOptions,
+) -> Result<Vec<SearchResult>> {
     let max_results = limit.clamp(1, 50);
+    let fetch_cap = if options.sensitive_guardrail {
+        (max_results + 6).clamp(max_results, 56)
+    } else {
+        max_results
+    };
     let trimmed = query.trim();
 
     if trimmed.is_empty() {
         let mut stmt = conn.prepare(
             "SELECT id, source_type, uri, filename, extension, modified_at FROM files ORDER BY modified_at DESC LIMIT ?1",
         )?;
-        let rows = stmt.query_map(params![max_results as i64], |row| {
+        let rows = stmt.query_map(params![fetch_cap as i64], |row| {
             let st: String = row.get(1)?;
             let uri: String = row.get(2)?;
             let parent = short_parent_hint(&uri);
@@ -1053,11 +1110,23 @@ pub fn search_fts_at(
                 snippet: parent,
                 modified_at: row.get(5)?,
                 score: 1.0,
+                matched_alias: None,
             })
         })?;
-        return rows
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(Into::into);
+        let mut list: Vec<SearchResult> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        if options.sensitive_guardrail {
+            filter_sensitive_results(&mut list, &options.custom_blocked_terms);
+        }
+        apply_context_and_frecency(conn, &mut list, options, now_unix);
+        list.sort_by(|a, b| {
+            b.modified_at.cmp(&a.modified_at).then_with(|| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+        });
+        list.truncate(max_results);
+        return Ok(list);
     }
 
     let cleaned = normalize_search_query(trimmed);
@@ -1071,12 +1140,23 @@ pub fn search_fts_at(
     // Pure metadata / recency query (`"screenshots from yesterday"`, `"last excel file i edited"`)
     if intent.topic_query.is_empty() && (intent.has_constraints() || intent.prefer_recent) {
         if !intent.has_constraints() && intent.prefer_recent {
-            return search_fts_at(conn, "", max_results, now_unix);
+            return search_fts_with_options_at(conn, "", max_results, now_unix, options);
         }
-        let mut meta_hits = collect_metadata_candidates(conn, &intent, max_results)?;
+        let mut meta_hits = collect_metadata_candidates(conn, &intent, fetch_cap)?;
+        if options.sensitive_guardrail {
+            filter_sensitive_results(&mut meta_hits, &options.custom_blocked_terms);
+        }
         for (idx, hit) in meta_hits.iter_mut().enumerate() {
             hit.score = 1.0 + compute_metadata_boost(&intent, hit) - (idx as f64) * 0.001;
         }
+        apply_context_and_frecency(conn, &mut meta_hits, options, now_unix);
+        meta_hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.modified_at.cmp(&a.modified_at))
+        });
+        meta_hits.truncate(max_results);
         return Ok(meta_hits);
     }
 
@@ -1088,21 +1168,36 @@ pub fn search_fts_at(
 
     let mut candidates = collect_fts_candidates(conn, search_text, 60)?;
     merge_constraint_candidates(conn, search_text, &intent, &mut candidates);
+    let alias_boosts = collect_alias_candidates(
+        conn,
+        &trimmed.to_ascii_lowercase(),
+        normalized,
+        &mut candidates,
+    );
 
     let mut results: Vec<SearchResult> = candidates
         .into_values()
         .map(|mut cand| {
             let meta_boost = compute_metadata_boost(&intent, &cand.result);
+            let alias_bonus = alias_boosts
+                .get(&cand.result.file_id)
+                .copied()
+                .unwrap_or(0.0);
             cand.result.score = compute_rrf_score(
                 cand.fts_rank,
                 None,
                 cand.filename_match,
                 cand.exact_cell_match,
-            ) + meta_boost;
+            ) + meta_boost
+                + alias_bonus;
             cand.result
         })
         .collect();
 
+    if options.sensitive_guardrail {
+        filter_sensitive_results(&mut results, &options.custom_blocked_terms);
+    }
+    apply_context_and_frecency(conn, &mut results, options, now_unix);
     apply_recency_and_sort(&mut results, intent.prefer_recent);
     results.truncate(max_results);
     Ok(results)
@@ -1183,6 +1278,7 @@ fn collect_fts_candidates(
                     match_type: MatchType::Filename,
                     modified_at: row.get(5)?,
                     score: 0.0,
+                    matched_alias: None,
                 })
             },
         )?;
@@ -1311,6 +1407,7 @@ fn collect_fts_candidates(
                     snippet,
                     modified_at,
                     score: 0.0,
+                    matched_alias: None,
                 },
                 fts_rank: Some(rank),
                 vec_rank: None,
@@ -1428,6 +1525,7 @@ fn collect_fts_candidates(
                         match_type: MatchType::Filename,
                         modified_at,
                         score: sim,
+                        matched_alias: None,
                     };
                     best_by_file.insert(
                         file_id,
@@ -1537,6 +1635,7 @@ pub fn search_vec_with_tokens(
                 snippet,
                 modified_at: row.get(4)?,
                 score,
+                matched_alias: None,
             })
         })?;
         if let Some(res) = details.next() {
@@ -1555,7 +1654,15 @@ pub fn search_hybrid(
     embedder: Option<&EmbeddingEngine>,
     limit: usize,
 ) -> Result<Vec<SearchResult>> {
-    search_hybrid_at(conn, query, mode, embedder, limit, now_unix_secs())
+    search_hybrid_with_options_at(
+        conn,
+        query,
+        mode,
+        embedder,
+        limit,
+        now_unix_secs(),
+        &SearchOptions::default(),
+    )
 }
 
 /// Deterministic timestamp-injectable version of [`search_hybrid`].
@@ -1567,11 +1674,44 @@ pub fn search_hybrid_at(
     limit: usize,
     now_unix: i64,
 ) -> Result<Vec<SearchResult>> {
+    search_hybrid_with_options_at(
+        conn,
+        query,
+        mode,
+        embedder,
+        limit,
+        now_unix,
+        &SearchOptions::default(),
+    )
+}
+
+/// Context-aware & guardrail-enforced hybrid search entrypoint used by the desktop overlay & MCP.
+pub fn search_hybrid_with_options(
+    conn: &Connection,
+    query: &str,
+    mode: SearchMode,
+    embedder: Option<&EmbeddingEngine>,
+    limit: usize,
+    options: &SearchOptions,
+) -> Result<Vec<SearchResult>> {
+    search_hybrid_with_options_at(conn, query, mode, embedder, limit, now_unix_secs(), options)
+}
+
+/// Deterministic timestamp-injectable version of [`search_hybrid_with_options`].
+pub fn search_hybrid_with_options_at(
+    conn: &Connection,
+    query: &str,
+    mode: SearchMode,
+    embedder: Option<&EmbeddingEngine>,
+    limit: usize,
+    now_unix: i64,
+    options: &SearchOptions,
+) -> Result<Vec<SearchResult>> {
     let max_results = limit.clamp(1, 50);
     let trimmed = query.trim();
 
     if trimmed.is_empty() || mode == SearchMode::Exact {
-        return search_fts_at(conn, trimmed, max_results, now_unix);
+        return search_fts_with_options_at(conn, trimmed, max_results, now_unix, options);
     }
 
     let clean_query = normalize_search_query(trimmed);
@@ -1584,7 +1724,7 @@ pub fn search_hybrid_at(
 
     // Pure metadata / recency query (`"screenshots from yesterday"`, `"last excel file i edited"`)
     if intent.topic_query.is_empty() && (intent.has_constraints() || intent.prefer_recent) {
-        return search_fts_at(conn, trimmed, max_results, now_unix);
+        return search_fts_with_options_at(conn, trimmed, max_results, now_unix, options);
     }
 
     let effective_query = if intent.topic_query.is_empty() {
@@ -1600,6 +1740,12 @@ pub fn search_hybrid_at(
     };
 
     merge_constraint_candidates(conn, effective_query, &intent, &mut merged);
+    let alias_boosts = collect_alias_candidates(
+        conn,
+        &trimmed.to_ascii_lowercase(),
+        normalized_query,
+        &mut merged,
+    );
 
     let looks_like_exact_filename = effective_query.contains('.')
         && !effective_query.contains(' ')
@@ -1652,17 +1798,18 @@ pub fn search_hybrid_at(
 
     if merged.is_empty() && mode == SearchMode::Semantic {
         // Graceful fallback to FTS5 if semantic models are still downloading.
-        return search_fts_at(conn, trimmed, max_results, now_unix);
+        return search_fts_with_options_at(conn, trimmed, max_results, now_unix, options);
     }
 
     let mut results: Vec<SearchResult> = merged
         .into_values()
         .filter(|cand| {
-            // Keep all keyword, exact cell, filename, phonetic, or constraint-matched candidates.
+            // Keep all keyword, exact cell, filename, phonetic, alias, or constraint-matched candidates.
             if cand.fts_rank.is_some()
                 || cand.filename_match
                 || cand.exact_cell_match
                 || cand.phonetic_rescue
+                || cand.result.matched_alias.is_some()
             {
                 return true;
             }
@@ -1685,14 +1832,166 @@ pub fn search_hybrid_at(
                 query_token_coverage(&lowered, &cand.result.filename, &cand.result.snippet) * 0.025;
             let phonetic_boost = if cand.phonetic_rescue { 0.022 } else { 0.0 };
             let meta_boost = compute_metadata_boost(&intent, &cand.result);
-            cand.result.score = base_rrf + cos_boost + overlap_boost + phonetic_boost + meta_boost;
+            let alias_bonus = alias_boosts
+                .get(&cand.result.file_id)
+                .copied()
+                .unwrap_or(0.0);
+            cand.result.score =
+                base_rrf + cos_boost + overlap_boost + phonetic_boost + meta_boost + alias_bonus;
             cand.result
         })
         .collect();
 
+    if options.sensitive_guardrail {
+        filter_sensitive_results(&mut results, &options.custom_blocked_terms);
+    }
+    apply_context_and_frecency(conn, &mut results, options, now_unix);
     apply_recency_and_sort(&mut results, intent.prefer_recent);
     results.truncate(max_results);
     Ok(results)
+}
+
+fn collect_alias_candidates(
+    conn: &Connection,
+    raw_lower: &str,
+    cleaned: &str,
+    merged: &mut HashMap<String, RankedCandidate>,
+) -> HashMap<String, f64> {
+    let mut boosts = HashMap::new();
+    let cleaned_lower = cleaned.trim().to_ascii_lowercase();
+    let Ok(mut stmt) = conn.prepare_cached(
+        "SELECT a.file_id, a.alias, a.alias_norm, f.source_type, f.uri, f.filename, f.extension, f.modified_at
+         FROM file_aliases a
+         JOIN files f ON f.id = a.file_id",
+    ) else {
+        return boosts;
+    };
+
+    let Ok(rows) = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, i64>(7)?,
+        ))
+    }) else {
+        return boosts;
+    };
+
+    for row in rows.flatten() {
+        let (file_id, alias, alias_norm, st, uri, filename, extension, modified_at) = row;
+        let strength = alias_match_strength(raw_lower, &alias_norm)
+            .max(alias_match_strength(&cleaned_lower, &alias_norm));
+        if strength <= 0.05 {
+            continue;
+        }
+        boosts
+            .entry(file_id.clone())
+            .and_modify(|prev: &mut f64| *prev = prev.max(strength))
+            .or_insert(strength);
+
+        let parent = short_parent_hint(&uri);
+        merged
+            .entry(file_id.clone())
+            .and_modify(|cand| {
+                cand.filename_match = true;
+                cand.result.matched_alias = Some(alias.clone());
+                if cand.result.match_type != MatchType::Cell {
+                    cand.result.snippet = format!("Alias · \"{alias}\" · {parent}");
+                }
+            })
+            .or_insert(RankedCandidate {
+                result: SearchResult {
+                    file_id,
+                    filename,
+                    extension,
+                    uri,
+                    source_type: parse_source_type(&st),
+                    match_type: MatchType::Filename,
+                    snippet: format!("Alias · \"{alias}\" · {parent}"),
+                    modified_at,
+                    score: strength,
+                    matched_alias: Some(alias),
+                },
+                fts_rank: Some(1),
+                vec_rank: None,
+                vec_cos: None,
+                filename_match: true,
+                exact_cell_match: false,
+                phonetic_rescue: false,
+            });
+    }
+
+    boosts
+}
+
+fn apply_context_and_frecency(
+    conn: &Connection,
+    results: &mut [SearchResult],
+    options: &SearchOptions,
+    now_unix: i64,
+) {
+    if results.is_empty() {
+        return;
+    }
+
+    // Batch-load usage counts in one query instead of 1 query per result row.
+    let mut usage_map: HashMap<String, (i64, i64)> = HashMap::new();
+    if let Ok(mut stmt) =
+        conn.prepare_cached("SELECT file_id, select_count, last_selected_at FROM file_usage")
+    {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        }) {
+            for (fid, cnt, ts) in rows.flatten() {
+                usage_map.insert(fid, (cnt, ts));
+            }
+        }
+    }
+
+    for res in results.iter_mut() {
+        let ctx_boost =
+            context_app_boost(options.target_app.as_deref(), &res.extension, &res.filename);
+        let frecency_boost = usage_map
+            .get(&res.file_id)
+            .map(|&(cnt, last_ts)| compute_frecency_boost(cnt, last_ts, now_unix))
+            .unwrap_or(0.0);
+        res.score += ctx_boost + frecency_boost;
+    }
+
+    let _ = is_sensitive_path;
+}
+
+/// Returns how many sensitive-vault matches were excluded by the active guardrail for transparency.
+pub fn count_hidden_sensitive_matches(
+    conn: &Connection,
+    query: &str,
+    options: &SearchOptions,
+) -> usize {
+    if !options.sensitive_guardrail {
+        return 0;
+    }
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    let mut unrestricted_opts = options.clone();
+    unrestricted_opts.sensitive_guardrail = false;
+    search_fts_with_options(conn, trimmed, 10, &unrestricted_opts)
+        .map(|hits| {
+            hits.into_iter()
+                .filter(|r| is_sensitive_path(&r.uri, &r.filename, &options.custom_blocked_terms))
+                .count()
+        })
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -2318,5 +2617,98 @@ mod tests {
             "unmatched topic + pdf filter must return 0 hits instead of arbitrary pdfs, got {:?}",
             no_hits_with_ext
         );
+    }
+
+    #[test]
+    fn phase4_alias_frecency_context_and_guardrail_work_together() {
+        let mut db = Database::open_in_memory().expect("open db");
+        let now = 1_797_700_000;
+
+        let id_pan = db
+            .upsert_indexed_file(
+                &FileMetadata {
+                    source_type: SourceType::Local,
+                    external_id: None,
+                    uri: "/Users/alice/Documents/scan_2024_final.pdf".to_string(),
+                    filename: "scan_2024_final.pdf".to_string(),
+                    extension: "pdf".to_string(),
+                    size_bytes: 2048,
+                    modified_at: now - 500,
+                    content_hash: None,
+                    local_cache_path: None,
+                },
+                &ParsedDocument::default(),
+            )
+            .unwrap();
+        let _id_secret = db
+            .upsert_indexed_file(
+                &FileMetadata {
+                    source_type: SourceType::Local,
+                    external_id: None,
+                    uri: "/Users/alice/Documents/Passwords/aws_credentials.txt".to_string(),
+                    filename: "aws_credentials.txt".to_string(),
+                    extension: "txt".to_string(),
+                    size_bytes: 256,
+                    modified_at: now - 10,
+                    content_hash: None,
+                    local_cache_path: None,
+                },
+                &ParsedDocument {
+                    chunks: vec!["AWS access credentials and secret token".to_string()],
+                    tabular_cells: vec![],
+                    warnings: vec![],
+                },
+            )
+            .unwrap();
+
+        db.set_file_alias(&id_pan, "my PAN card").unwrap();
+        let opts = SearchOptions {
+            target_app: Some("Slack".to_string()),
+            sensitive_guardrail: true,
+            custom_blocked_terms: vec![],
+        };
+
+        let alias_hits = search_hybrid_with_options_at(
+            db.conn(),
+            "my PAN card",
+            SearchMode::Hybrid,
+            None,
+            5,
+            now,
+            &opts,
+        )
+        .unwrap();
+        assert_eq!(alias_hits[0].file_id, id_pan);
+        assert_eq!(alias_hits[0].matched_alias.as_deref(), Some("my PAN card"));
+
+        let blocked = search_hybrid_with_options_at(
+            db.conn(),
+            "aws credentials",
+            SearchMode::Hybrid,
+            None,
+            5,
+            now,
+            &opts,
+        )
+        .unwrap();
+        assert!(
+            blocked.is_empty(),
+            "guardrail must hide aws_credentials.txt"
+        );
+
+        let unblocked = search_hybrid_with_options_at(
+            db.conn(),
+            "aws credentials",
+            SearchMode::Hybrid,
+            None,
+            5,
+            now,
+            &SearchOptions {
+                sensitive_guardrail: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(unblocked.len(), 1);
     }
 }

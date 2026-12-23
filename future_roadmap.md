@@ -94,16 +94,20 @@ flowchart TD
 
 
 
-### Phase 4: In-Place Triage & File Manipulation
+### Phase 4: In-Place Triage, Safe Buffer & Context Intelligence (Complete)
 
-* **Objective:** Let users act on discovered files directly inside the FILO overlay without opening external applications.
+* **Objective:** Let users verify, convert, resize, slice, and protect files directly inside the FILO overlay without opening external applications or modifying originals.
 * **Key Capabilities:**
-* Inline command palette and voice action triggers attached to every search result.
-* Local action handlers for format conversion (e.g., DOCX to PDF, PNG to JPG), PDF splitting/merging, lossless compression, batch renaming, zip bundling, and safe deletion.
-* Natural-language command mapping (e.g., *"Compress this PDF to under 2 MB and copy it"*).
+* **One-Keystroke Confirm & Insert (`Enter` / `Cmd+Enter`):** Clean Human-Buffer Preview Card showing filename, human file size, modified date, matching snippet, and target app before copying/pasting.
+* **100% Local Action Pipelines (`Transform -> Stage` to `/tmp/filo-cache/`):**
+  - PDF → Word (`.docx`), PDF → Page PNG, Compact PDF compression
+  - Image resize (`1280px`), Compact JPEG / WebP conversion with automatic EXIF metadata strip
+  - CSV/Excel Slice (extracting header + only rows matching the active search filter)
+* **Personal File Dictionary, Voice Aliases & Frecency Auto-Ranking:** Pin voice/text nicknames (`"my PAN card"`, `"Q4 deck"`) directly to files and automatically boost recently/frequently selected files.
+* **Foreground Context-Aware Ranking:** Automatically prioritize code/configs/docs in IDEs (`Cursor`, `VS Code`, `Terminal`) and PDFs, spreadsheets & decks in `Gmail`, `Slack`, and browsers.
+* **Sensitive-File Guardrail Toggle (Enabled by Default):** Exclude `.ssh`, `Keychain`, `Passwords`, `*credentials*`, `*secret*`, `*seed*`, `*.pem`, `*.kdbx`, and custom blocked terms from both overlay search and MCP tools.
 
-
-* **Outcome:** Consolidates routine single-file utility tasks into a single, fast interaction layer.
+* **Outcome:** Bridges instant local lookup and safe last-mile preparation into one sub-3-second, strictly read-only reflex.
 
 
 

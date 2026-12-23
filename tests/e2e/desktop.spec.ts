@@ -27,6 +27,9 @@ async function installFiloBridge(page: Page) {
         onboardingCompleted: false,
         onboardingVersion: 2,
         telemetryOptIn: false,
+        sensitiveGuardrailEnabled: true,
+        customBlockedTerms: [] as string[],
+        confirmBeforeInsert: false,
         account: null as null | {
           provider: string
           name: string
@@ -42,6 +45,15 @@ async function installFiloBridge(page: Page) {
         speechStatus: 'not_determined',
         accessibilityGranted: false,
       },
+      aliases: [] as Array<{
+        id: string
+        fileId: string
+        alias: string
+        filename: string
+        extension: string
+        uri: string
+        createdAt: number
+      }>,
       resizedHeights: [] as number[],
     }
 
@@ -63,7 +75,7 @@ async function installFiloBridge(page: Page) {
             return { totalFiles: 315, indexedFiles: 315, isIndexing: true, lastUpdated: 1700000000 }
           case 'search_files': {
             const q = String(args?.query ?? '').toLowerCase()
-            if (q.includes('zzz_no_such_file_xyz')) {
+            if (q.includes('zzz_no_such_file_xyz') || q.includes('aws_credentials')) {
               return []
             }
             if (q.includes('design_fundamentals')) {
@@ -293,6 +305,263 @@ async function installFiloBridge(page: Page) {
             }
           case 'set_mcp_allowed_folders':
             return Array.isArray(args?.folders) ? args.folders : []
+          case 'get_file_preview_info': {
+            const fid = String(args?.fileId ?? 'file-1')
+            const isPdf = fid === 'file-1' || fid === 'file-2'
+            const pdfName = fid === 'file-2' ? 'document_2.pdf' : 'document_1.pdf'
+            return {
+              fileId: fid,
+              filename: isPdf ? pdfName : 'design_fundamentals.md',
+              extension: isPdf ? 'pdf' : 'md',
+              uri: isPdf ? `/Users/sakar/Filo/${pdfName}` : '/Users/sakar/Filo/design_fundamentals.md',
+              sizeBytes: 428_000,
+              modifiedAt: 1700000500,
+              aliases: state.aliases.filter((a) => a.fileId === fid).map((a) => a.alias),
+              supportedActions: isPdf
+                ? [
+                    {
+                      id: 'pdf_to_docx',
+                      label: '-> Word (.docx)',
+                      hint: 'Extract text into a clean editable Word file',
+                      targetExtension: 'docx',
+                      action: { kind: 'pdfToDocx' },
+                    },
+                    {
+                      id: 'pdf_to_txt',
+                      label: '-> Text (.txt)',
+                      hint: 'Extract clean plain text file for notes or uploads',
+                      targetExtension: 'txt',
+                      action: { kind: 'pdfToTxt' },
+                    },
+                  ]
+                : [],
+              contextLabel: 'Docs, Decks & Sheets priority',
+              previewExcerpt: isPdf
+                ? 'Quarter 4 vendor services contract and renewal pricing schedule.'
+                : 'Warm ivory Scandinavian visual guardrails.',
+              pageCount: isPdf ? 6 : null,
+              dimensions: null,
+              sheetNames: [],
+            }
+          }
+          case 'transform_and_stage_file': {
+            const kind = String((args?.action as { kind?: string } | undefined)?.kind ?? 'pdfToDocx')
+            if (kind === 'pdfSplit') {
+              return {
+                sourcePath: '/Users/sakar/Filo/document_1.pdf',
+                stagedPath: '/tmp/filo-cache/transforms/document_1_pages_1-2.pdf',
+                filename: 'document_1_pages_1-2.pdf',
+                extension: 'pdf',
+                sizeBytes: 94_200,
+                actionLabel: 'Split PDF (1-2)',
+                summary: 'Extracted 2 lossless vector page(s)',
+              }
+            }
+            if (kind === 'stageRenamedCopy') {
+              return {
+                sourcePath: '/Users/sakar/Filo/document_1.pdf',
+                stagedPath: '/tmp/filo-cache/transforms/Clean_Vendor_Deck.pdf',
+                filename: 'Clean_Vendor_Deck.pdf',
+                extension: 'pdf',
+                sizeBytes: 428_000,
+                actionLabel: 'Staged Clean Copy',
+                summary: 'Staged renamed read-only copy (418.0 KB)',
+              }
+            }
+            return {
+              sourcePath: '/Users/sakar/Filo/document_1.pdf',
+              stagedPath: '/tmp/filo-cache/transforms/document_1_17977000.docx',
+              filename: 'document_1_17977000.docx',
+              extension: 'docx',
+              sizeBytes: 18_420,
+              actionLabel: 'PDF -> Word (.docx)',
+              summary: 'Converted 14 extracted paragraphs to Word',
+            }
+          }
+          case 'parse_search_command': {
+            const q = String(args?.query ?? '').toLowerCase()
+            if ((q.includes('convert') && q.includes('docx')) || q.includes('/docx')) {
+              return {
+                rawQuery: String(args?.query ?? ''),
+                cleanSearchQuery: 'document',
+                actionHint: { kind: 'convertPdfToDocx' },
+                actionLabel: 'Convert -> Word (.docx)',
+                actionSummary: 'Extract text to Word & stage in /tmp/filo-cache',
+              }
+            }
+            if (q.includes('/split')) {
+              return {
+                rawQuery: String(args?.query ?? ''),
+                cleanSearchQuery: 'document',
+                actionHint: { kind: 'splitPdf', pageRange: '1-2' },
+                actionLabel: 'Split pages 1-2 (.pdf)',
+                actionSummary: 'Extract lossless vector PDF pages',
+              }
+            }
+            if (q.includes('/txt')) {
+              return {
+                rawQuery: String(args?.query ?? ''),
+                cleanSearchQuery: 'document',
+                actionHint: { kind: 'convertPdfToTxt' },
+                actionLabel: 'Extract -> Text (.txt)',
+                actionSummary: 'Extract clean plain text file in cache',
+              }
+            }
+            return {
+              rawQuery: String(args?.query ?? ''),
+              cleanSearchQuery: String(args?.query ?? ''),
+              actionHint: null,
+              actionLabel: null,
+              actionSummary: null,
+            }
+          }
+          case 'copy_extracted_file_text':
+            return 1420
+          case 'check_guardrail_hidden_count': {
+            const q = String(args?.query ?? '').toLowerCase()
+            return q.includes('aws_credentials') ? 1 : 0
+          }
+          case 'execute_action_hint_on_file':
+            return {
+              sourcePath: '/Users/sakar/Filo/document_1.pdf',
+              stagedPath: '/tmp/filo-cache/transforms/document_1_cmd.docx',
+              filename: 'document_1_cmd.docx',
+              extension: 'docx',
+              sizeBytes: 19_100,
+              actionLabel: 'PDF -> Word (.docx)',
+              summary: 'Converted 14 extracted paragraphs to Word',
+            }
+          case 'batch_transform_and_stage': {
+            const kind = String((args?.action as { kind?: string } | undefined)?.kind ?? 'zipBundle')
+            if (kind === 'mergePdfs') {
+              return {
+                stagedPath: '/tmp/filo-cache/transforms/merged_documents_1.pdf',
+                allStagedPaths: ['/tmp/filo-cache/transforms/merged_documents_1.pdf'],
+                filename: 'merged_documents_1.pdf',
+                extension: 'pdf',
+                sizeBytes: 840_000,
+                actionLabel: 'Merged PDF',
+                summary: 'Merged 2 PDFs (12 pages, 820.3 KB)',
+              }
+            }
+            if (kind === 'imagesToPdf') {
+              return {
+                stagedPath: '/tmp/filo-cache/transforms/combined_images_1.pdf',
+                allStagedPaths: ['/tmp/filo-cache/transforms/combined_images_1.pdf'],
+                filename: 'combined_images_1.pdf',
+                extension: 'pdf',
+                sizeBytes: 640_000,
+                actionLabel: 'Images -> Multi-Page PDF',
+                summary: 'Combined 2 image(s) into 1 PDF',
+              }
+            }
+            if (kind === 'stageRenamedBatch') {
+              const pfx = String((args?.action as { prefix?: string } | undefined)?.prefix ?? 'Q4')
+              return {
+                stagedPath: `/tmp/filo-cache/transforms/${pfx}_01_document_1.pdf`,
+                allStagedPaths: [
+                  `/tmp/filo-cache/transforms/${pfx}_01_document_1.pdf`,
+                  `/tmp/filo-cache/transforms/${pfx}_02_document_2.pdf`,
+                ],
+                filename: `${pfx}_01_document_1.pdf`,
+                extension: 'batch',
+                sizeBytes: 512_000,
+                actionLabel: 'Batch Renamed Copies',
+                summary: `Staged 2 renamed read-only file(s) with prefix "${pfx}"`,
+              }
+            }
+            return {
+              stagedPath: '/tmp/filo-cache/transforms/filo_bundle_1.zip',
+              allStagedPaths: ['/tmp/filo-cache/transforms/filo_bundle_1.zip'],
+              filename: 'filo_bundle_1.zip',
+              extension: 'zip',
+              sizeBytes: 512_000,
+              actionLabel: 'ZIP Archive',
+              summary: 'Bundled 2 file(s) (500.0 KB)',
+            }
+          }
+          case 'set_file_alias': {
+            const fid = String(args?.fileId ?? 'file-1')
+            const alias = String(args?.alias ?? '')
+            const rec = {
+              id: `alias_${fid}_${alias}`,
+              fileId: fid,
+              alias,
+              filename: fid === 'file-1' ? 'document_1.pdf' : 'design_fundamentals.md',
+              extension: fid === 'file-1' ? 'pdf' : 'md',
+              uri: fid === 'file-1' ? '/Users/sakar/Filo/document_1.pdf' : '/Users/sakar/Filo/design_fundamentals.md',
+              createdAt: 1700000600,
+            }
+            state.aliases = [rec, ...state.aliases.filter((a) => a.id !== rec.id)]
+            return rec
+          }
+          case 'rename_file_alias': {
+            const fid = String(args?.fileId ?? 'file-1')
+            const oldAlias = String(args?.oldAlias ?? '')
+            const newAlias = String(args?.newAlias ?? '')
+            const prev = state.aliases.find((a) => a.fileId === fid && a.alias === oldAlias)
+            const rec = {
+              id: `alias_${fid}_${newAlias}`,
+              fileId: fid,
+              alias: newAlias,
+              filename: prev?.filename ?? 'document_1.pdf',
+              extension: prev?.extension ?? 'pdf',
+              uri: prev?.uri ?? '/Users/sakar/Filo/document_1.pdf',
+              createdAt: 1700000610,
+            }
+            state.aliases = [
+              rec,
+              ...state.aliases.filter((a) => !(a.fileId === fid && (a.alias === oldAlias || a.alias === newAlias))),
+            ]
+            return rec
+          }
+          case 'search_files_for_alias': {
+            const q = String(args?.query ?? '').toLowerCase()
+            const catalog = [
+              {
+                fileId: 'file-1',
+                filename: 'document_1.pdf',
+                extension: 'pdf',
+                uri: '/Users/sakar/Filo/document_1.pdf',
+                sourceType: 'local',
+                matchType: 'filename',
+                snippet: 'Quarter 4 vendor agreement',
+                modifiedAt: 1700000100,
+                score: 1.0,
+              },
+              {
+                fileId: 'file-0',
+                filename: 'design_fundamentals.md',
+                extension: 'md',
+                uri: '/Users/sakar/Filo/design_fundamentals.md',
+                sourceType: 'local',
+                matchType: 'filename',
+                snippet: 'Filo design fundamentals',
+                modifiedAt: 1700000000,
+                score: 0.9,
+              },
+            ]
+            return q ? catalog.filter((c) => c.filename.toLowerCase().includes(q)) : catalog
+          }
+          case 'pick_alias_file':
+            return {
+              fileId: 'file-1',
+              filename: 'document_1.pdf',
+              extension: 'pdf',
+              uri: '/Users/sakar/Filo/document_1.pdf',
+              sourceType: 'local',
+              matchType: 'filename',
+              snippet: 'Filo',
+              modifiedAt: 1700000100,
+              score: 1.0,
+            }
+          case 'remove_file_alias':
+            state.aliases = state.aliases.filter(
+              (a) => !(a.fileId === String(args?.fileId ?? '') && a.alias === String(args?.alias ?? '')),
+            )
+            return true
+          case 'list_file_aliases':
+            return state.aliases
           case 'get_diagnostic_packet':
             return {
               appVersion: '0.3.2',
@@ -562,6 +831,24 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await page.getByTestId('cc-toggle-advanced-engines').click()
     await expect(page.getByLabel('Image and Scanned Document OCR')).toBeVisible()
 
+    // Safety & Aliases tab: Sensitive-File Guardrail, Confirm Preview, custom blocked keywords & inline voice alias composer
+    await page.getByTestId('cc-tab-safety').click()
+    await expect(page.getByTestId('cc-toggle-guardrail')).toBeChecked()
+    await page.getByTestId('cc-toggle-confirm-buffer').check()
+    await page.getByTestId('cc-blocked-term-input').fill('tax_return')
+    await page.getByTestId('cc-blocked-term-add').click()
+    await expect(page.getByText('tax_return')).toBeVisible()
+    await page.getByTestId('cc-alias-search-input').fill('document')
+    await expect(page.getByTestId('cc-alias-pick-0')).toContainText('document_1.pdf')
+    await page.getByTestId('cc-alias-pick-0').click()
+    await page.getByTestId('cc-alias-phrase-input').fill('my PAN card')
+    await page.getByTestId('cc-alias-save-btn').click()
+    await expect(page.getByTestId('cc-alias-row')).toContainText('my PAN card')
+    await page.getByTestId('cc-alias-edit-btn').click()
+    await page.getByTestId('cc-alias-edit-input').fill('Q4 tax id')
+    await page.getByTestId('cc-alias-edit-save').click()
+    await expect(page.getByTestId('cc-alias-row')).toContainText('Q4 tax id')
+
     // MCP tab: 1-click Add to Claude, folder scope toggle & live Test Connection
     await page.getByTestId('cc-tab-mcp').click()
     await page.getByTestId('mcp-client-claude').getByRole('button').click()
@@ -596,5 +883,129 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await page.getByTestId('cc-tab-updates').click()
     await page.getByTestId('cc-check-updates').click()
     await expect(page.getByTestId('cc-update-status')).toContainText('v0.2.0 is up to date')
+  })
+
+  test('overlay Phase 4 human-buffer preview, local transform staging, voice aliases, and context ranking', async ({
+    page,
+  }) => {
+    await installFiloBridge(page)
+    await page.goto(DESKTOP_URL)
+
+    await page.evaluate(() => {
+      ;(
+        window as unknown as { __FILO_TEST_STATE__: { emit: (e: string, p: unknown) => void } }
+      ).__FILO_TEST_STATE__.emit('overlay:woke', {
+        mode: 'search',
+        targetApp: 'Slack',
+        contextLabel: 'Docs, Decks & Sheets priority',
+        isFileDialog: false,
+        accessibilityGranted: true,
+        directHandoffEnabled: true,
+      })
+    })
+    await expect(page.getByTestId('overlay-context-pill')).toContainText('Slack')
+
+    const input = page.getByTestId('overlay-search-input')
+    await input.fill('document')
+    await expect(page.getByTestId('overlay-result-row-1')).toBeVisible()
+
+    // Select second row (document_1.pdf) and open Phase 4 Actions / Preview drawer
+    await page.keyboard.press('ArrowDown')
+    await page.getByTestId('overlay-actions-btn-1').click()
+    const drawer = page.getByTestId('overlay-preview-drawer')
+    await expect(drawer).toBeVisible()
+    await expect(drawer).toContainText('418.0 KB')
+    await expect(drawer).toContainText('6 pg')
+    await expect(page.getByTestId('overlay-preview-excerpt')).toContainText('Quarter 4 vendor')
+    await expect(drawer).toContainText('Original stays read-only')
+    await expect(drawer).toContainText('Ready for Slack')
+
+    // Pin a voice alias
+    await page.getByTestId('overlay-alias-input').fill('Q4 deck')
+    await page.getByTestId('overlay-alias-save').click()
+    await expect(page.getByTestId('overlay-alias-notice')).toContainText('Q4 deck')
+
+    // Split PDF range & stage renamed read-only copy cleanly
+    await page.getByTestId('overlay-split-range-input').fill('1-2')
+    await page.getByTestId('overlay-split-range-btn').click()
+    await expect(page.getByTestId('overlay-transform-output')).toContainText('document_1_pages_1-2.pdf')
+
+    await page.getByTestId('overlay-rename-copy-input').fill('Clean_Vendor_Deck.pdf')
+    await page.getByTestId('overlay-rename-copy-btn').click()
+    await expect(page.getByTestId('overlay-transform-output')).toContainText('Clean_Vendor_Deck.pdf')
+
+    // Execute local PDF -> Word (.docx) transform via ⌘K palette filter & stage output cleanly
+    await page.getByTestId('overlay-action-filter').fill('word')
+    await page.getByTestId('overlay-action-filter').press('Enter')
+    await expect(page.getByTestId('overlay-transform-output')).toContainText(
+      'document_1_17977000.docx',
+    )
+    await page.getByTestId('overlay-confirm-staged-btn').click()
+
+    // Copy extracted text directly without staging a temp file
+    await page.getByTestId('overlay-copy-full-text').click()
+    await expect(page.getByTestId('overlay-handoff-notice')).toContainText('1,420 chars')
+
+    // Navigating via ArrowUp/ArrowDown syncs open preview drawer cleanly with selected row
+    await input.press('ArrowUp')
+    await expect(drawer).toContainText('design_fundamentals.md')
+    await input.press('ArrowDown')
+    await expect(drawer).toContainText('document_1.pdf')
+
+    // Slash command & 1-click Run & Copy triggers Transform + Copy/Inject seamlessly
+    await input.fill('document /txt')
+    await expect(page.getByTestId('overlay-detected-action-banner')).toContainText('Extract -> Text (.txt)')
+    await expect(page.getByTestId('overlay-run-and-copy-detected')).toBeVisible()
+
+    // PDF-only slash command skips row 0 (.md) and targets compatible PDF row 1 cleanly
+    await input.fill('document /split 1-2')
+    await expect(page.getByTestId('overlay-detected-action-banner')).toContainText('on document_1.pdf')
+
+    // Compound NL command triggers Detected Action 1-click Run & Stage banner
+    await input.fill('find document convert to docx')
+    await expect(page.getByTestId('overlay-detected-action-banner')).toContainText('Convert -> Word (.docx)')
+    await expect(page.getByTestId('overlay-detected-action-banner')).toContainText('on design_fundamentals.md')
+    await page.getByTestId('overlay-run-detected-action').click()
+    await expect(page.getByTestId('overlay-selection-bar')).toContainText('document_1_cmd.docx')
+    await expect(page.getByTestId('overlay-handoff-notice')).toContainText('ready to copy or drop')
+
+    // Pressing Escape inside search input closes open Actions drawer cleanly without closing overlay
+    await input.press('Escape')
+    await expect(drawer).toHaveCount(0)
+    await expect(page.getByTestId('overlay-search-input')).toBeVisible()
+
+    // Clear staged & stage 2 PDFs -> Merge PDFs, Batch Rename Prefix (via Enter) + Zip (.zip)
+    await page.getByTestId('overlay-clear-staged').click()
+    await expect(page.getByTestId('overlay-selection-bar')).not.toContainText('document_1_cmd.docx')
+    await page.getByTestId('overlay-select-toggle-1').click()
+    await page.getByTestId('overlay-select-toggle-2').click()
+    await expect(page.getByTestId('overlay-batch-merge-pdf')).toBeVisible()
+    await page.getByTestId('overlay-batch-rename-input').fill('VendorQ4')
+    await page.getByTestId('overlay-batch-rename-input').press('Enter')
+    await expect(page.getByTestId('overlay-handoff-notice')).toContainText('Batch Renamed Copies')
+    await page.getByTestId('overlay-batch-zip').click()
+    await expect(page.getByTestId('overlay-handoff-notice')).toContainText('ZIP Archive')
+
+    // Blocked Vault Guardrail search explains exclusion cleanly without leaking filenames
+    await input.fill('aws_credentials')
+    await expect(page.getByTestId('overlay-guardrail-notice')).toContainText(
+      'Protected by Vault Guardrail (1 credential/private match hidden)',
+    )
+
+    const handoffStagedCall = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __FILO_TEST_STATE__: { calls: Array<{ cmd: string; args?: Record<string, unknown> }> }
+        }
+      ).__FILO_TEST_STATE__.calls.find(
+        (c) =>
+          (c.cmd === 'handoff_files' || c.cmd === 'copy_files_to_clipboard') &&
+          Array.isArray(c.args?.fileIds) &&
+          c.args.fileIds[0] === 'staged:/tmp/filo-cache/transforms/document_1_17977000.docx',
+      ),
+    )
+    expect(handoffStagedCall?.args?.fileIds).toEqual([
+      'staged:/tmp/filo-cache/transforms/document_1_17977000.docx',
+    ])
   })
 })

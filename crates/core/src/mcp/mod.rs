@@ -23,8 +23,9 @@ use serde_json::{json, Value};
 
 use crate::db::Database;
 use crate::embeddings::EmbeddingEngine;
+use crate::guardrails::is_sensitive_path;
 use crate::platform::verify_readable;
-use crate::search::{search_hybrid, SearchMode};
+use crate::search::{search_hybrid_with_options, SearchMode, SearchOptions};
 
 const MAX_EXTENSION_HANDOFF_FILE_BYTES: u64 = 25 * 1024 * 1024;
 
@@ -48,10 +49,37 @@ impl Default for McpConfig {
 }
 
 /// Optional least-privilege policy and audit trail configuration for an MCP server instance.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct McpPolicy {
     pub allowed_folders: Vec<String>,
     pub audit_log_path: Option<PathBuf>,
+    /// Default ON: blocks sensitive keys, `.ssh`, `Passwords`, `*credentials*`, `*secret*`, `*seed*` from agents.
+    pub sensitive_guardrail: bool,
+    pub custom_blocked_terms: Vec<String>,
+}
+
+impl Default for McpPolicy {
+    fn default() -> Self {
+        Self {
+            allowed_folders: Vec::new(),
+            audit_log_path: None,
+            sensitive_guardrail: true,
+            custom_blocked_terms: Vec::new(),
+        }
+    }
+}
+
+impl McpPolicy {
+    pub fn is_record_allowed(&self, uri: &str, filename: &str) -> bool {
+        if !is_uri_in_scope(uri, &self.allowed_folders) {
+            return false;
+        }
+        if self.sensitive_guardrail && is_sensitive_path(uri, filename, &self.custom_blocked_terms)
+        {
+            return false;
+        }
+        true
+    }
 }
 
 /// One staged local file queued for Track C Chrome/Edge MV3 browser extension injection.
@@ -405,7 +433,7 @@ pub fn handle_mcp_request_with_policy(
                 .list_recent_files(30, None, None)
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|r| is_uri_in_scope(&r.uri, &policy.allowed_folders))
+                .filter(|r| policy.is_record_allowed(&r.uri, &r.filename))
                 .take(15)
                 .map(|r| {
                     json!({
@@ -431,7 +459,7 @@ pub fn handle_mcp_request_with_policy(
                 db.read_file_chunks(file_id, 0, 10),
             ) {
                 (Ok(Some(rec)), Ok((_total, chunks)))
-                    if is_uri_in_scope(&rec.uri, &policy.allowed_folders) =>
+                    if policy.is_record_allowed(&rec.uri, &rec.filename) =>
                 {
                     append_audit_event(
                         policy,
@@ -535,15 +563,27 @@ fn handle_tool_call(
                 .and_then(Value::as_u64)
                 .unwrap_or(5)
                 .clamp(1, 20) as usize;
-            let raw_limit = if policy.allowed_folders.is_empty() {
+            let raw_limit = if policy.allowed_folders.is_empty() && !policy.sensitive_guardrail {
                 limit
             } else {
                 (limit * 3).min(40)
             };
 
-            match search_hybrid(db.conn(), query, mode, embedder, raw_limit) {
+            let search_opts = SearchOptions {
+                target_app: None,
+                sensitive_guardrail: policy.sensitive_guardrail,
+                custom_blocked_terms: policy.custom_blocked_terms.clone(),
+            };
+            match search_hybrid_with_options(
+                db.conn(),
+                query,
+                mode,
+                embedder,
+                raw_limit,
+                &search_opts,
+            ) {
                 Ok(mut results) => {
-                    results.retain(|r| is_uri_in_scope(&r.uri, &policy.allowed_folders));
+                    results.retain(|r| policy.is_record_allowed(&r.uri, &r.filename));
                     results.truncate(limit);
                     let ids: Vec<String> = results.iter().map(|r| r.file_id.clone()).collect();
                     append_audit_event(policy, "search_local_files", query, &ids, results.len());
@@ -592,7 +632,7 @@ fn handle_tool_call(
 
             match db.get_file_by_id(file_id) {
                 Ok(Some(record)) => {
-                    if !is_uri_in_scope(&record.uri, &policy.allowed_folders) {
+                    if !policy.is_record_allowed(&record.uri, &record.filename) {
                         return scope_denied_response(id, file_id);
                     }
                     let local_path = record
@@ -672,7 +712,7 @@ fn handle_tool_call(
                 db.read_file_chunks(file_id, offset, max_chunks),
             ) {
                 (Ok(Some(rec)), Ok((total, chunks))) => {
-                    if !is_uri_in_scope(&rec.uri, &policy.allowed_folders) {
+                    if !policy.is_record_allowed(&rec.uri, &rec.filename) {
                         return scope_denied_response(id, file_id);
                     }
                     append_audit_event(
@@ -742,7 +782,7 @@ fn handle_tool_call(
                 .clamp(1, 50) as usize;
             let rec = match db.get_file_by_id(file_id) {
                 Ok(Some(r)) => {
-                    if !is_uri_in_scope(&r.uri, &policy.allowed_folders) {
+                    if !policy.is_record_allowed(&r.uri, &r.filename) {
                         return scope_denied_response(id, file_id);
                     }
                     r
@@ -813,14 +853,14 @@ fn handle_tool_call(
                 .clamp(1, 50) as usize;
             let extension = args.get("extension").and_then(Value::as_str);
             let folder = args.get("folder").and_then(Value::as_str);
-            let fetch_limit = if policy.allowed_folders.is_empty() {
+            let fetch_limit = if policy.allowed_folders.is_empty() && !policy.sensitive_guardrail {
                 limit
             } else {
                 50
             };
             match db.list_recent_files(fetch_limit, extension, folder) {
                 Ok(mut records) => {
-                    records.retain(|r| is_uri_in_scope(&r.uri, &policy.allowed_folders));
+                    records.retain(|r| policy.is_record_allowed(&r.uri, &r.filename));
                     records.truncate(limit);
                     let ids: Vec<String> = records.iter().map(|r| r.id.clone()).collect();
                     append_audit_event(
@@ -863,7 +903,7 @@ fn handle_tool_call(
             };
             match db.get_document_outline(file_id) {
                 Ok(Some(outline)) => {
-                    if !is_uri_in_scope(&outline.record.uri, &policy.allowed_folders) {
+                    if !policy.is_record_allowed(&outline.record.uri, &outline.record.filename) {
                         return scope_denied_response(id, file_id);
                     }
                     append_audit_event(
@@ -929,7 +969,7 @@ fn handle_tool_call(
             let mut accessed_ids = Vec::new();
             for fid in &file_ids {
                 if let Ok(Some(rec)) = db.get_file_by_id(fid) {
-                    if !is_uri_in_scope(&rec.uri, &policy.allowed_folders) {
+                    if !policy.is_record_allowed(&rec.uri, &rec.filename) {
                         documents.push(json!({ "fileId": fid, "error": "outside_scope" }));
                         continue;
                     }
@@ -1440,6 +1480,7 @@ mod tests {
         let policy = McpPolicy {
             allowed_folders: vec!["/Users/sakar/Work".to_string()],
             audit_log_path: Some(audit_tmp.path().to_path_buf()),
+            ..Default::default()
         };
         let denied = handle_mcp_request_with_policy(
             &format!(
@@ -1455,6 +1496,7 @@ mod tests {
         let allowed_policy = McpPolicy {
             allowed_folders: vec!["/Users/sakar/Private".to_string()],
             audit_log_path: Some(audit_tmp.path().to_path_buf()),
+            ..Default::default()
         };
         let allowed = handle_mcp_request_with_policy(
             &format!(

@@ -1058,6 +1058,7 @@ fn phase3_mcp_seven_tool_and_scope_benchmark() {
     let policy = McpPolicy {
         allowed_folders: vec![dir_finance.to_string()],
         audit_log_path: None,
+        ..Default::default()
     };
 
     // Enforce least-privilege scope: PrivateHR secret cell must be filtered out
@@ -1101,6 +1102,253 @@ fn phase3_mcp_seven_tool_and_scope_benchmark() {
         assert!(
             mcp_p95 < 3.0,
             "strict gate: 7-tool MCP call p95 {mcp_p95:.3}ms >= 3.0ms"
+        );
+    }
+}
+
+#[test]
+fn phase4_pipelines_guardrails_and_context_benchmark() {
+    use filo_core::search::{
+        count_hidden_sensitive_matches, search_fts_with_options, SearchOptions,
+    };
+    use filo_core::transforms::{
+        execute_batch_transform_in_dir, execute_transform_in_dir, parse_command_intent,
+        BatchTransformAction, ImageOutputFormat, TransformAction,
+    };
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let stage_dir = tmp.path().join("transforms");
+    let mut db = Database::open(tmp.path().join("filo_p4.db")).unwrap();
+
+    let mut target_id = String::new();
+    for i in 0..200 {
+        let (uri, filename, ext, mod_ts) = if i == 10 {
+            (
+                tmp.path()
+                    .join("scan_0091.pdf")
+                    .to_string_lossy()
+                    .to_string(),
+                "scan_0091.pdf".to_string(),
+                "pdf".to_string(),
+                1_797_700_000,
+            )
+        } else if i == 11 {
+            (
+                tmp.path()
+                    .join("Passwords/aws_credentials.txt")
+                    .to_string_lossy()
+                    .to_string(),
+                "aws_credentials.txt".to_string(),
+                "txt".to_string(),
+                1_797_700_100,
+            )
+        } else {
+            (
+                tmp.path()
+                    .join(format!("notes_{i:03}.md"))
+                    .to_string_lossy()
+                    .to_string(),
+                format!("notes_{i:03}.md"),
+                "md".to_string(),
+                1_797_600_000 + i as i64,
+            )
+        };
+        let fid = db
+            .upsert_indexed_file(
+                &FileMetadata {
+                    source_type: SourceType::Local,
+                    external_id: None,
+                    uri,
+                    filename,
+                    extension: ext,
+                    size_bytes: 1024,
+                    modified_at: mod_ts,
+                    content_hash: Some(format!("p4_{i}")),
+                    local_cache_path: None,
+                },
+                &ParsedDocument {
+                    chunks: vec![format!("Document entry {i} for verification.")],
+                    tabular_cells: vec![],
+                    warnings: vec![],
+                },
+            )
+            .unwrap();
+        if i == 10 {
+            target_id = fid;
+        }
+    }
+
+    db.set_file_alias(&target_id, "my PAN card").unwrap();
+    db.record_file_selection(&target_id).unwrap();
+
+    let opts = SearchOptions {
+        target_app: Some("Slack".to_string()),
+        sensitive_guardrail: true,
+        custom_blocked_terms: vec![],
+    };
+
+    let t_search = Instant::now();
+    let alias_hits = search_fts_with_options(db.conn(), "my PAN card", 5, &opts).unwrap();
+    let alias_ms = t_search.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(alias_hits[0].file_id, target_id);
+    let blocked_hits = search_fts_with_options(db.conn(), "aws credentials", 5, &opts).unwrap();
+    assert!(blocked_hits.is_empty());
+    assert_eq!(
+        count_hidden_sensitive_matches(db.conn(), "aws credentials", &opts),
+        1
+    );
+
+    let cmd = parse_command_intent("find my latest resume convert pdf to docx and stage it");
+    assert_eq!(cmd.clean_search_query, "my latest resume");
+    assert!(cmd.action_hint.is_some());
+
+    // Benchmark 100% local Image Resize/WebP + Background Strip + DocToPdf + Zip + CSV Row Slice pipelines
+    let src_img = tmp.path().join("screen_2400.png");
+    let img_data = vec![250u8; 1600 * 900 * 3];
+    image::RgbImage::from_raw(1600, 900, img_data)
+        .unwrap()
+        .save(&src_img)
+        .unwrap();
+    let src_csv = tmp.path().join("ledger.csv");
+    let mut csv_body = String::from("Invoice,Vendor,Amount\n");
+    for r in 0..5000 {
+        csv_body.push_str(&format!("{},Vendor_{r},{}\n", 5000 + r, 100 + r));
+    }
+    fs::write(&src_csv, csv_body).unwrap();
+    let src_md = tmp.path().join("summary.md");
+    fs::write(&src_md, "# Q4 Summary\n\nApproved invoice 8849.\n").unwrap();
+
+    let t_img = Instant::now();
+    let out_webp = execute_transform_in_dir(
+        &src_img,
+        &TransformAction::ImageConvert {
+            format: ImageOutputFormat::Webp,
+            quality: 80,
+        },
+        &stage_dir,
+        None,
+    )
+    .unwrap();
+    let img_ms = t_img.elapsed().as_secs_f64() * 1000.0;
+    assert!(std::path::Path::new(&out_webp.staged_path).exists());
+
+    let t_bg = Instant::now();
+    let out_bg = execute_transform_in_dir(
+        &src_img,
+        &TransformAction::ImageStripBackground { tolerance: 36 },
+        &stage_dir,
+        None,
+    )
+    .unwrap();
+    let bg_ms = t_bg.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(out_bg.extension, "png");
+
+    let t_pdf = Instant::now();
+    let out_pdf =
+        execute_transform_in_dir(&src_md, &TransformAction::DocToPdf, &stage_dir, None).unwrap();
+    let doc_pdf_ms = t_pdf.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(out_pdf.extension, "pdf");
+
+    let t_slice = Instant::now();
+    let out_slice = execute_transform_in_dir(
+        &src_csv,
+        &TransformAction::SpreadsheetSlice {
+            filter_query: "8849".to_string(),
+            max_rows: 100,
+        },
+        &stage_dir,
+        None,
+    )
+    .unwrap();
+    let slice_ms = t_slice.elapsed().as_secs_f64() * 1000.0;
+    assert!(fs::read_to_string(&out_slice.staged_path)
+        .unwrap()
+        .contains("8849"));
+
+    let t_img_pdf = Instant::now();
+    let out_img_pdf =
+        execute_transform_in_dir(&src_img, &TransformAction::ImageToPdf, &stage_dir, None).unwrap();
+    let img_pdf_ms = t_img_pdf.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(out_img_pdf.extension, "pdf");
+
+    let t_sheet_pdf = Instant::now();
+    let out_sheet_pdf = execute_transform_in_dir(
+        &src_csv,
+        &TransformAction::SpreadsheetToPdf {
+            filter_query: "8849".to_string(),
+            max_rows: 100,
+        },
+        &stage_dir,
+        None,
+    )
+    .unwrap();
+    let sheet_pdf_ms = t_sheet_pdf.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(out_sheet_pdf.extension, "pdf");
+
+    let t_text_docx = Instant::now();
+    let out_text_docx =
+        execute_transform_in_dir(&src_md, &TransformAction::TextToDocx, &stage_dir, None).unwrap();
+    let text_docx_ms = t_text_docx.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(out_text_docx.extension, "docx");
+
+    let t_batch_img = Instant::now();
+    let out_batch_img = execute_batch_transform_in_dir(
+        &[src_img.clone(), src_img],
+        &BatchTransformAction::ImagesToPdf {
+            output_name: Some("receipts".to_string()),
+        },
+        &stage_dir,
+        None,
+    )
+    .unwrap();
+    let batch_img_pdf_ms = t_batch_img.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(out_batch_img.extension, "pdf");
+
+    let out_zip = execute_batch_transform_in_dir(
+        &[src_md, src_csv],
+        &BatchTransformAction::ZipBundle { archive_name: None },
+        &stage_dir,
+        None,
+    )
+    .unwrap();
+    assert_eq!(out_zip.extension, "zip");
+
+    println!(
+        "[BENCH:PHASE4] alias_context_ms={alias_ms:.2} webp_convert_ms={img_ms:.2} bg_strip_ms={bg_ms:.2} doc_to_pdf_ms={doc_pdf_ms:.2} csv_5k_slice_ms={slice_ms:.2} img_to_pdf_ms={img_pdf_ms:.2} sheet_to_pdf_ms={sheet_pdf_ms:.2} text_to_docx_ms={text_docx_ms:.2} batch_imgs_pdf_ms={batch_img_pdf_ms:.2} guardrail_blocked=true"
+    );
+    if cfg!(not(debug_assertions)) {
+        assert!(
+            alias_ms < 5.0,
+            "strict gate: alias+context lookup {alias_ms:.2}ms >= 5ms"
+        );
+        assert!(
+            img_ms < 500.0,
+            "strict gate: webp transform {img_ms:.2}ms >= 500ms"
+        );
+        assert!(bg_ms < 500.0, "strict gate: bg strip {bg_ms:.2}ms >= 500ms");
+        assert!(
+            doc_pdf_ms < 50.0,
+            "strict gate: doc->pdf export {doc_pdf_ms:.2}ms >= 50ms"
+        );
+        assert!(
+            slice_ms < 100.0,
+            "strict gate: csv 5k slice {slice_ms:.2}ms >= 100ms"
+        );
+        assert!(
+            img_pdf_ms < 300.0,
+            "strict gate: img->pdf {img_pdf_ms:.2}ms >= 300ms"
+        );
+        assert!(
+            sheet_pdf_ms < 150.0,
+            "strict gate: sheet->pdf {sheet_pdf_ms:.2}ms >= 150ms"
+        );
+        assert!(
+            text_docx_ms < 50.0,
+            "strict gate: text->docx {text_docx_ms:.2}ms >= 50ms"
+        );
+        assert!(
+            batch_img_pdf_ms < 500.0,
+            "strict gate: batch images->pdf {batch_img_pdf_ms:.2}ms >= 500ms"
         );
     }
 }

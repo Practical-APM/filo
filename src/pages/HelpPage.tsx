@@ -27,8 +27,8 @@ const PLATFORM_META: Record<
     hotkey: '⌥ Space',
     pasteHotkey: '⌘ ↵',
     downloadLabel: 'Download for macOS (.dmg)',
-    downloadHref: '/downloads/Filo_0.3.6_aarch64.dmg',
-    downloadName: 'Filo_0.3.6_aarch64.dmg',
+    downloadHref: '/downloads/Filo_0.4.0_aarch64.dmg',
+    downloadName: 'Filo_0.4.0_aarch64.dmg',
     note: 'Built for Apple Silicon Macs · Reads documents & screenshots privately · Fast drag & paste anywhere',
   },
   windows: {
@@ -37,8 +37,8 @@ const PLATFORM_META: Record<
     pasteHotkey: 'Ctrl + ↵',
     downloadLabel: 'Download for Windows (.exe)',
     downloadHref:
-      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_x64-setup.exe',
-    downloadName: 'Filo_0.3.6_x64-setup.exe',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_x64-setup.exe',
+    downloadName: 'Filo_0.4.0_x64-setup.exe',
     note: 'Windows 10 & 11 (x64) · Direct .exe installer · WinRT offline OCR & Ctrl+Enter paste',
   },
   linux: {
@@ -47,8 +47,8 @@ const PLATFORM_META: Record<
     pasteHotkey: 'Ctrl + ↵',
     downloadLabel: 'Download for Linux (.AppImage)',
     downloadHref:
-      'https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_amd64.AppImage',
-    downloadName: 'Filo_0.3.6_amd64.AppImage',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_amd64.AppImage',
+    downloadName: 'Filo_0.4.0_amd64.AppImage',
     note: 'Ubuntu, Debian, Fedora & Arch · Prebuilt .AppImage & .deb · Wayland & X11 ready',
   },
   extension: {
@@ -218,14 +218,14 @@ export default function HelpPage({
               </h3>
               <p className="text-[14px] leading-[1.6] text-[#57534E]">
                 Download and run{' '}
-                <code className="font-mono text-[12.5px]">Filo_0.3.6_x64-setup.exe</code> using the
+                <code className="font-mono text-[12.5px]">Filo_0.4.0_x64-setup.exe</code> using the
                 blue button above. On first launch before Microsoft SmartScreen builds reputation,
                 click <strong>More info → Run anyway</strong> once.
               </p>
               <div className="flex flex-wrap gap-2 pt-1 text-[12.5px]">
                 <a
-                  href="https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_x64_en-US.msi"
-                  download="Filo_0.3.6_x64_en-US.msi"
+                  href="https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_x64_en-US.msi"
+                  download="Filo_0.4.0_x64_en-US.msi"
                   className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#141413] hover:border-[rgba(20,20,19,0.3)]"
                 >
                   Download .msi installer
@@ -279,7 +279,7 @@ export default function HelpPage({
                 1 · Run AppImage or Install .deb Package
               </h3>
               <p className="text-[14px] leading-[1.6] text-[#57534E]">
-                Download <code className="font-mono text-[12.5px]">Filo_0.3.6_amd64.AppImage</code>{' '}
+                Download <code className="font-mono text-[12.5px]">Filo_0.4.0_amd64.AppImage</code>{' '}
                 above or grab the native <code className="font-mono text-[12.5px]">.deb</code>{' '}
                 installer below. For offline OCR and clipboard paste on Ubuntu/Debian, make sure{' '}
                 <code className="font-mono text-[12.5px]">tesseract-ocr</code> and{' '}
@@ -287,13 +287,13 @@ export default function HelpPage({
                 <code className="font-mono text-[12.5px]">xclip</code> are installed.
               </p>
               <pre className="overflow-x-auto rounded-[12px] bg-[#141413] p-4 font-mono text-[12px] leading-[1.6] text-[#FAF8F5]">
-{`chmod +x Filo_0.3.6_amd64.AppImage
-./Filo_0.3.6_amd64.AppImage`}
+{`chmod +x Filo_0.4.0_amd64.AppImage
+./Filo_0.4.0_amd64.AppImage`}
               </pre>
               <div className="flex flex-wrap gap-2 pt-1 text-[12.5px]">
                 <a
-                  href="https://github.com/Practical-APM/filo/releases/download/v0.3.6/Filo_0.3.6_amd64.deb"
-                  download="Filo_0.3.6_amd64.deb"
+                  href="https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_amd64.deb"
+                  download="Filo_0.4.0_amd64.deb"
                   className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#141413] hover:border-[rgba(20,20,19,0.3)]"
                 >
                   Download .deb package
@@ -415,6 +415,30 @@ export default function HelpPage({
               <dd className="font-mono font-semibold text-[#141413]">Click file icons</dd>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <dt className="text-[#57534E]">Actions, Convert &amp; Pin Alias</dt>
+              <dd className="font-mono font-semibold text-[#141413]">
+                {platform === 'macos' ? '⌘ K · /pdf' : 'Ctrl + K · /pdf'}
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <dt className="text-[#57534E]">Run Action &amp; Copy / Paste</dt>
+              <dd className="font-mono font-semibold text-[#141413]">
+                {platform === 'macos' ? '⌘ ⇧ ↵' : 'Ctrl + Shift + ↵'}
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <dt className="text-[#57534E]">Copy Matched Row / Text</dt>
+              <dd className="font-mono font-semibold text-[#141413]">
+                {platform === 'macos' ? '⌘ ⇧ C' : 'Ctrl + Shift + C'}
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <dt className="text-[#57534E]">Show Containing Folder</dt>
+              <dd className="font-mono font-semibold text-[#141413]">
+                {platform === 'macos' ? '⌘ O' : 'Ctrl + O'}
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <dt className="text-[#57534E]">Copy &amp; return to app</dt>
               <dd className="font-mono font-semibold text-[#141413]">↵ Enter</dd>
             </div>
@@ -423,6 +447,13 @@ export default function HelpPage({
               <dd className="font-mono font-semibold text-[#1D4ED8]">{active.pasteHotkey}</dd>
             </div>
           </dl>
+          <p className="pt-1 text-[12.5px] leading-[1.55] text-[#57534E]">
+            Try quick slash shortcuts right after your search (<code className="font-mono text-[#141413]">/pdf</code>,{' '}
+            <code className="font-mono text-[#141413]">/docx</code>,{' '}
+            <code className="font-mono text-[#141413]">/txt</code>,{' '}
+            <code className="font-mono text-[#141413]">/nobg</code>), or manage voice nicknames and
+            blocked private folders under <strong>Command Center → Safety &amp; Aliases</strong>.
+          </p>
         </div>
 
         <div className="min-w-0 lg:col-span-7">

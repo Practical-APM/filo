@@ -6,6 +6,7 @@
 pub mod db;
 pub mod embeddings;
 pub mod entitlements;
+pub mod guardrails;
 pub mod indexer;
 pub mod mcp;
 pub mod models;
@@ -13,6 +14,7 @@ pub mod ocr;
 pub mod parsers;
 pub mod platform;
 pub mod search;
+pub mod transforms;
 pub mod voice;
 pub mod worker;
 
@@ -39,8 +41,21 @@ pub(crate) fn shared_ort_env() -> Result<&'static Environment> {
 pub const BUNDLE_ID: &str = "com.filo.app";
 /// Default SQLite database filename.
 pub const DB_FILENAME: &str = "filo.db";
-/// Temporary materialization directory for v2 cloud drag-out.
+/// Temporary materialization directory for v2 cloud drag-out and local staging.
 pub const TEMP_CACHE_DIR: &str = "/tmp/filo-cache";
+
+/// Resolve the OS-appropriate temporary staging root (`/tmp/filo-cache` on Unix,
+/// `%TEMP%\filo-cache` on Windows).
+pub fn default_cache_dir() -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        std::path::PathBuf::from(TEMP_CACHE_DIR)
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::temp_dir().join("filo-cache")
+    }
+}
 
 /// Core error type for `filo-core`.
 #[derive(Debug, Error)]

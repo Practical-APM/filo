@@ -2,6 +2,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use serde::Serialize;
+use tauri::Emitter;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +71,7 @@ mod macos_panel {
                 if let Ok(p) = app_handle.get_webview_panel("overlay") {
                     p.hide();
                 }
+                let _ = app_handle.emit("overlay:hidden", ());
                 crate::abort_active_voice(&app_handle);
             }
         });
@@ -132,6 +134,7 @@ pub fn show_overlay(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
 
 pub fn hide_overlay(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
     crate::abort_active_voice(app);
+    let _ = app.emit("overlay:hidden", ());
     #[cfg(target_os = "macos")]
     {
         if macos_panel::hide_panel(app) {

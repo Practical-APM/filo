@@ -1,12 +1,33 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Check, FileSpreadsheet, FileText, FolderOpen, GripVertical, Image as ImageIcon, Mic, RotateCcw } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  Check,
+  Copy,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  GripVertical,
+  Image as ImageIcon,
+  Mic,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Tag,
+  Wand2,
+  Zap,
+} from 'lucide-react'
 import { invokeIpc, listenIpc, startNativeDrag } from './ipcClient'
 import { platformCopy } from './types/ipc'
 import type {
+  AppSettings,
+  BatchTransformOutput,
+  FilePreviewInfo,
   HandoffOutcome,
   IndexStatus,
   OverlayWokePayload,
+  ParsedCommandIntent,
   SearchResult,
+  TransformActionSpec,
+  TransformOutput,
 } from './types/ipc'
 
 interface RefinedPayload {
@@ -99,10 +120,89 @@ function formatRelativeTime(unixSec: number): string {
 }
 
 function matchKindTag(item: SearchResult): string | null {
+  if (item.matchedAlias) return `Alias · ${item.matchedAlias}`
   if (item.matchType === 'semantic') return 'Meaning'
   if (item.snippet.includes('(OCR)')) return 'OCR'
   if (item.matchType === 'cell') return 'Sheet'
   return null
+}
+
+const DOC_TEXT_EXTS = new Set([
+  'docx',
+  'doc',
+  'md',
+  'markdown',
+  'txt',
+  'log',
+  'json',
+  'ts',
+  'tsx',
+  'js',
+  'jsx',
+  'rs',
+  'py',
+  'html',
+  'htm',
+])
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tiff', 'tif'])
+const SHEET_EXTS = new Set(['xlsx', 'xls', 'csv'])
+
+function isHintCompatibleWithExt(kind: string, extRaw: string): boolean {
+  const ext = extRaw.trim().toLowerCase()
+  switch (kind) {
+    case 'convertPdfToDocx':
+      return ext === 'pdf' || DOC_TEXT_EXTS.has(ext)
+    case 'convertTextToDocx':
+      return DOC_TEXT_EXTS.has(ext)
+    case 'convertPdfToTxt':
+      return ext === 'pdf' || DOC_TEXT_EXTS.has(ext)
+    case 'convertPdfToPng':
+      return ext === 'pdf' || (IMAGE_EXTS.has(ext) && ext !== 'png')
+    case 'renderAllPdfPagesPng':
+    case 'splitPdf':
+      return ext === 'pdf'
+    case 'compressPdf':
+      return ext === 'pdf' || IMAGE_EXTS.has(ext)
+    case 'convertDocToPdf':
+      return DOC_TEXT_EXTS.has(ext) || IMAGE_EXTS.has(ext) || SHEET_EXTS.has(ext)
+    case 'convertImageToPdf':
+    case 'imagesToPdf':
+    case 'resizeImage':
+    case 'convertImage':
+    case 'stripBackground':
+      return IMAGE_EXTS.has(ext)
+    case 'convertSpreadsheetToPdf':
+    case 'sliceSpreadsheet':
+      return SHEET_EXTS.has(ext)
+    case 'zipBundle':
+    case 'stageRenamedCopy':
+      return true
+    case 'mergePdfs':
+      return ext === 'pdf'
+    default:
+      return true
+  }
+}
+
+function findCompatibleResult(
+  hint: Record<string, unknown> | null | undefined,
+  hits: SearchResult[],
+  preferredIdx: number,
+): SearchResult | null {
+  if (!hint || hits.length === 0) return null
+  const kind = String(hint.kind ?? '')
+  const preferred = hits[preferredIdx] ?? hits[0]
+  if (preferred && isHintCompatibleWithExt(kind, preferred.extension)) {
+    return preferred
+  }
+  return hits.find((h) => isHintCompatibleWithExt(kind, h.extension)) ?? null
+}
+
+function formatHumanBytes(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function CellMatchSnippet({ snippet }: { snippet: string }) {
@@ -150,26 +250,46 @@ export function App() {
   const [folderAccessBlocked, setFolderAccessBlocked] = useState(false)
   const [targetContext, setTargetContext] = useState<{
     targetApp: string | null
+    contextLabel: string | null
     isFileDialog: boolean
     accessibilityGranted: boolean
     directHandoffEnabled: boolean
   }>({
     targetApp: null,
+    contextLabel: null,
     isFileDialog: false,
     accessibilityGranted: false,
     directHandoffEnabled: false,
   })
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null)
+  const [confirmBeforeInsert, setConfirmBeforeInsert] = useState(false)
+  const [inspectedFileId, setInspectedFileId] = useState<string | null>(null)
+  const [previewInfo, setPreviewInfo] = useState<FilePreviewInfo | null>(null)
+  const [transformingId, setTransformingId] = useState<string | null>(null)
+  const [transformResult, setTransformResult] = useState<TransformOutput | null>(null)
+  const [aliasDraft, setAliasDraft] = useState('')
+  const [aliasNotice, setAliasNotice] = useState<string | null>(null)
+  const [commandIntent, setCommandIntent] = useState<ParsedCommandIntent | null>(null)
+  const [guardrailHiddenCount, setGuardrailHiddenCount] = useState(0)
+  const [splitRangeDraft, setSplitRangeDraft] = useState('1-2')
+  const [renameDraft, setRenameDraft] = useState('')
+  const [batchRenamePrefix, setBatchRenamePrefix] = useState('')
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [paletteFilter, setPaletteFilter] = useState('')
+  const [paletteIndex, setPaletteIndex] = useState(0)
+  const [copyingFullText, setCopyingFullText] = useState(false)
   const pCopy = platformCopy()
 
   const containerRef = useRef<HTMLElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const paletteInputRef = useRef<HTMLInputElement>(null)
   const latestQueryRef = useRef('')
   const lastHeightRef = useRef(68)
   const tabDownAtRef = useRef<number | null>(null)
   const voiceStateRef = useRef<'idle' | 'starting' | 'listening' | 'processing'>('idle')
   const resultsRef = useRef<SearchResult[]>([])
   const selectedIndexRef = useRef(0)
+  const inspectedFileIdRef = useRef<string | null>(null)
   const dragStartRef = useRef<{ x: number; y: number; file: SearchResult } | null>(null)
   const dragDispatchedRef = useRef(false)
 
@@ -186,14 +306,21 @@ export function App() {
   }, [selectedIndex])
 
   useEffect(() => {
+    inspectedFileIdRef.current = inspectedFileId
+  }, [inspectedFileId])
+
+  useEffect(() => {
     void invokeIpc<string>('get_drag_icon_path').then(setDragIconPath)
     void invokeIpc<IndexStatus>('get_index_status').then(setIndexStatus)
+    void invokeIpc<AppSettings>('get_settings')
+      .then((s) => setConfirmBeforeInsert(Boolean(s?.confirmBeforeInsert)))
+      .catch(() => {})
   }, [])
 
   const syncOverlaySize = useCallback(() => {
     const el = containerRef.current
     if (!el) return
-    const measured = Math.max(68, Math.min(500, Math.ceil(el.getBoundingClientRect().height)))
+    const measured = Math.max(68, Math.min(660, Math.ceil(el.getBoundingClientRect().height)))
     if (measured !== lastHeightRef.current) {
       lastHeightRef.current = measured
       void invokeIpc('resize_overlay', { height: measured }).catch(() => {})
@@ -215,6 +342,13 @@ export function App() {
     folderAccessBlocked,
     targetContext.isFileDialog,
     handoffNotice,
+    inspectedFileId,
+    previewInfo?.fileId,
+    transformResult?.stagedPath,
+    commandIntent?.actionLabel,
+    guardrailHiddenCount,
+    paletteFilter,
+    batchBusy,
   ])
 
   useEffect(() => {
@@ -237,18 +371,41 @@ export function App() {
     latestQueryRef.current = q
     setIsSearching(true)
     try {
-      const hits = await invokeIpc<SearchResult[]>('search_files', {
-        query: q,
-        mode: 'hybrid',
-        limit: 12,
-      })
+      const [hits, parsedCmd] = await Promise.all([
+        invokeIpc<SearchResult[]>('search_files', {
+          query: q,
+          mode: 'hybrid',
+          limit: 12,
+        }),
+        invokeIpc<ParsedCommandIntent>('parse_search_command', { query: q }).catch(() => null),
+      ])
       if (latestQueryRef.current !== q) return
       setAllMatchedHits(hits)
       setResults(hits.slice(0, 3))
       setSelectedIndex(0)
+      if (inspectedFileIdRef.current && hits[0]?.fileId !== inspectedFileIdRef.current) {
+        setInspectedFileId(null)
+        setPreviewInfo(null)
+        setTransformResult(null)
+        setPaletteFilter('')
+        setPaletteIndex(0)
+      }
+      setCommandIntent(parsedCmd?.actionHint ? parsedCmd : null)
+      if (hits.length === 0 && q.trim().length > 0) {
+        const hidden = await invokeIpc<number>('check_guardrail_hidden_count', { query: q }).catch(
+          () => 0,
+        )
+        if (latestQueryRef.current === q) {
+          setGuardrailHiddenCount(Number(hidden) || 0)
+        }
+      } else {
+        setGuardrailHiddenCount(0)
+      }
     } catch {
       setAllMatchedHits([])
       setResults([])
+      setCommandIntent(null)
+      setGuardrailHiddenCount(0)
     } finally {
       if (latestQueryRef.current === q) {
         setIsSearching(false)
@@ -261,6 +418,14 @@ export function App() {
       latestQueryRef.current = query
       setAllMatchedHits([])
       setResults([])
+      setCommandIntent(null)
+      setGuardrailHiddenCount(0)
+      setInspectedFileId(null)
+      setPreviewInfo(null)
+      setTransformResult(null)
+      setPaletteFilter('')
+      setPaletteIndex(0)
+      setAliasNotice(null)
       setIsSearching(false)
       setSelectedIndex(0)
       return
@@ -312,12 +477,26 @@ export function App() {
       setCopiedId(null)
       setVoiceNotice(null)
       setHandoffNotice(null)
+      setStagedFiles([])
+      setInspectedFileId(null)
+      setPreviewInfo(null)
+      setTransformResult(null)
+      setPaletteFilter('')
+      setPaletteIndex(0)
+      setBatchRenamePrefix('')
+      setAliasNotice(null)
+      setRenameDraft('')
+      setSplitRangeDraft('1-2')
       setTargetContext({
         targetApp: event.payload?.targetApp ?? null,
+        contextLabel: event.payload?.contextLabel ?? null,
         isFileDialog: Boolean(event.payload?.isFileDialog),
         accessibilityGranted: Boolean(event.payload?.accessibilityGranted),
         directHandoffEnabled: Boolean(event.payload?.directHandoffEnabled),
       })
+      void invokeIpc<AppSettings>('get_settings')
+        .then((s) => setConfirmBeforeInsert(Boolean(s?.confirmBeforeInsert)))
+        .catch(() => {})
       inputRef.current?.focus()
       if (event.payload?.mode === 'voice') {
         void startVoice(undefined, true)
@@ -377,6 +556,13 @@ export function App() {
       setVoiceState('idle')
       setVoiceLevel(0.2)
       setStagedFiles([])
+      setInspectedFileId(null)
+      setPreviewInfo(null)
+      setTransformResult(null)
+      setPaletteFilter('')
+      setPaletteIndex(0)
+      setBatchRenamePrefix('')
+      setHandoffNotice(null)
     })
 
     const unlistenFolderAccess = listenIpc<{ blocked: boolean }>('overlay:folder-access', (event) => {
@@ -454,6 +640,300 @@ export function App() {
     }
   }, [])
 
+  const openPreviewDrawer = useCallback(
+    async (file: SearchResult, focusPalette = false) => {
+      if (inspectedFileId === file.fileId && !focusPalette) {
+        setInspectedFileId(null)
+        setPreviewInfo(null)
+        setTransformResult(null)
+        setAliasNotice(null)
+        setPaletteFilter('')
+        setPaletteIndex(0)
+        return
+      }
+      setInspectedFileId(file.fileId)
+      setTransformResult(null)
+      setAliasNotice(null)
+      setSplitRangeDraft('1-2')
+      setAliasDraft('')
+      setRenameDraft(file.filename)
+      setPaletteFilter('')
+      setPaletteIndex(0)
+      if (focusPalette) {
+        window.setTimeout(() => paletteInputRef.current?.focus(), 20)
+      }
+      if (inspectedFileId === file.fileId && previewInfo?.fileId === file.fileId) {
+        return
+      }
+      try {
+        const info = await invokeIpc<FilePreviewInfo>('get_file_preview_info', {
+          fileId: file.fileId,
+          activeQuery: query.trim() || null,
+        })
+        setPreviewInfo(info)
+        if (focusPalette) {
+          window.setTimeout(() => paletteInputRef.current?.focus(), 20)
+        }
+      } catch {
+        setPreviewInfo({
+          fileId: file.fileId,
+          filename: file.filename,
+          extension: file.extension,
+          uri: file.uri,
+          sizeBytes: 0,
+          modifiedAt: file.modifiedAt,
+          aliases: file.matchedAlias ? [file.matchedAlias] : [],
+          supportedActions: [],
+          contextLabel: targetContext.contextLabel,
+        })
+      }
+    },
+    [inspectedFileId, previewInfo?.fileId, query, targetContext.contextLabel],
+  )
+
+  const filteredActions = useMemo(() => {
+    const actions = previewInfo?.supportedActions ?? []
+    const needle = paletteFilter.trim().toLowerCase()
+    if (!needle) return actions
+    return actions.filter(
+      (a) =>
+        a.label.toLowerCase().includes(needle) ||
+        a.hint.toLowerCase().includes(needle) ||
+        a.targetExtension.toLowerCase().includes(needle),
+    )
+  }, [paletteFilter, previewInfo?.supportedActions])
+
+  useEffect(() => {
+    setPaletteIndex(0)
+  }, [paletteFilter, previewInfo?.fileId])
+
+  const copyOrHandoffStagedIds = useCallback(
+    async (fileIds: string[]) => {
+      if (fileIds.length === 0) return
+      const shouldDirectHandoff =
+        targetContext.isFileDialog ||
+        (targetContext.directHandoffEnabled && targetContext.accessibilityGranted)
+      if (shouldDirectHandoff) {
+        const res = await invokeIpc<HandoffOutcome>('handoff_files', {
+          fileIds,
+          mode: targetContext.isFileDialog ? 'dialog_inject' : 'auto_paste',
+        })
+        if (res?.needsAccessibility) {
+          setHandoffNotice('Copied — enable Accessibility in Command Center for auto-paste')
+        }
+      } else {
+        await invokeIpc('copy_files_to_clipboard', { fileIds })
+      }
+      setStagedFiles([])
+    },
+    [
+      targetContext.accessibilityGranted,
+      targetContext.directHandoffEnabled,
+      targetContext.isFileDialog,
+    ],
+  )
+
+  const handleCopyFullText = useCallback(async (file: SearchResult) => {
+    setCopyingFullText(true)
+    setHandoffNotice(null)
+    try {
+      const chars = await invokeIpc<number>('copy_extracted_file_text', {
+        fileId: file.fileId,
+      })
+      setHandoffNotice(`Copied full extracted text (${chars.toLocaleString()} chars)`)
+    } catch {
+      const raw = (file.snippet || file.filename).trim()
+      if (raw) {
+        await navigator.clipboard?.writeText(raw).catch(() => {})
+      }
+      await invokeIpc('dismiss_overlay').catch(() => {})
+    } finally {
+      setCopyingFullText(false)
+    }
+  }, [])
+
+  const handleRunTransform = useCallback(
+    async (file: SearchResult, spec: TransformActionSpec, copyImmediately = false) => {
+      setTransformingId(spec.id)
+      setHandoffNotice(null)
+      try {
+        const out = await invokeIpc<TransformOutput>('transform_and_stage_file', {
+          fileId: file.fileId,
+          action: spec.action,
+        })
+        setTransformResult(out)
+        const stagedItem: SearchResult = {
+          fileId: `staged:${out.stagedPath}`,
+          filename: out.filename,
+          extension: out.extension,
+          uri: out.stagedPath,
+          sourceType: 'local',
+          matchType: 'filename',
+          snippet: out.summary,
+          modifiedAt: Math.floor(Date.now() / 1000),
+          score: 1.5,
+          matchedAlias: null,
+        }
+        setStagedFiles([stagedItem])
+        if (copyImmediately) {
+          await copyOrHandoffStagedIds([stagedItem.fileId])
+        } else {
+          setHandoffNotice(`${out.actionLabel} staged — ready to copy or drop`)
+        }
+      } catch (err) {
+        setHandoffNotice(`Transform skipped: ${String(err)}`)
+      } finally {
+        setTransformingId(null)
+      }
+    },
+    [copyOrHandoffStagedIds],
+  )
+
+  const handleRunBatchAction = useCallback(
+    async (
+      files: SearchResult[],
+      action:
+        | { kind: 'zipBundle'; archiveName?: string }
+        | { kind: 'mergePdfs'; outputName?: string }
+        | { kind: 'imagesToPdf'; outputName?: string }
+        | { kind: 'stageRenamedBatch'; prefix: string },
+      copyImmediately = false,
+    ) => {
+      if (files.length === 0) return
+      setBatchBusy(true)
+      setHandoffNotice(null)
+      try {
+        const out = await invokeIpc<BatchTransformOutput>('batch_transform_and_stage', {
+          fileIds: files.map((f) => f.fileId),
+          action,
+        })
+        const stagedItems: SearchResult[] = out.allStagedPaths.map((sp, i) => ({
+          fileId: `staged:${sp}`,
+          filename:
+            out.allStagedPaths.length === 1
+              ? out.filename
+              : sp.split('/').pop() ?? `${out.filename}_${i + 1}`,
+          extension: out.extension === 'batch' ? 'file' : out.extension,
+          uri: sp,
+          sourceType: 'local',
+          matchType: 'filename',
+          snippet: out.summary,
+          modifiedAt: Math.floor(Date.now() / 1000),
+          score: 1.5,
+          matchedAlias: null,
+        }))
+        setStagedFiles(stagedItems)
+        if (copyImmediately) {
+          await copyOrHandoffStagedIds(stagedItems.map((s) => s.fileId))
+        } else {
+          setHandoffNotice(`${out.actionLabel}: ${out.summary}`)
+        }
+      } catch (err) {
+        setHandoffNotice(`Batch skipped: ${String(err)}`)
+      } finally {
+        setBatchBusy(false)
+      }
+    },
+    [copyOrHandoffStagedIds],
+  )
+
+  const handleExecuteDetectedCommand = useCallback(
+    async (copyImmediately = false) => {
+      if (!commandIntent?.actionHint || results.length === 0) return
+      const hint = commandIntent.actionHint as Record<string, unknown>
+      const kind = String(hint.kind ?? '')
+      const targetFile =
+        findCompatibleResult(hint, results, selectedIndex) ?? results[selectedIndex] ?? results[0]
+
+      if (kind === 'zipBundle') {
+        const batch = stagedFiles.length > 0 ? stagedFiles : results
+        await handleRunBatchAction(batch, { kind: 'zipBundle' }, copyImmediately)
+        return
+      }
+      if (kind === 'mergePdfs') {
+        const pdfs = (stagedFiles.length > 0 ? stagedFiles : allMatchedHits).filter(
+          (f) => f.extension.toLowerCase() === 'pdf',
+        )
+        await handleRunBatchAction(pdfs, { kind: 'mergePdfs' }, copyImmediately)
+        return
+      }
+      if (kind === 'imagesToPdf') {
+        const imgs = (stagedFiles.length > 0 ? stagedFiles : allMatchedHits).filter((f) =>
+          IMAGE_EXTS.has(f.extension.toLowerCase()),
+        )
+        if (imgs.length >= 2) {
+          await handleRunBatchAction(imgs, { kind: 'imagesToPdf' }, copyImmediately)
+          return
+        }
+      }
+
+      setTransformingId('cmd_intent')
+      setHandoffNotice(null)
+      try {
+        const out = await invokeIpc<TransformOutput>('execute_action_hint_on_file', {
+          fileId: targetFile.fileId,
+          hint,
+          activeQuery: commandIntent.cleanSearchQuery,
+        })
+        setTransformResult(out)
+        const stagedItem: SearchResult = {
+          fileId: `staged:${out.stagedPath}`,
+          filename: out.filename,
+          extension: out.extension,
+          uri: out.stagedPath,
+          sourceType: 'local',
+          matchType: 'filename',
+          snippet: out.summary,
+          modifiedAt: Math.floor(Date.now() / 1000),
+          score: 1.5,
+          matchedAlias: null,
+        }
+        setStagedFiles([stagedItem])
+        if (copyImmediately) {
+          await copyOrHandoffStagedIds([stagedItem.fileId])
+        } else {
+          setHandoffNotice(`${out.actionLabel} staged — ready to copy or drop`)
+        }
+      } catch (err) {
+        setHandoffNotice(`Action skipped: ${String(err)}`)
+      } finally {
+        setTransformingId(null)
+      }
+    },
+    [
+      allMatchedHits,
+      commandIntent,
+      copyOrHandoffStagedIds,
+      handleRunBatchAction,
+      results,
+      selectedIndex,
+      stagedFiles,
+    ],
+  )
+
+  const handleSaveAlias = useCallback(
+    async (file: SearchResult) => {
+      const clean = aliasDraft.trim()
+      if (clean.length < 2) return
+      try {
+        await invokeIpc('set_file_alias', { fileId: file.fileId, alias: clean })
+        setAliasDraft('')
+        setAliasNotice(`Pinned "${clean}" — say or type it anytime to pull this file first`)
+        setPreviewInfo((prev) =>
+          prev
+            ? {
+                ...prev,
+                aliases: Array.from(new Set([clean, ...prev.aliases])),
+              }
+            : prev,
+        )
+      } catch (err) {
+        setAliasNotice(String(err))
+      }
+    },
+    [aliasDraft],
+  )
+
   const handleRevealFile = useCallback(async (file: SearchResult) => {
     try {
       await invokeIpc('reveal_file_in_finder', { fileId: file.fileId })
@@ -493,16 +973,13 @@ export function App() {
     if (stagedFiles.length === 0) return
     setCopiedId(stagedFiles[0].fileId)
     try {
-      await invokeIpc('copy_files_to_clipboard', {
-        fileIds: stagedFiles.map((f) => f.fileId),
-      })
-      setStagedFiles([])
+      await copyOrHandoffStagedIds(stagedFiles.map((f) => f.fileId))
     } catch {
       await invokeIpc('dismiss_overlay')
     } finally {
       setCopiedId(null)
     }
-  }, [stagedFiles])
+  }, [copyOrHandoffStagedIds, stagedFiles])
 
   const launchNativeDragSync = useCallback(
     (file: SearchResult) => {
@@ -565,8 +1042,33 @@ export function App() {
         if (voiceStateRef.current === 'listening' || voiceStateRef.current === 'starting') {
           setVoiceState('idle')
           void invokeIpc('cancel_voice_capture').catch(() => {})
+          return
+        }
+        if (inspectedFileId) {
+          setInspectedFileId(null)
+          setPreviewInfo(null)
+          setTransformResult(null)
+          setPaletteFilter('')
+          inputRef.current?.focus()
+          return
         }
         void invokeIpc('dismiss_overlay')
+      } else if (
+        (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'p') &&
+        (e.metaKey || e.ctrlKey) &&
+        resultsRef.current[selectedIndexRef.current]
+      ) {
+        e.preventDefault()
+        void openPreviewDrawer(resultsRef.current[selectedIndexRef.current], true)
+      } else if (
+        e.key === 'Enter' &&
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        commandIntent?.actionHint &&
+        resultsRef.current.length > 0
+      ) {
+        e.preventDefault()
+        void handleExecuteDetectedCommand(true)
       } else if (
         e.key.toLowerCase() === 'c' &&
         (e.metaKey || e.ctrlKey) &&
@@ -606,7 +1108,17 @@ export function App() {
       window.removeEventListener('keydown', onWindowKeyDown)
       window.removeEventListener('keyup', onWindowKeyUp)
     }
-  }, [handleCopySnippet, handleRevealFile, launchNativeDragSync, startVoice, stopVoice])
+  }, [
+    commandIntent?.actionHint,
+    handleCopySnippet,
+    handleExecuteDetectedCommand,
+    handleRevealFile,
+    inspectedFileId,
+    launchNativeDragSync,
+    openPreviewDrawer,
+    startVoice,
+    stopVoice,
+  ])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Tab') {
@@ -626,6 +1138,14 @@ export function App() {
       if (voiceStateRef.current === 'listening' || voiceStateRef.current === 'starting') {
         setVoiceState('idle')
         void invokeIpc('cancel_voice_capture').catch(() => {})
+        return
+      }
+      if (inspectedFileId) {
+        setInspectedFileId(null)
+        setPreviewInfo(null)
+        setTransformResult(null)
+        setPaletteFilter('')
+        return
       }
       void invokeIpc('dismiss_overlay')
       return
@@ -635,20 +1155,44 @@ export function App() {
       if (results.length === 0 && query.trim().length === 0) {
         void runSearch('')
       } else if (results.length > 0) {
-        setSelectedIndex((prev) => (prev + 1) % results.length)
+        const nextIdx = (selectedIndex + 1) % results.length
+        setSelectedIndex(nextIdx)
+        if (inspectedFileId && results[nextIdx] && results[nextIdx].fileId !== inspectedFileId) {
+          void openPreviewDrawer(results[nextIdx])
+        }
       }
       return
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault()
       if (results.length > 0) {
-        setSelectedIndex((prev) => (prev - 1 + results.length) % results.length)
+        const nextIdx = (selectedIndex - 1 + results.length) % results.length
+        setSelectedIndex(nextIdx)
+        if (inspectedFileId && results[nextIdx] && results[nextIdx].fileId !== inspectedFileId) {
+          void openPreviewDrawer(results[nextIdx])
+        }
       }
       return
     }
     if (e.key === 'a' && (e.metaKey || e.ctrlKey) && e.shiftKey && results.length > 0) {
       e.preventDefault()
       selectAllMatched()
+      return
+    }
+    if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey) && results[selectedIndex]) {
+      e.preventDefault()
+      void openPreviewDrawer(results[selectedIndex], true)
+      return
+    }
+    if (
+      e.key === 'Enter' &&
+      (e.metaKey || e.ctrlKey) &&
+      e.shiftKey &&
+      commandIntent?.actionHint &&
+      results.length > 0
+    ) {
+      e.preventDefault()
+      void handleExecuteDetectedCommand(true)
       return
     }
     if (
@@ -666,6 +1210,11 @@ export function App() {
       void handleRevealFile(results[selectedIndex])
       return
     }
+    if ((e.key === '.' || e.key.toLowerCase() === 'p') && (e.metaKey || e.ctrlKey) && results[selectedIndex]) {
+      e.preventDefault()
+      void openPreviewDrawer(results[selectedIndex])
+      return
+    }
     const activeBatch =
       stagedFiles.length > 0
         ? stagedFiles
@@ -674,6 +1223,10 @@ export function App() {
           : []
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && activeBatch.length > 0) {
       e.preventDefault()
+      if (confirmBeforeInsert && inspectedFileId !== activeBatch[0].fileId && stagedFiles.length === 0) {
+        void openPreviewDrawer(activeBatch[0])
+        return
+      }
       void handleDirectHandoff(activeBatch)
       return
     }
@@ -685,11 +1238,19 @@ export function App() {
       activeBatch.length > 0
     ) {
       e.preventDefault()
+      if (confirmBeforeInsert && inspectedFileId !== activeBatch[0].fileId && stagedFiles.length === 0) {
+        void openPreviewDrawer(activeBatch[0])
+        return
+      }
       void handleDirectHandoff(activeBatch, 'dialog_inject')
       return
     }
     if (e.key === 'Enter' && results[selectedIndex]) {
       e.preventDefault()
+      if (confirmBeforeInsert && inspectedFileId !== results[selectedIndex].fileId && stagedFiles.length === 0) {
+        void openPreviewDrawer(results[selectedIndex])
+        return
+      }
       void handleCopyAndDismiss(results[selectedIndex])
     } else if (e.key === 'Enter' && stagedFiles.length > 0) {
       e.preventDefault()
@@ -732,13 +1293,27 @@ export function App() {
           data-testid="overlay-search-input"
           type="text"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            if (voiceNotice) setVoiceNotice(null)
+          }}
           onKeyDown={handleKeyDown}
           onKeyUp={handleKeyUp}
-          placeholder="Search files, cells, or tap Tab to speak"
+          placeholder="Search files, aliases, or tap Tab to speak"
           autoFocus
           className="h-full w-full bg-transparent text-[17px] font-normal tracking-[-0.01em] text-[#141413] placeholder:text-[#8C877E] focus:outline-none"
         />
+
+        {targetContext.targetApp && targetContext.contextLabel && (
+          <span
+            data-testid="overlay-context-pill"
+            title={targetContext.contextLabel}
+            className="hidden shrink-0 items-center gap-1 rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-medium text-[#1D4ED8] sm:inline-flex"
+          >
+            <Sparkles className="h-3 w-3" />
+            {targetContext.targetApp}
+          </span>
+        )}
 
         <button
           type="button"
@@ -784,27 +1359,104 @@ export function App() {
       {showEmptyRow && (
         <div
           data-testid="overlay-no-results"
-          className="flex h-[54px] items-center justify-between border-t border-[rgba(20,20,19,0.07)] px-5 text-[13px] text-[#57534E]"
+          className="flex min-h-[54px] items-center justify-between gap-3 border-t border-[rgba(20,20,19,0.07)] px-5 py-2 text-[13px] text-[#57534E]"
         >
-          <span>No results found for &ldquo;{query.trim()}&rdquo;</span>
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => void invokeIpc('open_preferences_window', { tab: 'feedback' })}
-              className="text-[12px] text-[#8C877E] hover:text-[#141413] hover:underline"
-            >
-              Report miss
-            </button>
-            <button
-              type="button"
-              onClick={() => void invokeIpc('open_preferences_window', { tab: 'folders' })}
-              className="text-[12px] text-[#1D4ED8] hover:underline"
-            >
-              Check folders
-            </button>
+          <div className="min-w-0">
+            <div>No results found for &ldquo;{query.trim()}&rdquo;</div>
+            {guardrailHiddenCount > 0 && (
+              <div
+                data-testid="overlay-guardrail-notice"
+                className="mt-0.5 flex items-center gap-1 text-[11.5px] text-[#15803D]"
+              >
+                <ShieldCheck className="h-3 w-3 shrink-0" />
+                <span>
+                  Protected by Vault Guardrail ({guardrailHiddenCount} credential/private match hidden)
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-3">
+            {guardrailHiddenCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => void invokeIpc('open_preferences_window', { tab: 'safety' })}
+                className="text-[12px] font-medium text-[#1D4ED8] hover:underline"
+              >
+                Safety settings
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void invokeIpc('open_preferences_window', { tab: 'feedback' })}
+                  className="text-[12px] text-[#8C877E] hover:text-[#141413] hover:underline"
+                >
+                  Report miss
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void invokeIpc('open_preferences_window', { tab: 'folders' })}
+                  className="text-[12px] text-[#1D4ED8] hover:underline"
+                >
+                  Check folders
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
+
+      {/* Natural-Language / Voice Detected Action Banner */}
+      {commandIntent?.actionHint && results.length > 0 && (() => {
+        const hintObj = commandIntent.actionHint as Record<string, unknown>
+        const compatibleHit = findCompatibleResult(hintObj, results, selectedIndex)
+        const needsDifferentType = !compatibleHit
+        return (
+          <div
+            data-testid="overlay-detected-action-banner"
+            className="flex items-center justify-between gap-3 border-t border-[#1D4ED8]/15 bg-[#EFF6FF]/75 px-4 py-2 text-[12px]"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <Wand2 className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
+              <span className="truncate font-medium text-[#141413]">
+                {commandIntent.actionLabel}
+              </span>
+              {compatibleHit ? (
+                <span className="hidden truncate text-[#57534E] sm:inline">
+                  · on {compatibleHit.filename}
+                </span>
+              ) : (
+                <span className="truncate text-[#B45309]">
+                  · No compatible file in top matches
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="overlay-run-detected-action"
+                disabled={needsDifferentType || transformingId === 'cmd_intent' || batchBusy}
+                onClick={() => void handleExecuteDetectedCommand(false)}
+                className="shrink-0 rounded-full border border-[#1D4ED8]/30 bg-white px-2.5 py-1 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF] disabled:opacity-45"
+              >
+                {transformingId === 'cmd_intent' ? 'Staging…' : 'Run & Stage'}
+              </button>
+              <button
+                type="button"
+                data-testid="overlay-run-and-copy-detected"
+                disabled={needsDifferentType || transformingId === 'cmd_intent' || batchBusy}
+                onClick={() => void handleExecuteDetectedCommand(true)}
+                title="Run transform, copy output cleanly, and dismiss (⌘⇧↵)"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1D4ED8] px-3 py-1 text-[11px] font-medium text-white shadow-xs hover:bg-[#1E40AF] disabled:opacity-45"
+              >
+                <Zap className="h-3 w-3" />
+                <span>Run &amp; Copy</span>
+                <span className="font-mono text-[10px] opacity-80">⌘⇧↵</span>
+              </button>
+            </div>
+          </div>
+        )
+      })()}
 
       {/* Results List (capped cleanly at 3 rows with seamless multi-file check selection) */}
       {results.length > 0 && (
@@ -902,8 +1554,26 @@ export function App() {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
-                  {(isSelected || isCopied) && (
+                  {(isSelected || isCopied || inspectedFileId === item.fileId) && (
                     <>
+                      <button
+                        type="button"
+                        data-testid={`overlay-actions-btn-${idx}`}
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                        }}
+                        onClick={() => void openPreviewDrawer(item)}
+                        title="Preview, transform locally, or pin voice alias (⌘P)"
+                        className={`inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium transition-colors ${
+                          inspectedFileId === item.fileId
+                            ? 'bg-[#1D4ED8] text-white'
+                            : 'text-[#57534E] hover:bg-[#F2EFE9] hover:text-[#141413]'
+                        }`}
+                      >
+                        <Wand2 className="h-3 w-3" />
+                        <span>Actions</span>
+                      </button>
                       <button
                         type="button"
                         data-testid="overlay-reveal-selected"
@@ -925,6 +1595,14 @@ export function App() {
                           e.stopPropagation()
                         }}
                         onClick={(e) => {
+                          if (
+                            confirmBeforeInsert &&
+                            inspectedFileId !== item.fileId &&
+                            stagedFiles.length === 0
+                          ) {
+                            void openPreviewDrawer(item)
+                            return
+                          }
                           if (
                             e.metaKey ||
                             e.ctrlKey ||
@@ -971,11 +1649,366 @@ export function App() {
         </div>
       )}
 
+      {/* Human-Buffer Confirm Preview + Local Transform Drawer (strictly read-only on source) */}
+      {inspectedFileId && previewInfo && (
+        <div
+          data-testid="overlay-preview-drawer"
+          className="max-h-[265px] overflow-y-auto border-t border-[rgba(20,20,19,0.08)] bg-[#F7F4EE] px-4 py-3 text-[12px]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="truncate font-medium text-[#141413]">{previewInfo.filename}</span>
+                <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10.5px] text-[#57534E] border border-[rgba(20,20,19,0.08)]">
+                  {formatHumanBytes(previewInfo.sizeBytes)}
+                </span>
+                {previewInfo.pageCount ? (
+                  <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10.5px] text-[#57534E] border border-[rgba(20,20,19,0.08)]">
+                    {previewInfo.pageCount} pg
+                  </span>
+                ) : null}
+                {previewInfo.dimensions ? (
+                  <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10.5px] text-[#57534E] border border-[rgba(20,20,19,0.08)]">
+                    {previewInfo.dimensions[0]}×{previewInfo.dimensions[1]}
+                  </span>
+                ) : null}
+                {previewInfo.sheetNames && previewInfo.sheetNames.length > 0 ? (
+                  <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10.5px] text-[#57534E] border border-[rgba(20,20,19,0.08)]">
+                    {previewInfo.sheetNames.length} sheet{previewInfo.sheetNames.length > 1 ? 's' : ''}
+                  </span>
+                ) : null}
+                <span className="text-[11px] text-[#8C877E]">
+                  {formatRelativeTime(previewInfo.modifiedAt)}
+                </span>
+              </div>
+              {previewInfo.previewExcerpt && (
+                <div
+                  data-testid="overlay-preview-excerpt"
+                  className="mt-1 line-clamp-2 rounded-[7px] bg-white/85 px-2.5 py-1 text-[11px] leading-[1.4] text-[#57534E] border border-[rgba(20,20,19,0.06)]"
+                >
+                  {previewInfo.previewExcerpt}
+                </div>
+              )}
+              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#57534E]">
+                <ShieldCheck className="h-3 w-3 text-[#15803D]" />
+                <span>Original stays read-only</span>
+                {targetContext.targetApp && (
+                  <span className="text-[#1D4ED8]">· Ready for {targetContext.targetApp}</span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="overlay-copy-full-text"
+                disabled={copyingFullText}
+                onClick={() => {
+                  const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                  if (hit) void handleCopyFullText(hit)
+                }}
+                title="Copy full extracted text or sheet rows without staging a file"
+                className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-2.5 py-1 text-[11px] font-medium text-[#141413] hover:border-[#1D4ED8] hover:text-[#1D4ED8] disabled:opacity-50"
+              >
+                <Copy className="h-3 w-3" />
+                <span>{copyingFullText ? 'Copying…' : 'Copy Text'}</span>
+              </button>
+              {transformResult ? (
+                <button
+                  type="button"
+                  data-testid="overlay-confirm-staged-btn"
+                  onClick={() => void handleCopyStagedAndDismiss()}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3 py-1 text-[11.5px] font-medium text-white shadow-xs hover:bg-[#1E40AF]"
+                >
+                  {targetContext.isFileDialog
+                    ? 'Confirm & Inject Staged'
+                    : targetContext.directHandoffEnabled && targetContext.accessibilityGranted
+                      ? 'Confirm & Paste Staged'
+                      : 'Confirm & Copy Staged'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="overlay-confirm-insert-btn"
+                  onClick={() => {
+                    const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                    if (!hit) return
+                    if (
+                      targetContext.directHandoffEnabled &&
+                      targetContext.accessibilityGranted
+                    ) {
+                      void handleDirectHandoff([hit])
+                    } else {
+                      void handleCopyAndDismiss(hit)
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#141413] px-3 py-1 text-[11.5px] font-medium text-[#FAF8F5] hover:bg-[#141413]/90"
+                >
+                  Confirm &amp; Insert ({pCopy.pasteShortcut})
+                </button>
+              )}
+            </div>
+          </div>
+
+          {previewInfo.supportedActions.length > 0 && (
+            <div className="mt-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <input
+                  ref={paletteInputRef}
+                  data-testid="overlay-action-filter"
+                  type="text"
+                  value={paletteFilter}
+                  onChange={(e) => setPaletteFilter(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown' && filteredActions.length > 0) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setPaletteIndex((prev) => (prev + 1) % filteredActions.length)
+                    } else if (e.key === 'ArrowUp' && filteredActions.length > 0) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setPaletteIndex(
+                        (prev) => (prev - 1 + filteredActions.length) % filteredActions.length,
+                      )
+                    } else if (e.key === 'Enter' && filteredActions[paletteIndex]) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                      if (hit) {
+                        void handleRunTransform(
+                          hit,
+                          filteredActions[paletteIndex],
+                          e.metaKey || e.ctrlKey || e.shiftKey,
+                        )
+                      }
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setPaletteFilter('')
+                      inputRef.current?.focus()
+                    }
+                  }}
+                  placeholder="⌘K Filter actions (↑/↓ choose · ↵ stage · ⌘↵ run & copy)…"
+                  className="min-w-[200px] flex-1 rounded-full border border-[rgba(20,20,19,0.12)] bg-white px-3 py-1 text-[11px] text-[#141413] placeholder:text-[#8C877E] focus:border-[#1D4ED8] focus:outline-none"
+                />
+                {filteredActions[paletteIndex] && (
+                  <button
+                    type="button"
+                    data-testid="overlay-palette-run-copy"
+                    onClick={() => {
+                      const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                      if (hit) {
+                        void handleRunTransform(hit, filteredActions[paletteIndex], true)
+                      }
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#1E40AF]"
+                  >
+                    <Zap className="h-3 w-3" />
+                    <span>Run &amp; Copy</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex max-h-[84px] flex-wrap items-center gap-1.5 overflow-y-auto py-0.5">
+                {filteredActions.map((spec, idx) => {
+                  const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                  const busy = transformingId === spec.id
+                  const isHighlighted = idx === paletteIndex
+                  return (
+                    <button
+                      key={spec.id}
+                      type="button"
+                      data-testid={`overlay-transform-${spec.id}`}
+                      disabled={busy || !hit}
+                      title={`${spec.hint} — Cmd/Ctrl-click to Run & Copy`}
+                      onClick={(e) =>
+                        hit &&
+                        void handleRunTransform(
+                          hit,
+                          spec,
+                          e.metaKey || e.ctrlKey || e.shiftKey,
+                        )
+                      }
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium disabled:opacity-50 ${
+                        isHighlighted
+                          ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                          : 'border-[rgba(20,20,19,0.12)] bg-white text-[#141413] hover:border-[#1D4ED8]/40 hover:text-[#1D4ED8]'
+                      }`}
+                    >
+                      {busy ? 'Converting…' : spec.label}
+                    </button>
+                  )
+                })}
+                {filteredActions.length === 0 && (
+                  <span className="text-[11px] text-[#8C877E]">No matching local action</span>
+                )}
+                {previewInfo.extension.toLowerCase() === 'pdf' && (
+                  <div className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.12)] bg-white px-2 py-0.5">
+                    <input
+                      data-testid="overlay-split-range-input"
+                      type="text"
+                      value={splitRangeDraft}
+                      onChange={(e) => setSplitRangeDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                          if (!hit) return
+                          void handleRunTransform(hit, {
+                            id: 'pdf_split_custom',
+                            label: `Split ${splitRangeDraft}`,
+                            hint: 'Extract custom PDF page range',
+                            targetExtension: 'pdf',
+                            action: { kind: 'pdfSplit', pageRange: splitRangeDraft },
+                          })
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          inputRef.current?.focus()
+                        }
+                      }}
+                      placeholder="1-2"
+                      className="w-11 bg-transparent font-mono text-[11px] text-[#141413] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      data-testid="overlay-split-range-btn"
+                      onClick={() => {
+                        const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                        if (!hit) return
+                        void handleRunTransform(hit, {
+                          id: 'pdf_split_custom',
+                          label: `Split ${splitRangeDraft}`,
+                          hint: 'Extract custom PDF page range',
+                          targetExtension: 'pdf',
+                          action: { kind: 'pdfSplit', pageRange: splitRangeDraft },
+                        })
+                      }}
+                      className="text-[11px] font-medium text-[#1D4ED8] hover:underline"
+                    >
+                      Split
+                    </button>
+                  </div>
+                )}
+                <div className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.12)] bg-white px-2 py-0.5">
+                  <input
+                    data-testid="overlay-rename-copy-input"
+                    type="text"
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                        if (!hit || !renameDraft.trim()) return
+                        void handleRunTransform(hit, {
+                          id: 'stage_rename',
+                          label: 'Stage Copy As',
+                          hint: 'Create cleanly renamed read-only staged copy',
+                          targetExtension: previewInfo.extension,
+                          action: { kind: 'stageRenamedCopy', newFilename: renameDraft.trim() },
+                        })
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        inputRef.current?.focus()
+                      }
+                    }}
+                    placeholder="Clean copy name…"
+                    className="w-28 bg-transparent text-[11px] text-[#141413] placeholder:text-[#8C877E] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    data-testid="overlay-rename-copy-btn"
+                    onClick={() => {
+                      const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                      if (!hit || !renameDraft.trim()) return
+                      void handleRunTransform(hit, {
+                        id: 'stage_rename',
+                        label: 'Stage Copy As',
+                        hint: 'Create cleanly renamed read-only staged copy',
+                        targetExtension: previewInfo.extension,
+                        action: { kind: 'stageRenamedCopy', newFilename: renameDraft.trim() },
+                      })
+                    }}
+                    className="text-[11px] font-medium text-[#1D4ED8] hover:underline"
+                  >
+                    Copy As
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {transformResult && (
+            <div
+              data-testid="overlay-transform-output"
+              className="mt-2 flex items-center justify-between gap-2 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-2.5 py-1.5 text-[11.5px] text-[#15803D]"
+            >
+              <span className="truncate font-medium">
+                {transformResult.filename} ({formatHumanBytes(transformResult.sizeBytes)}) ·{' '}
+                {transformResult.summary}
+              </span>
+              <span className="shrink-0 font-mono text-[10.5px]">Staged &amp; ready</span>
+            </div>
+          )}
+
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <Tag className="h-3 w-3 text-[#8C877E]" />
+            {previewInfo.aliases.map((a) => (
+              <span
+                key={a}
+                className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]"
+              >
+                {a}
+              </span>
+            ))}
+            <input
+              data-testid="overlay-alias-input"
+              type="text"
+              value={aliasDraft}
+              onChange={(e) => setAliasDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                  if (hit) void handleSaveAlias(hit)
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  inputRef.current?.focus()
+                }
+              }}
+              placeholder='Pin voice alias (e.g. "my PAN card")'
+              className="min-w-[180px] flex-1 rounded-full border border-[rgba(20,20,19,0.1)] bg-white px-2.5 py-0.5 text-[11px] text-[#141413] placeholder:text-[#8C877E] focus:border-[#1D4ED8] focus:outline-none"
+            />
+            <button
+              type="button"
+              data-testid="overlay-alias-save"
+              onClick={() => {
+                const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                if (hit) void handleSaveAlias(hit)
+              }}
+              className="rounded-full bg-white border border-[rgba(20,20,19,0.12)] px-2.5 py-0.5 text-[11px] font-medium text-[#141413] hover:bg-[#FAF8F5]"
+            >
+              Pin
+            </button>
+          </div>
+          {aliasNotice && (
+            <div data-testid="overlay-alias-notice" className="mt-1 text-[11px] text-[#1D4ED8]">
+              {aliasNotice}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Multi-File Selection Basket (appears cleanly when files are staged or bulk matches exist) */}
       {(stagedFiles.length > 0 || allMatchedHits.length > 1) && (
         <div
           data-testid="overlay-selection-bar"
-          className="flex h-[36px] items-center justify-between gap-3 border-t border-[rgba(20,20,19,0.07)] bg-[#FAF8F5] px-4 text-[12px]"
+          className="flex min-h-[36px] flex-wrap items-center justify-between gap-2 border-t border-[rgba(20,20,19,0.07)] bg-[#FAF8F5] px-4 py-1.5 text-[12px]"
         >
           {stagedFiles.length > 0 ? (
             <>
@@ -987,7 +2020,98 @@ export function App() {
                   {stagedFiles.map((f) => f.filename).join(', ')}
                 </span>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                {stagedFiles.filter((f) => f.extension.toLowerCase() === 'pdf').length >= 2 && (
+                  <button
+                    type="button"
+                    data-testid="overlay-batch-merge-pdf"
+                    disabled={batchBusy}
+                    onClick={() =>
+                      void handleRunBatchAction(
+                        stagedFiles.filter((f) => f.extension.toLowerCase() === 'pdf'),
+                        { kind: 'mergePdfs' },
+                      )
+                    }
+                    className="shrink-0 whitespace-nowrap rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-2.5 py-0.5 font-medium text-[#141413] hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                  >
+                    Merge PDFs
+                  </button>
+                )}
+                {stagedFiles.filter((f) =>
+                  ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tiff', 'tif'].includes(
+                    f.extension.toLowerCase(),
+                  ),
+                ).length >= 2 && (
+                  <button
+                    type="button"
+                    data-testid="overlay-batch-images-pdf"
+                    disabled={batchBusy}
+                    onClick={() =>
+                      void handleRunBatchAction(
+                        stagedFiles.filter((f) =>
+                          ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tiff', 'tif'].includes(
+                            f.extension.toLowerCase(),
+                          ),
+                        ),
+                        { kind: 'imagesToPdf' },
+                      )
+                    }
+                    className="shrink-0 whitespace-nowrap rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-2.5 py-0.5 font-medium text-[#141413] hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                  >
+                    Images → PDF
+                  </button>
+                )}
+                {stagedFiles.length >= 2 && (
+                  <div className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-2 py-0.5">
+                    <input
+                      data-testid="overlay-batch-rename-input"
+                      type="text"
+                      value={batchRenamePrefix}
+                      onChange={(e) => setBatchRenamePrefix(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          if (!batchBusy && batchRenamePrefix.trim()) {
+                            void handleRunBatchAction(stagedFiles, {
+                              kind: 'stageRenamedBatch',
+                              prefix: batchRenamePrefix.trim(),
+                            })
+                          }
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          inputRef.current?.focus()
+                        }
+                      }}
+                      placeholder="Prefix…"
+                      className="w-16 bg-transparent text-[11px] text-[#141413] placeholder:text-[#8C877E] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      data-testid="overlay-batch-rename-btn"
+                      disabled={batchBusy || !batchRenamePrefix.trim()}
+                      onClick={() =>
+                        void handleRunBatchAction(stagedFiles, {
+                          kind: 'stageRenamedBatch',
+                          prefix: batchRenamePrefix.trim(),
+                        })
+                      }
+                      className="text-[11px] font-medium text-[#1D4ED8] hover:underline disabled:opacity-40"
+                    >
+                      Rename
+                    </button>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  data-testid="overlay-batch-zip"
+                  disabled={batchBusy}
+                  onClick={() => void handleRunBatchAction(stagedFiles, { kind: 'zipBundle' })}
+                  className="shrink-0 whitespace-nowrap rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-2.5 py-0.5 font-medium text-[#141413] hover:border-[#1D4ED8] hover:text-[#1D4ED8]"
+                >
+                  Zip (.zip)
+                </button>
                 <span
                   data-testid="overlay-drag-staged"
                   onMouseDown={(e) => {
@@ -1021,7 +2145,11 @@ export function App() {
                 <button
                   type="button"
                   data-testid="overlay-clear-staged"
-                  onClick={() => setStagedFiles([])}
+                  onClick={() => {
+                    setStagedFiles([])
+                    setTransformResult(null)
+                    setHandoffNotice(null)
+                  }}
                   className="text-[#8C877E] hover:text-[#141413]"
                 >
                   Clear
