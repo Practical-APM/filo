@@ -22,6 +22,7 @@ pdfium-render = { version = "0.9", default-features = false, features = ["pdfium
 quick-xml = "0.42"
 realfft = "3.5"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
+ring = "0.17"
 ringbuf = "0.4"
 rubato = "0.16"
 rusqlite = { version = "0.32", features = ["bundled"] }

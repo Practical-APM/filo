@@ -524,6 +524,59 @@ impl StreamingResampler {
     }
 }
 
+/// Real-time adaptive whisper gain & soft limiter for streaming speech frames (16 kHz mono).
+///
+/// Lifts quiet whispered laptop audio cleanly into ASR's sweet spot without amplifying
+/// dead silence below the ambient noise floor or hard-clipping sudden key/cough transients.
+pub struct StreamingWhisperAgc {
+    env_rms: f32,
+}
+
+impl Default for StreamingWhisperAgc {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StreamingWhisperAgc {
+    pub fn new() -> Self {
+        Self { env_rms: 0.004 }
+    }
+
+    pub fn process_into(&mut self, input: &[f32], noise_mode: &str, out: &mut Vec<f32>) {
+        out.clear();
+        if input.is_empty() {
+            return;
+        }
+        out.reserve(input.len());
+        let chunk_rms = (input.iter().map(|s| s * s).sum::<f32>() / input.len() as f32).sqrt();
+        if chunk_rms > self.env_rms {
+            self.env_rms = self.env_rms * 0.65 + chunk_rms * 0.35;
+        } else {
+            self.env_rms = self.env_rms * 0.96 + chunk_rms * 0.04;
+        }
+
+        let max_gain = if noise_mode.eq_ignore_ascii_case("off") {
+            6.0_f32
+        } else {
+            16.0_f32
+        };
+        // Avoid boosting pure dead silence / digital room hiss below whisper threshold.
+        let gain = if chunk_rms < 0.00018 {
+            1.0
+        } else {
+            (0.075 / self.env_rms.max(0.00045)).clamp(1.0, max_gain)
+        };
+
+        for &s in input {
+            let scaled = s * gain;
+            // Smooth soft-knee compression prevents harsh clipping on loud consonant bursts.
+            let limited = scaled / (1.0 + 0.35 * scaled.abs());
+            out.push(limited.clamp(-0.96, 0.96));
+        }
+    }
+}
+
 /// Clean 16 kHz wideband voice capture + side-chain AGC-normalized RNNoise neural detector
 /// + near-field foreground VAD auto-stop endpointer.
 ///
@@ -724,13 +777,20 @@ impl VoiceEndpointer {
             let fg_thresh = if self.speech_started {
                 (self.foreground_peak_rms * 0.25)
                     .max(self.ambient_floor_rms * 1.85)
-                    .clamp(0.0007, 0.060)
+                    .clamp(0.00028, 0.060)
+            } else if self.ambient_floor_rms <= 0.0015 {
+                // In calm quiet rooms, unlock whisper-level voice onset without false-triggering air.
+                (self.ambient_floor_rms * 1.75).clamp(0.00028, 0.045)
             } else {
                 (self.ambient_floor_rms * 1.95).clamp(0.0006, 0.045)
             };
 
             let detector_ok = if self.speech_started {
                 earshot_score >= 0.35 || rnn_vad >= 0.45
+            } else if self.ambient_floor_rms <= 0.0015 {
+                (earshot_score >= 0.38 && rnn_vad >= 0.32)
+                    || earshot_score >= 0.72
+                    || rnn_vad >= 0.58
             } else {
                 // Before latching speech onset, require Earshot + RNNoise agreement or high-confidence
                 // Earshot so empty-room fan/air noise never triggers premature auto-stop.
@@ -841,13 +901,19 @@ pub fn trim_and_normalize_speech(samples: &[f32]) -> Vec<f32> {
         (p20, p90)
     };
 
-    // Guard against both noisy rooms (elevated ambient_rms) and spike-contaminated buffers
-    let fg_thresh = if speech_ref_rms <= 1e-5 {
+    // Guard against both noisy rooms (elevated ambient_rms) and spike-contaminated buffers,
+    // while keeping quiet whisper speech above floor when the room is calm.
+    let quiet_floor = if ambient_rms <= 0.0012 {
+        0.00028
+    } else {
         0.0018
+    };
+    let fg_thresh = if speech_ref_rms <= 1e-5 {
+        quiet_floor
     } else {
         (speech_ref_rms * 0.13)
             .max(ambient_rms * 1.75)
-            .max(0.0018)
+            .max(quiet_floor)
             .min(speech_ref_rms * 0.42)
     };
 
@@ -904,7 +970,10 @@ pub fn trim_and_normalize_speech(samples: &[f32]) -> Vec<f32> {
         return sliced.to_vec();
     }
 
-    let gain = (0.10 / active_rms).clamp(1.0, 14.0).min(0.90 / robust_peak);
+    let max_gain = if ambient_rms <= 0.0012 { 28.0 } else { 14.0 };
+    let gain = (0.10 / active_rms)
+        .clamp(1.0, max_gain)
+        .min(0.90 / robust_peak);
 
     // Apply smooth -15 dB attenuation to non-foreground background segments (never zero-clipping
     // so log-mel per-feature standardization stays well conditioned).
@@ -3558,5 +3627,40 @@ mod tests {
                 "[{label}] vad_started={vad_started} raw_rms={raw_rms:.5} rnn_rms={rnn_rms:.5} | RNN->'{tx_rnn}' | CLEAN->'{tx_raw}'"
             );
         }
+    }
+
+    #[test]
+    fn whisper_level_speech_triggers_onset_and_normalizes_cleanly() {
+        let mut ep = VoiceEndpointer::new(48_000);
+        // Simulate soft whispered speech (~0.0008 RMS) inside a calm room (~0.00018 ambient).
+        let mut frames = Vec::with_capacity(48_000 * 2);
+        for i in 0..24_000 {
+            frames.push(((i as f32 * 0.031).sin() + (i as f32 * 0.071).cos()) * 0.00012);
+        }
+        for i in 0..48_000 {
+            let t = i as f32 / 48_000.0;
+            let voice = (2.0 * std::f32::consts::PI * 190.0 * t).sin() * 0.55
+                + (2.0 * std::f32::consts::PI * 380.0 * t).sin() * 0.30
+                + (2.0 * std::f32::consts::PI * 760.0 * t).sin() * 0.15;
+            frames.push(voice * 0.0014);
+        }
+        let mut clean_16k = Vec::new();
+        let mut started = false;
+        for chunk in frames.chunks(512) {
+            let (out, st) = ep.push_mono(chunk);
+            clean_16k.extend_from_slice(&out);
+            started |= st.speech_detected;
+        }
+        assert!(
+            started,
+            "whisper-level speech in calm room should trigger onset"
+        );
+        let normalized = trim_and_normalize_speech(&clean_16k);
+        let rms =
+            (normalized.iter().map(|s| s * s).sum::<f32>() / normalized.len().max(1) as f32).sqrt();
+        assert!(
+            rms > 0.008,
+            "normalized whisper amplitude should boost cleanly above baseline, got {rms}"
+        );
     }
 }

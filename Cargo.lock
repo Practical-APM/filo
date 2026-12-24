@@ -1450,6 +1450,7 @@ dependencies = [
  "quick-xml",
  "realfft",
  "reqwest 0.12.28",
+ "ring",
  "ringbuf",
  "rubato",
  "rusqlite",

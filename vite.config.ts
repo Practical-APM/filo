@@ -12,6 +12,9 @@ import {
   handleBenchmarksGet,
   handleBenchmarksPost,
   handleFeedbackPost,
+  handleLicensesPost,
+  handleReferralsGet,
+  handleReferralsPost,
   handleTelemetryPost,
   type NodeReq,
   type NodeRes,
@@ -71,6 +74,18 @@ function filoLocalApiPlugin(): Plugin {
         }
         if (pathname === '/api/admin/feedback' && method === 'PATCH') {
           await handleAdminFeedbackPatch(nReq, nRes)
+          return
+        }
+        if (pathname === '/api/referrals' && method === 'GET') {
+          await handleReferralsGet(nReq, nRes)
+          return
+        }
+        if (pathname === '/api/referrals' && method === 'POST') {
+          await handleReferralsPost(nReq, nRes)
+          return
+        }
+        if (pathname === '/api/licenses' && method === 'POST') {
+          await handleLicensesPost(nReq, nRes)
           return
         }
 

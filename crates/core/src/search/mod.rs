@@ -425,20 +425,70 @@ fn is_known_extension(ext: &str) -> bool {
     )
 }
 
-/// Extract clean recent filename hints for Apple `SFSpeechRecognitionRequest.contextualStrings`.
+/// Extract clean voice dictionary hints (user aliases, learned nicknames, and recent filenames)
+/// for offline speech recognition biasing and phonetic repair.
 pub fn top_voice_context_hints(conn: &Connection, limit: usize) -> Vec<String> {
     let cap = limit.clamp(1, 100);
+    let mut out = Vec::with_capacity(cap);
+    let mut seen = std::collections::HashSet::with_capacity(cap);
+
+    if let Ok(mut alias_stmt) =
+        conn.prepare_cached("SELECT alias FROM file_aliases ORDER BY created_at DESC LIMIT 32")
+    {
+        if let Ok(rows) = alias_stmt.query_map([], |row| row.get::<_, String>(0)) {
+            for alias in rows.flatten() {
+                let clean = alias.trim();
+                if clean.len() >= 2 && seen.insert(clean.to_ascii_lowercase()) {
+                    out.push(clean.to_string());
+                    if out.len() >= cap {
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(mut learned_stmt) = conn.prepare_cached(
+        "SELECT query_norm FROM learned_query_aliases ORDER BY (confirm_count - skip_count) DESC LIMIT 24",
+    ) {
+        if let Ok(rows) = learned_stmt.query_map([], |row| row.get::<_, String>(0)) {
+            for q in rows.flatten() {
+                let clean = q.trim();
+                if clean.len() >= 3 && seen.insert(clean.to_ascii_lowercase()) {
+                    out.push(clean.to_string());
+                    if out.len() >= cap {
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(mut corr_stmt) = conn.prepare_cached(
+        "SELECT target_term FROM voice_corrections WHERE confirm_count >= 2 ORDER BY confirm_count DESC, last_used_at DESC LIMIT 24",
+    ) {
+        if let Ok(rows) = corr_stmt.query_map([], |row| row.get::<_, String>(0)) {
+            for term in rows.flatten() {
+                let clean = term.trim();
+                if clean.len() >= 3 && seen.insert(clean.to_ascii_lowercase()) {
+                    out.push(clean.to_string());
+                    if out.len() >= cap {
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+
     let Ok(mut stmt) =
         conn.prepare_cached("SELECT filename FROM files ORDER BY modified_at DESC LIMIT ?1")
     else {
-        return Vec::new();
+        return out;
     };
     let Ok(rows) = stmt.query_map(params![cap as i64], |row| row.get::<_, String>(0)) else {
-        return Vec::new();
+        return out;
     };
 
-    let mut out = Vec::with_capacity(cap);
-    let mut seen = std::collections::HashSet::with_capacity(cap);
     for fname in rows.flatten() {
         let stem = fname.rsplit_once('.').map_or(fname.as_str(), |(s, _)| s);
         let clean = stem.replace(['_', '-'], " ");
@@ -1076,6 +1126,80 @@ pub fn search_fts_with_options(
     search_fts_with_options_at(conn, query, limit, now_unix_secs(), options)
 }
 
+/// Apply locally learned ASR word/token corrections with zero allocations when empty or unmatched.
+fn apply_learned_voice_corrections<'a>(
+    conn: &Connection,
+    query: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    use std::borrow::Cow;
+
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Cow::Borrowed("");
+    }
+    let Ok(mut stmt) = conn.prepare_cached(
+        "SELECT heard_norm, target_term
+         FROM voice_corrections
+         WHERE confirm_count >= 2
+         ORDER BY confirm_count DESC, last_used_at DESC
+         LIMIT 64",
+    ) else {
+        return Cow::Borrowed(trimmed);
+    };
+    let Ok(rows) = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) else {
+        return Cow::Borrowed(trimmed);
+    };
+    let mut map: Vec<(String, String)> = Vec::new();
+    for pair in rows.flatten() {
+        if !map.iter().any(|(h, _)| h == &pair.0) {
+            map.push(pair);
+        }
+    }
+    if map.is_empty() {
+        return Cow::Borrowed(trimmed);
+    }
+
+    let mut changed = false;
+    let out_tokens: Vec<String> = trimmed
+        .split_whitespace()
+        .map(|tok| {
+            if tok.starts_with('/') {
+                return tok.to_string();
+            }
+            let leading: String = tok.chars().take_while(|c| !c.is_alphanumeric()).collect();
+            let trailing_rev: String = tok
+                .chars()
+                .rev()
+                .take_while(|c| !c.is_alphanumeric())
+                .collect();
+            let trailing: String = trailing_rev.chars().rev().collect();
+            let core_start = leading.len();
+            let core_end = tok.len().saturating_sub(trailing.len());
+            if core_end <= core_start {
+                return tok.to_string();
+            }
+            let core = &tok[core_start..core_end];
+            if let Some((_, target)) = map
+                .iter()
+                .find(|(heard, _)| core.eq_ignore_ascii_case(heard))
+            {
+                changed = true;
+                format!("{leading}{target}{trailing}")
+            } else {
+                tok.to_string()
+            }
+        })
+        .collect();
+
+    if changed {
+        Cow::Owned(out_tokens.join(" "))
+    } else {
+        Cow::Borrowed(trimmed)
+    }
+}
+
 /// Deterministic timestamp-injectable version of [`search_fts_with_options`].
 pub fn search_fts_with_options_at(
     conn: &Connection,
@@ -1129,9 +1253,10 @@ pub fn search_fts_with_options_at(
         return Ok(list);
     }
 
-    let cleaned = normalize_search_query(trimmed);
+    let corrected = apply_learned_voice_corrections(conn, trimmed);
+    let cleaned = normalize_search_query(corrected.as_ref());
     let normalized = if cleaned.is_empty() {
-        trimmed
+        corrected.as_ref()
     } else {
         cleaned.as_str()
     };
@@ -1714,9 +1839,10 @@ pub fn search_hybrid_with_options_at(
         return search_fts_with_options_at(conn, trimmed, max_results, now_unix, options);
     }
 
-    let clean_query = normalize_search_query(trimmed);
+    let corrected = apply_learned_voice_corrections(conn, trimmed);
+    let clean_query = normalize_search_query(corrected.as_ref());
     let normalized_query = if clean_query.is_empty() {
-        trimmed
+        corrected.as_ref()
     } else {
         clean_query.as_str()
     };
@@ -1924,6 +2050,89 @@ fn collect_alias_candidates(
                 exact_cell_match: false,
                 phonetic_rescue: false,
             });
+    }
+
+    // Also blend silently auto-learned `(query_norm -> chosen_file)` dictionary associations.
+    if let Ok(mut learned_stmt) = conn.prepare_cached(
+        "SELECT l.file_id, l.query_norm, l.confirm_count, l.skip_count, f.source_type, f.uri, f.filename, f.extension, f.modified_at
+         FROM learned_query_aliases l
+         JOIN files f ON f.id = l.file_id",
+    ) {
+        if let Ok(rows) = learned_stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, String>(7)?,
+                row.get::<_, i64>(8)?,
+            ))
+        }) {
+            for row in rows.flatten() {
+                let (
+                    file_id,
+                    query_norm,
+                    confirm_count,
+                    skip_count,
+                    st,
+                    uri,
+                    filename,
+                    extension,
+                    modified_at,
+                ) = row;
+                if skip_count > confirm_count + 1 {
+                    continue;
+                }
+                let base_strength = alias_match_strength(raw_lower, &query_norm)
+                    .max(alias_match_strength(&cleaned_lower, &query_norm));
+                if base_strength <= 0.08 {
+                    continue;
+                }
+                let net_confirms = (confirm_count - (skip_count / 2)).clamp(1, 10);
+                let skip_penalty = (skip_count.clamp(0, 6) as f64) * 0.045;
+                let learned_bonus =
+                    (base_strength * 0.72 + (net_confirms as f64) * 0.012 - skip_penalty).max(0.05);
+                if learned_bonus <= 0.14 {
+                    continue;
+                }
+                boosts
+                    .entry(file_id.clone())
+                    .and_modify(|prev: &mut f64| *prev = prev.max(learned_bonus))
+                    .or_insert(learned_bonus);
+
+                let parent = short_parent_hint(&uri);
+                merged
+                    .entry(file_id.clone())
+                    .and_modify(|cand| {
+                        if cand.result.matched_alias.is_none() {
+                            cand.result.matched_alias = Some(format!("{query_norm} (learned)"));
+                        }
+                    })
+                    .or_insert(RankedCandidate {
+                        result: SearchResult {
+                            file_id,
+                            filename,
+                            extension,
+                            uri,
+                            source_type: parse_source_type(&st),
+                            match_type: MatchType::Filename,
+                            snippet: format!("Learned · \"{query_norm}\" · {parent}"),
+                            modified_at,
+                            score: learned_bonus,
+                            matched_alias: Some(format!("{query_norm} (learned)")),
+                        },
+                        fts_rank: Some(2),
+                        vec_rank: None,
+                        vec_cos: None,
+                        filename_match: true,
+                        exact_cell_match: false,
+                        phonetic_rescue: false,
+                    });
+            }
+        }
     }
 
     boosts
@@ -2710,5 +2919,117 @@ mod tests {
         )
         .unwrap();
         assert_eq!(unblocked.len(), 1);
+
+        // Silent auto-learned query-to-file alias promotes ugly filename to Top-1 + appears in voice hints
+        let ugly_meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Documents/FINAL_v7_reviewed_2.pdf".to_string(),
+            filename: "FINAL_v7_reviewed_2.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 2048,
+            modified_at: now - 3600,
+            content_hash: None,
+            local_cache_path: None,
+        };
+        let ugly_id = db
+            .upsert_indexed_file(&ugly_meta, &ParsedDocument::default())
+            .unwrap();
+        assert!(db
+            .record_query_selection("Q3 board deck", &ugly_id)
+            .unwrap());
+        assert!(db
+            .record_query_selection("Q3 board deck", &ugly_id)
+            .unwrap());
+        let learned_hits = search_hybrid_with_options_at(
+            db.conn(),
+            "Q3 board deck",
+            SearchMode::Hybrid,
+            None,
+            5,
+            now,
+            &opts,
+        )
+        .unwrap();
+        assert_eq!(learned_hits[0].file_id, ugly_id);
+        let hints = top_voice_context_hints(db.conn(), 10);
+        assert!(hints.iter().any(|h| h == "my PAN card"));
+        assert!(hints.iter().any(|h| h == "q3 board deck"));
+
+        // Portable team alias pack export/import skips sensitive paths cleanly
+        let pack = db.export_team_alias_pack("Finance Team", &[]).unwrap();
+        assert!(pack.entries.iter().any(|e| e.alias == "my PAN card"));
+        let report = db.import_team_alias_pack(&pack, &[]).unwrap();
+        assert_eq!(report.imported, pack.entries.len());
+
+        // Voice-correction dictionary expansion + skip demotion verification
+        let excel_meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Documents/excel_forecast_q4.xlsx".to_string(),
+            filename: "excel_forecast_q4.xlsx".to_string(),
+            extension: "xlsx".to_string(),
+            size_bytes: 2048,
+            modified_at: now - 100,
+            content_hash: None,
+            local_cache_path: None,
+        };
+        let excel_id = db
+            .upsert_indexed_file(&excel_meta, &ParsedDocument::default())
+            .unwrap();
+        // Single unconfirmed pick must not auto-rewrite future queries; 2+ confirmations activate cleanly
+        db.record_voice_correction("exl", "excel").unwrap();
+        let before_second = top_voice_context_hints(db.conn(), 20);
+        assert!(!before_second.iter().any(|h| h == "excel"));
+
+        db.record_voice_correction("exl", "excel").unwrap();
+        let corr_hits = search_fts_with_options_at(db.conn(), "exl sheet", 5, now, &opts).unwrap();
+        assert!(
+            corr_hits.iter().any(|h| h.file_id == excel_id),
+            "expected learned voice correction exl -> excel to surface excel_forecast_q4.xlsx"
+        );
+        let updated_hints = top_voice_context_hints(db.conn(), 20);
+        assert!(updated_hints.iter().any(|h| h == "excel"));
+
+        let stale_meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Documents/old_budget.pdf".to_string(),
+            filename: "old_budget.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 1024,
+            modified_at: now - 2000,
+            content_hash: None,
+            local_cache_path: None,
+        };
+        let fresh_meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Documents/new_budget.pdf".to_string(),
+            filename: "new_budget.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 1024,
+            modified_at: now - 50,
+            content_hash: None,
+            local_cache_path: None,
+        };
+        let stale_id = db
+            .upsert_indexed_file(&stale_meta, &ParsedDocument::default())
+            .unwrap();
+        let fresh_id = db
+            .upsert_indexed_file(&fresh_meta, &ParsedDocument::default())
+            .unwrap();
+        db.record_query_selection("q4 ops deck", &stale_id).unwrap();
+        for _ in 0..3 {
+            db.record_query_selection_with_skips(
+                "q4 ops deck",
+                &fresh_id,
+                std::slice::from_ref(&stale_id),
+            )
+            .unwrap();
+        }
+        let ranked_after_skips =
+            search_fts_with_options_at(db.conn(), "q4 ops deck", 5, now, &opts).unwrap();
+        assert_eq!(ranked_after_skips[0].file_id, fresh_id);
     }
 }

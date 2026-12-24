@@ -169,9 +169,11 @@ export default function HelpPage({
                 window appears right away with zero surprise permission popups.
               </p>
               <p className="rounded-[10px] bg-[#FAF8F5] px-3 py-2 text-[12.5px] leading-[1.55] text-[#57534E]">
-                If macOS shows a warning on this preview build after downloading from Chrome, run{' '}
-                <code className="font-mono text-[11.5px]">xattr -cr /Applications/Filo.app</code>{' '}
-                in Terminal once, then open Fi/o normally.
+                Preview builds use an ad-hoc signature until Apple Notarization is connected: if macOS
+                flags it after downloading from a browser,{' '}
+                <strong>Right-click Fi/o in Applications → Open</strong> (or run{' '}
+                <code className="font-mono text-[11.5px]">xattr -cr /Applications/Filo.app</code> once
+                in Terminal).
               </p>
 
               <h3 className="pt-2 text-[16px] font-semibold text-[#141413]">
@@ -407,6 +409,18 @@ export default function HelpPage({
               <dd className="font-mono font-semibold text-[#141413]">{active.hotkey}</dd>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <dt className="text-[#57534E]">Single-Key Reflex (configurable)</dt>
+              <dd className="font-mono font-semibold text-[#1D4ED8]">
+                {platform === 'macos' ? 'Hold Right ⌥ Speak · Tap Type' : 'Configurable in Hotkeys'}
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <dt className="text-[#57534E]">Instant Shrink / PDF / Portable</dt>
+              <dd className="font-mono font-semibold text-[#141413]">
+                {platform === 'macos' ? '⌥ 1 · ⌥ 2 · ⌥ 3' : 'Alt + 1 · Alt + 2 · Alt + 3'}
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <dt className="text-[#57534E]">Speak Your Search</dt>
               <dd className="font-mono font-semibold text-[#141413]">Hold / Tap Tab</dd>
             </div>
@@ -439,6 +453,10 @@ export default function HelpPage({
               </dd>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <dt className="text-[#57534E]">IDE &amp; Terminal @filepath</dt>
+              <dd className="font-mono font-semibold text-[#141413]">↵ in Cursor / VS Code / Terminal</dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <dt className="text-[#57534E]">Copy &amp; return to app</dt>
               <dd className="font-mono font-semibold text-[#141413]">↵ Enter</dd>
             </div>
@@ -448,11 +466,12 @@ export default function HelpPage({
             </div>
           </dl>
           <p className="pt-1 text-[12.5px] leading-[1.55] text-[#57534E]">
-            Try quick slash shortcuts right after your search (<code className="font-mono text-[#141413]">/pdf</code>,{' '}
-            <code className="font-mono text-[#141413]">/docx</code>,{' '}
-            <code className="font-mono text-[#141413]">/txt</code>,{' '}
-            <code className="font-mono text-[#141413]">/nobg</code>), or manage voice nicknames and
-            blocked private folders under <strong>Command Center → Safety &amp; Aliases</strong>.
+            When a new screenshot or download lands, Fi/o briefly shows a 3-second corner pill so
+            you can drag it immediately. Open <strong>Command Center → Safety &amp; Aliases</strong>{' '}
+            to review auto-learned shortcuts or share a metadata-only{' '}
+            <code className="font-mono text-[#141413]">.filo-aliases.json</code> pack with your
+            team—and filename search + Just-Landed are free and unlimited forever (Early Access
+            includes soft-metered 30 deep actions/week &amp; 10-grab Pro referrals).
           </p>
         </div>
 

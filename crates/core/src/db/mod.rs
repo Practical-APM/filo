@@ -80,6 +80,27 @@ CREATE TABLE IF NOT EXISTS file_usage (
     last_selected_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS learned_query_aliases (
+    query_norm TEXT NOT NULL,
+    file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    confirm_count INTEGER NOT NULL DEFAULT 1,
+    skip_count INTEGER NOT NULL DEFAULT 0,
+    last_confirmed_at INTEGER NOT NULL,
+    PRIMARY KEY(query_norm, file_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_learned_query_aliases_norm ON learned_query_aliases(query_norm);
+
+CREATE TABLE IF NOT EXISTS voice_corrections (
+    heard_norm TEXT NOT NULL,
+    target_term TEXT NOT NULL,
+    confirm_count INTEGER NOT NULL DEFAULT 1,
+    last_used_at INTEGER NOT NULL,
+    PRIMARY KEY(heard_norm, target_term)
+);
+
+CREATE INDEX IF NOT EXISTS idx_voice_corrections_heard ON voice_corrections(heard_norm);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS fts_index USING fts5(
     file_id UNINDEXED,
     entity_type UNINDEXED,
@@ -148,6 +169,49 @@ pub struct FileAliasRecord {
     pub extension: String,
     pub uri: String,
     pub created_at: i64,
+}
+
+/// Silently auto-learned association between a repeated search phrase and a user-picked file.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LearnedQueryAliasRecord {
+    pub query_norm: String,
+    pub file_id: String,
+    pub filename: String,
+    pub extension: String,
+    pub uri: String,
+    pub confirm_count: i64,
+    #[serde(default)]
+    pub skip_count: i64,
+    pub last_confirmed_at: i64,
+}
+
+/// Portable team alias entry exported without raw files or full machine paths.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamAliasEntry {
+    pub alias: String,
+    pub filename_hint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_hint: Option<String>,
+}
+
+/// Shareable team file-alias pack (`*.filo-aliases.json`), 100% metadata-only.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamAliasPack {
+    pub version: u32,
+    pub pack_name: String,
+    pub created_at: i64,
+    pub entries: Vec<TeamAliasEntry>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamAliasImportReport {
+    pub imported: usize,
+    pub unmatched: Vec<String>,
+    pub skipped_sensitive: usize,
 }
 
 /// First-line preview of an indexed text/OCR chunk.
@@ -242,6 +306,19 @@ impl Database {
         if has_ocr_col == 0 {
             let _ = conn.execute(
                 "ALTER TABLE files ADD COLUMN ocr_scanned INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
+        }
+        let has_learned_skip: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('learned_query_aliases') WHERE name = 'skip_count'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if has_learned_skip == 0 {
+            let _ = conn.execute(
+                "ALTER TABLE learned_query_aliases ADD COLUMN skip_count INTEGER NOT NULL DEFAULT 0",
                 [],
             );
         }
@@ -1129,6 +1206,400 @@ impl Database {
             .map_err(Into::into)
     }
 
+    /// Silently record `(query_norm -> file_id)` when a user picks a result from a search query.
+    pub fn record_query_selection(&self, raw_query: &str, file_id: &str) -> Result<bool> {
+        self.record_query_selection_with_skips(raw_query, file_id, &[])
+    }
+
+    /// Record chosen selection AND mildly demote higher-ranked results skipped for the same query.
+    pub fn record_query_selection_with_skips(
+        &self,
+        raw_query: &str,
+        file_id: &str,
+        skipped_top_ids: &[String],
+    ) -> Result<bool> {
+        let cleaned_tokens: Vec<String> = raw_query
+            .split_whitespace()
+            .filter(|t| !t.starts_with('/'))
+            .map(|t| t.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-'))
+            .filter(|t| !t.is_empty())
+            .map(|t| t.to_ascii_lowercase())
+            .collect();
+        let query_norm = cleaned_tokens.join(" ");
+        if query_norm.chars().count() < 3 || file_id.trim().is_empty() {
+            return Ok(false);
+        }
+        if self.get_file_by_id(file_id)?.is_none() {
+            return Ok(false);
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        self.conn.execute(
+            "INSERT INTO learned_query_aliases (query_norm, file_id, confirm_count, skip_count, last_confirmed_at)
+             VALUES (?1, ?2, 1, 0, ?3)
+             ON CONFLICT(query_norm, file_id) DO UPDATE SET
+                 confirm_count = confirm_count + 1,
+                 last_confirmed_at = excluded.last_confirmed_at",
+            params![query_norm, file_id, now],
+        )?;
+        for skipped_id in skipped_top_ids {
+            if skipped_id != file_id && !skipped_id.trim().is_empty() {
+                let _ = self.conn.execute(
+                    "UPDATE learned_query_aliases
+                     SET skip_count = skip_count + 1
+                     WHERE query_norm = ?1 AND file_id = ?2",
+                    params![query_norm, skipped_id],
+                );
+                if let Ok(Some(skipped_rec)) = self.get_file_by_id(skipped_id) {
+                    let skipped_lower = skipped_rec.filename.to_ascii_lowercase();
+                    for tok in &cleaned_tokens {
+                        if let Ok(mut corr_stmt) = self.conn.prepare(
+                            "SELECT target_term FROM voice_corrections WHERE heard_norm = ?1",
+                        ) {
+                            if let Ok(targets) =
+                                corr_stmt.query_map(params![tok], |row| row.get::<_, String>(0))
+                            {
+                                for target in targets.flatten() {
+                                    if skipped_lower.contains(&target) {
+                                        let _ = self.conn.execute(
+                                            "UPDATE voice_corrections
+                                             SET confirm_count = confirm_count - 1
+                                             WHERE heard_norm = ?1 AND target_term = ?2",
+                                            params![tok, target],
+                                        );
+                                        let _ = self.conn.execute(
+                                            "DELETE FROM voice_corrections WHERE confirm_count <= 0",
+                                            [],
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn phonetic_correction_similarity(heard: &str, target: &str) -> f64 {
+        let base = strsim::jaro_winkler(heard, target);
+        if heard.len() >= 3
+            && target.len() >= 4
+            && heard.bytes().next() == target.bytes().next()
+            && heard.len() * 2 >= target.len()
+            && heard.len() <= target.len() + 2
+        {
+            let mut h_chars = heard.chars().peekable();
+            for ch in target.chars() {
+                if h_chars.peek() == Some(&ch) {
+                    h_chars.next();
+                }
+            }
+            if h_chars.peek().is_none() {
+                return base.max(0.78);
+            }
+        }
+        base
+    }
+
+    /// Capture local `(heard_token -> target_term)` ASR correction pairs when users pick a file after a voice query.
+    pub fn record_voice_correction(
+        &self,
+        spoken_query: &str,
+        resolved_target: &str,
+    ) -> Result<usize> {
+        let is_stopword = |tok: &str| {
+            matches!(
+                tok,
+                "find"
+                    | "open"
+                    | "show"
+                    | "file"
+                    | "files"
+                    | "last"
+                    | "latest"
+                    | "that"
+                    | "this"
+                    | "with"
+                    | "from"
+                    | "into"
+                    | "make"
+                    | "pull"
+                    | "send"
+                    | "copy"
+                    | "drop"
+                    | "attach"
+                    | "edit"
+                    | "edited"
+                    | "pdf"
+                    | "doc"
+                    | "docx"
+                    | "xlsx"
+                    | "csv"
+                    | "png"
+                    | "jpg"
+                    | "txt"
+            )
+        };
+        let heard_tokens: Vec<String> = spoken_query
+            .split(|c: char| !c.is_alphanumeric())
+            .map(|t| t.to_ascii_lowercase())
+            .filter(|t| t.chars().count() >= 3 && !is_stopword(t))
+            .collect();
+        let target_tokens: Vec<String> = resolved_target
+            .split(|c: char| !c.is_alphanumeric())
+            .map(|t| t.to_ascii_lowercase())
+            .filter(|t| t.chars().count() >= 3 && !is_stopword(t))
+            .collect();
+        if heard_tokens.is_empty() || target_tokens.is_empty() {
+            return Ok(0);
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let mut saved = 0usize;
+        for heard in &heard_tokens {
+            if target_tokens.iter().any(|t| t == heard) {
+                continue;
+            }
+            if let Some((best_target, _score)) = target_tokens
+                .iter()
+                .map(|t| (t, Self::phonetic_correction_similarity(heard, t)))
+                .filter(|(_, sc)| *sc >= 0.78)
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+            {
+                self.conn.execute(
+                    "INSERT INTO voice_corrections (heard_norm, target_term, confirm_count, last_used_at)
+                     VALUES (?1, ?2, 1, ?3)
+                     ON CONFLICT(heard_norm, target_term) DO UPDATE SET
+                         confirm_count = confirm_count + 1,
+                         last_used_at = excluded.last_used_at",
+                    params![heard, best_target, now],
+                )?;
+                saved += 1;
+            }
+        }
+        Ok(saved)
+    }
+
+    /// List learned ASR phonetic corrections sorted by confirmation count.
+    pub fn list_voice_corrections(&self) -> Result<Vec<(String, String, i64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT heard_norm, target_term, confirm_count
+             FROM voice_corrections
+             ORDER BY confirm_count DESC, last_used_at DESC
+             LIMIT 48",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// Remove one learned ASR phonetic correction pair.
+    pub fn remove_voice_correction(&self, heard_norm: &str, target_term: &str) -> Result<bool> {
+        let changed = self.conn.execute(
+            "DELETE FROM voice_corrections WHERE heard_norm = ?1 AND target_term = ?2",
+            params![
+                heard_norm.trim().to_ascii_lowercase(),
+                target_term.trim().to_ascii_lowercase()
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Clear all auto-learned ASR phonetic corrections.
+    pub fn clear_voice_corrections(&self) -> Result<usize> {
+        let deleted = self.conn.execute("DELETE FROM voice_corrections", [])?;
+        Ok(deleted)
+    }
+
+    /// List silently learned query-to-file mappings for user inspection or promotion.
+    pub fn list_learned_aliases(&self) -> Result<Vec<LearnedQueryAliasRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT l.query_norm, l.file_id, f.filename, f.extension, f.uri, l.confirm_count, l.skip_count, l.last_confirmed_at
+             FROM learned_query_aliases l
+             JOIN files f ON f.id = l.file_id
+             ORDER BY (l.confirm_count - l.skip_count) DESC, l.last_confirmed_at DESC
+             LIMIT 100",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(LearnedQueryAliasRecord {
+                query_norm: row.get(0)?,
+                file_id: row.get(1)?,
+                filename: row.get(2)?,
+                extension: row.get(3)?,
+                uri: row.get(4)?,
+                confirm_count: row.get(5)?,
+                skip_count: row.get(6)?,
+                last_confirmed_at: row.get(7)?,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
+    /// Remove a silently learned query-to-file mapping.
+    pub fn remove_learned_alias(&self, query_norm: &str, file_id: &str) -> Result<bool> {
+        let affected = self.conn.execute(
+            "DELETE FROM learned_query_aliases WHERE query_norm = ?1 AND file_id = ?2",
+            params![query_norm.trim().to_ascii_lowercase(), file_id],
+        )?;
+        Ok(affected > 0)
+    }
+
+    /// Export pinned aliases + validated high-confidence learned shortcuts into a portable team pack (never exports sensitive vault paths).
+    pub fn export_team_alias_pack(
+        &self,
+        pack_name: &str,
+        custom_blocked_terms: &[String],
+    ) -> Result<TeamAliasPack> {
+        let aliases = self.list_file_aliases()?;
+        let mut entries = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for rec in aliases {
+            if crate::guardrails::is_sensitive_path(&rec.uri, &rec.filename, custom_blocked_terms) {
+                continue;
+            }
+            let key = format!(
+                "{}::{}",
+                rec.alias.to_ascii_lowercase(),
+                rec.filename.to_ascii_lowercase()
+            );
+            if !seen.insert(key) {
+                continue;
+            }
+            let folder_hint = Path::new(&rec.uri)
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .map(ToString::to_string);
+            entries.push(TeamAliasEntry {
+                alias: rec.alias,
+                filename_hint: rec.filename,
+                folder_hint,
+            });
+        }
+        if let Ok(learned) = self.list_learned_aliases() {
+            for rec in learned.into_iter().take(24) {
+                if (rec.confirm_count - rec.skip_count) < 2 {
+                    continue;
+                }
+                if crate::guardrails::is_sensitive_path(
+                    &rec.uri,
+                    &rec.filename,
+                    custom_blocked_terms,
+                ) {
+                    continue;
+                }
+                let key = format!(
+                    "{}::{}",
+                    rec.query_norm.to_ascii_lowercase(),
+                    rec.filename.to_ascii_lowercase()
+                );
+                if !seen.insert(key) {
+                    continue;
+                }
+                let folder_hint = Path::new(&rec.uri)
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .map(ToString::to_string);
+                entries.push(TeamAliasEntry {
+                    alias: rec.query_norm,
+                    filename_hint: rec.filename,
+                    folder_hint,
+                });
+            }
+        }
+        let created_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        Ok(TeamAliasPack {
+            version: 1,
+            pack_name: if pack_name.trim().is_empty() {
+                "Shared Team Alias Pack".to_string()
+            } else {
+                pack_name.trim().to_string()
+            },
+            created_at,
+            entries,
+        })
+    }
+
+    /// Import a portable team alias pack by matching indexed local files cleanly (skipping sensitive paths).
+    pub fn import_team_alias_pack(
+        &self,
+        pack: &TeamAliasPack,
+        custom_blocked_terms: &[String],
+    ) -> Result<TeamAliasImportReport> {
+        let mut imported = 0usize;
+        let mut unmatched = Vec::new();
+        let mut skipped_sensitive = 0usize;
+
+        let mut stmt = self.conn.prepare(
+            "SELECT id, uri, filename FROM files WHERE LOWER(filename) = LOWER(?1) ORDER BY modified_at DESC",
+        )?;
+
+        for entry in &pack.entries {
+            if crate::guardrails::is_sensitive_path(
+                entry.folder_hint.as_deref().unwrap_or(""),
+                &entry.filename_hint,
+                custom_blocked_terms,
+            ) {
+                skipped_sensitive += 1;
+                continue;
+            }
+            let mapped = stmt.query_map(params![entry.filename_hint], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            let mut candidates: Vec<(String, String, String)> = Vec::new();
+            for (id, uri, fname) in mapped.flatten() {
+                if !crate::guardrails::is_sensitive_path(&uri, &fname, custom_blocked_terms) {
+                    candidates.push((id, uri, fname));
+                }
+            }
+
+            let picked_id = if let Some(ref folder) = entry.folder_hint {
+                let needle = folder.to_ascii_lowercase();
+                candidates
+                    .iter()
+                    .find(|(_, uri, _)| uri.to_ascii_lowercase().contains(&needle))
+                    .or_else(|| candidates.first())
+                    .map(|(id, _, _)| id.clone())
+            } else {
+                candidates.first().map(|(id, _, _)| id.clone())
+            };
+
+            if let Some(fid) = picked_id {
+                if self.set_file_alias(&fid, &entry.alias).is_ok() {
+                    imported += 1;
+                }
+            } else {
+                unmatched.push(format!("{} -> {}", entry.alias, entry.filename_hint));
+            }
+        }
+
+        Ok(TeamAliasImportReport {
+            imported,
+            unmatched,
+            skipped_sensitive,
+        })
+    }
+
     /// Record a user selection/copy/drag event to improve frecency ranking.
     pub fn record_file_selection(&self, file_id: &str) -> Result<()> {
         let now = std::time::SystemTime::now()
@@ -1478,5 +1949,80 @@ mod tests {
 
         assert!(db.remove_file_alias(&fid, "TAX IDENTITY CARD").unwrap());
         assert!(db.list_file_aliases().unwrap().is_empty());
+    }
+
+    #[test]
+    fn learns_voice_corrections_demotes_skipped_hits_and_exports_learned_team_pack() {
+        let mut db = Database::open_in_memory().expect("open db");
+        let meta_a = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Docs/Wrong_Guess.pdf".to_string(),
+            filename: "Wrong_Guess.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 512,
+            modified_at: 1_797_000_000,
+            content_hash: None,
+            local_cache_path: None,
+        };
+        let meta_b = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Docs/Guardrails_Playbook.md".to_string(),
+            filename: "Guardrails_Playbook.md".to_string(),
+            extension: "md".to_string(),
+            size_bytes: 512,
+            modified_at: 1_797_000_100,
+            content_hash: None,
+            local_cache_path: None,
+        };
+        let fid_a = db
+            .upsert_indexed_file(&meta_a, &ParsedDocument::default())
+            .unwrap();
+        let fid_b = db
+            .upsert_indexed_file(&meta_b, &ParsedDocument::default())
+            .unwrap();
+
+        assert!(db
+            .record_query_selection("security playbook", &fid_a)
+            .unwrap());
+        for _ in 0..3 {
+            assert!(db
+                .record_query_selection_with_skips(
+                    "security playbook",
+                    &fid_b,
+                    std::slice::from_ref(&fid_a)
+                )
+                .unwrap());
+        }
+        let learned = db.list_learned_aliases().unwrap();
+        let a_row = learned.iter().find(|r| r.file_id == fid_a).unwrap();
+        assert!(a_row.skip_count >= 3);
+
+        let pack = db.export_team_alias_pack("Security Team", &[]).unwrap();
+        assert!(
+            pack.entries
+                .iter()
+                .any(|e| e.alias == "security playbook"
+                    && e.filename_hint == "Guardrails_Playbook.md")
+        );
+
+        let saved = db
+            .record_voice_correction("guardrale playbook", "Guardrails_Playbook.md")
+            .unwrap();
+        assert!(saved >= 1);
+        assert_eq!(
+            db.record_voice_correction("find last pdf", "Guardrails_Playbook.md")
+                .unwrap(),
+            0
+        );
+        let corrections = db.list_voice_corrections().unwrap();
+        assert!(corrections
+            .iter()
+            .any(|(h, t, _)| h == "guardrale" && t == "guardrails"));
+        assert!(db
+            .remove_voice_correction("guardrale", "guardrails")
+            .unwrap());
+        assert!(db.list_voice_corrections().unwrap().is_empty());
     }
 }

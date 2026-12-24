@@ -39,6 +39,17 @@ fn default_manual() -> String {
     "manual".to_string()
 }
 
+fn default_single_key_trigger() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        "right_option".to_string()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "disabled".to_string()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -98,6 +109,12 @@ pub struct AppSettings {
     pub custom_blocked_terms: Vec<String>,
     #[serde(default)]
     pub confirm_before_insert: bool,
+    #[serde(default = "default_single_key_trigger")]
+    pub single_key_trigger: String,
+    #[serde(default = "default_true")]
+    pub ambient_pill_enabled: bool,
+    #[serde(default = "default_true")]
+    pub ide_at_path_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -132,6 +149,9 @@ impl Default for AppSettings {
             sensitive_guardrail_enabled: true,
             custom_blocked_terms: Vec::new(),
             confirm_before_insert: false,
+            single_key_trigger: default_single_key_trigger(),
+            ambient_pill_enabled: true,
+            ide_at_path_enabled: true,
         }
     }
 }

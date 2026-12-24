@@ -130,7 +130,14 @@ test.describe('Fi/o Landing Page', () => {
     await expect(page.getByTestId('performance-page')).toBeVisible()
     const perfTable = page.getByTestId('performance-metrics-table')
     await expect(perfTable).toBeVisible()
-    await expect(page.getByTestId('perf-version-v0.4')).toBeVisible()
+    await expect(page.getByTestId('perf-version-v0.4.1')).toBeVisible()
+    await expect(perfTable).toContainText('98.95% words')
+    await expect(perfTable).toContainText('0.329 ms p50')
+    await expect(page.getByTestId('perf-compare-section')).toBeVisible()
+    await expect(page.getByTestId('perf-compare-section')).toContainText('+1.06% accuracy')
+    await page.getByTestId('perf-compare-from').selectOption('v0.4')
+    await expect(page.getByTestId('perf-compare-section')).toContainText('55 ms faster')
+    await page.getByTestId('perf-version-v0.4').click()
     await expect(perfTable).toContainText('0.32 ms p50')
     await expect(perfTable).toContainText('0.29 ms Docs→PDF')
     await expect(perfTable).toContainText('10.17 ms WebP')
@@ -199,6 +206,8 @@ test.describe('Fi/o Landing Page', () => {
     // Navigate to Release Notes page & verify plain-English PM entries + live interactive prototypes
     await page.getByTestId('nav-releases').click()
     await expect(page.getByTestId('releases-page')).toBeVisible()
+    await expect(page.getByTestId('release-card-v0.4.1')).toBeVisible()
+    await expect(page.getByTestId('release-demo-v0.4.1')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.4.0')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.6')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.3.2')).toBeVisible()
@@ -349,5 +358,35 @@ test.describe('Fi/o Landing Page', () => {
     }
 
     expect(errors).toEqual([])
+  })
+
+  test('referrals and licenses API endpoints validate cleanly', async ({ request }) => {
+    const refRes = await request.post(`${BASE}/api/referrals`, {
+      data: {
+        referralCode: 'FILO-EARLY26',
+        inviteeInstallId: 'pw-install-check',
+        grabsProgress: 10,
+      },
+    })
+    expect(refRes.ok()).toBeTruthy()
+    const refJson = await refRes.json()
+    expect(refJson.unlocked).toBe(true)
+    expect(refJson.bonusDays).toBe(30)
+
+    const badLicRes = await request.post(`${BASE}/api/licenses`, {
+      data: { licenseKey: 'FILO-PRO-FAKE-9999' },
+    })
+    expect(badLicRes.status()).toBe(400)
+
+    const licRes = await request.post(`${BASE}/api/licenses`, {
+      data: {
+        licenseKey:
+          'FILO-PRO-UFJPOkVBUkxZMjY6MjAyNjEyMzE.4Tl70te7GcYMzUig_k-599mGkDIhM1m4PPThFYxZB6MQ8A0BHCv0kBBSIm5cJAjovIzqhUqf-T2FIMJL2tQCAQ',
+      },
+    })
+    expect(licRes.ok()).toBeTruthy()
+    const licJson = await licRes.json()
+    expect(licJson.active).toBe(true)
+    expect(licJson.pricing.globalUsd).toBe('$12/mo')
   })
 })

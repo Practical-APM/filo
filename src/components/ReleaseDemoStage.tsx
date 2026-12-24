@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 
 export type ReleaseDemoId =
+  | 'v0.4.1'
   | 'v0.4.0'
   | 'v0.3.6'
   | 'v0.3.2'
@@ -34,6 +35,20 @@ interface ReleaseStepMeta {
 }
 
 const DEMO_STEPS: Record<ReleaseDemoId, ReleaseStepMeta[]> = {
+  'v0.4.1': [
+    {
+      label: '1. Right ⌥ & 3s Corner Pill',
+      caption: 'Tap Right Option to type, hold it to speak—or drag fresh Desktop/Downloads screenshots right off the 3-second corner pill.',
+    },
+    {
+      label: '2. Self-learning & ⌥1/⌥2/⌥3',
+      caption: 'Pick a file twice and Fi/o remembers it offline. Press ⌥1/⌥2/⌥3 to shrink, split, or convert without opening menus.',
+    },
+    {
+      label: '3. IDE @path & Free Weekly Plan',
+      caption: 'Press Enter in Cursor or Terminal to paste @filepath cleanly, share Team Alias Packs, and track your weekly preview meter.',
+    },
+  ],
   'v0.4.0': [
     {
       label: '1. Quick convert (⌘K)',
@@ -221,6 +236,7 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
 
       {/* Live Visual Stage Canvas */}
       <div className="relative min-h-[248px] bg-gradient-to-br from-[#201F1D] via-[#191816] to-[#121211] p-3.5 sm:min-h-[264px] sm:p-5">
+        {releaseId === 'v0.4.1' && <DemoV041 step={stepIdx} />}
         {releaseId === 'v0.4.0' && <DemoV040 step={stepIdx} />}
         {releaseId === 'v0.3.6' && <DemoV036 step={stepIdx} />}
         {releaseId === 'v0.3.2' && <DemoV032 step={stepIdx} />}
@@ -258,6 +274,76 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
         </div>
         <p className="mt-2 text-[12.5px] leading-[1.5] text-[#D6D1C7]">{activeMeta.caption}</p>
       </div>
+    </div>
+  )
+}
+
+function DemoV041({ step }: { step: number }) {
+  return (
+    <div className="space-y-3">
+      {step === 0 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex items-center justify-between border-b border-black/8 pb-2">
+            <span className="font-mono text-[11.5px] font-semibold">Right ⌥ Reflex · Tap or Hold</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF5F0] px-2.5 py-0.5 text-[10.5px] font-medium text-[#15803D]">
+              Just landed · Drag
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between rounded-full border border-[#D9D5CE] bg-white px-3 py-1.5 shadow-xs">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <ImageIcon className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              <span className="text-[12px] font-medium">Screenshot_2026_12_24.png</span>
+            </div>
+            <span className="rounded-full bg-[#141413] px-2.5 py-0.5 text-[10.5px] font-medium text-white">
+              Grab
+            </span>
+          </div>
+        </div>
+      )}
+
+      {step === 1 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex items-center justify-between border-b border-black/8 pb-2">
+            <span className="font-mono text-[11.5px]">“resume wait no cover letter”</span>
+            <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-medium text-[#1D4ED8]">
+              Backtracking Cleaned
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between rounded-[10px] border border-black/10 bg-white px-3 py-2">
+            <div>
+              <div className="text-[12.5px] font-semibold">Sakar_Cover_Letter_2026.pdf</div>
+              <div className="font-mono text-[10.5px] text-[#57534E]">
+                Learned #1 after 2 picks · ⌥1 Shrink · ⌥2 PDF · ⌥3 Word
+              </div>
+            </div>
+            <span className="rounded bg-[#EEF5F0] px-2 py-0.5 text-[10px] font-medium text-[#15803D]">
+              Top-1
+            </span>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex items-center justify-between border-b border-black/8 pb-2">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold">
+              <Sparkles className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              Cursor IDE Detected · ↵ @path
+            </span>
+            <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 font-mono text-[10px] font-medium text-[#1D4ED8]">
+              ⌘↵ still copies file
+            </span>
+          </div>
+          <div className="mt-2.5 rounded-[10px] border border-black/10 bg-white px-3 py-2 font-mono text-[11.5px] text-[#141413]">
+            @/Users/sakar/Filo/crates/core/src/search/mod.rs
+          </div>
+          <div className="mt-2 flex items-center justify-between text-[11px] text-[#57534E]">
+            <span>Unlimited search forever · 7/30 weekly deep preview</span>
+            <span className="font-medium text-[#15803D]">.filo-aliases.json ready</span>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -21,6 +21,41 @@ interface ReleaseEntry {
 
 const RELEASES: ReleaseEntry[] = [
   {
+    id: 'v0.4.1',
+    version: 'v0.4.1',
+    kind: 'Major Update',
+    date: 'Daily Reflexes, Learning & Team Packs',
+    headline: 'Single-key wake, a 3-second corner drop pill, self-learning search, and @filepath paste.',
+    pmStory:
+      'Speed matters only when Fi/o becomes an automatic daily habit. Version 0.4.1 lets you tap or hold Right Option on macOS, catch fresh screenshots straight off a quiet 3-second corner pill, auto-learn shortcuts from the files you actually pick twice, and paste clean @filepaths directly into Cursor or Terminal.',
+    highlights: [
+      {
+        badge: 'New',
+        title: 'Single-key wake (macOS & Windows) + clipboard screenshot corner pill',
+        detail:
+          'Tap Right Option (Mac) or Right Alt (Windows) to type, or hold it while speaking without clashing with Alt+Tab or mouse clicks. Fresh screenshots on your clipboard or Desktop/Downloads pop up in a quiet 3-second corner pill with real photo thumbnails, Shrink/PDF prep, and 1-click Grab.',
+      },
+      {
+        badge: 'New',
+        title: 'Whisper-boosted voice cleanup & automatic voice self-correction',
+        detail:
+          'Both local voice models and macOS system dictation now share high-pass noise cleanup and whisper volume leveling, and Fi/o remembers spoken corrections locally when you pick the real file after a misheard word.',
+      },
+      {
+        badge: 'New',
+        title: 'Smart per-file ⌥1/⌥2/⌥3 shortcuts & self-demoting search learning',
+        detail:
+          'Press Option+1/2/3 (or Alt+1/2/3) to see and run file-aware actions (resize/PDF/WebP for photos, shrink/split/Word for PDFs). Picking a lower result demotes stale top hits automatically, and verified shortcuts export cleanly in .filo-aliases.json Team Packs.',
+      },
+      {
+        badge: 'Faster',
+        title: 'Repo-relative @filepath auto-paste, live setup rep & cryptographic Pro keys',
+        detail:
+          'Pressing Enter inside Cursor, VS Code, or Terminal copies and auto-pastes clean git-relative @paths (⌘↵ still copies the file). Onboarding Step 2 now verifies your real Right Option key live, and offline Pro license keys verify cryptographically.',
+      },
+    ],
+  },
+  {
     id: 'v0.4.0',
     version: 'v0.4.0',
     kind: 'Major Update',
@@ -459,10 +494,10 @@ export default function ReleaseNotesPage({
         <div className="max-w-[640px]">
           <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.1em] text-[#1D4ED8]">
             <CheckCircle2 className="h-4 w-4" />
-            <span>Up next in v0.4</span>
+            <span>Up next in v0.5</span>
           </div>
           <h3 className="font-editorial mt-1.5 text-[24px] leading-[1.15] font-normal text-[#141413] sm:text-[28px]">
-            Quick file conversions &amp; signed Windows / Linux builds
+            Visual screenshot thumbnails, Windows/Linux single-key &amp; live Apple Speech AGC
           </h3>
           <p className="mt-1.5 text-[14px] leading-[1.6] text-[#57534E]">
             Want to see what we are building next or verify our speed on your own computer?

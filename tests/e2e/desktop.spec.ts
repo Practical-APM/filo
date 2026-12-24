@@ -30,6 +30,9 @@ async function installFiloBridge(page: Page) {
         sensitiveGuardrailEnabled: true,
         customBlockedTerms: [] as string[],
         confirmBeforeInsert: false,
+        singleKeyTrigger: 'right_option',
+        ambientPillEnabled: true,
+        ideAtPathEnabled: true,
         account: null as null | {
           provider: string
           name: string
@@ -54,6 +57,39 @@ async function installFiloBridge(page: Page) {
         uri: string
         createdAt: number
       }>,
+      learnedAliases: [
+        {
+          queryNorm: 'vendor contract',
+          fileId: 'file-1',
+          filename: 'document_1.pdf',
+          extension: 'pdf',
+          uri: '/Users/sakar/Filo/document_1.pdf',
+          confirmCount: 3,
+          lastConfirmedAt: 1700000600,
+        },
+      ],
+      voiceCorrections: [
+        {
+          heardNorm: 'exl',
+          targetTerm: 'excel',
+          confirmCount: 2,
+        },
+      ],
+      quota: {
+        tier: 'free',
+        softMetered: true,
+        weeklyDeepLimit: 30,
+        weeklyDeepUsed: 7,
+        weekId: 'W-20261221',
+        resetsHint: 'Resets Monday',
+        bonusProDays: 0,
+        referralCode: 'FILO-TEST88',
+        referralGrabsProgress: 10,
+        referralGrabsTarget: 10,
+        referralUnlocked: false,
+        pricingGlobalUsd: '$12/mo',
+        pricingIndiaInr: '₹320/mo',
+      },
       resizedHeights: [] as number[],
     }
 
@@ -601,6 +637,125 @@ async function installFiloBridge(page: Page) {
               notes: null,
               error: null,
             }
+          case 'get_just_landed_files':
+            return [
+              {
+                fileId: 'landed-1',
+                filename: 'Screenshot_2026_12_24.png',
+                extension: 'png',
+                uri: '/Users/sakar/Desktop/Screenshot_2026_12_24.png',
+                sourceType: 'local',
+                matchType: 'filename',
+                snippet: 'sakar/Desktop',
+                modifiedAt: 1700000900,
+                score: 1.0,
+                matchedAlias: null,
+                thumbnailDataUrl:
+                  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+              },
+            ]
+          case 'get_reflex_metrics':
+            return {
+              lastWakeUs: 4200,
+              hotkey: state.settings.hotkey,
+              voiceHotkey: state.settings.voiceHotkey,
+              voiceTrigger: state.settings.voiceTrigger,
+              singleKeyChordSafe: true,
+            }
+          case 'set_onboarding_live_test':
+            return null
+          case 'run_quick_hotkey_transform':
+            return {
+              sourcePath: '/Users/sakar/Desktop/Screenshot_2026_12_24.png',
+              stagedPath: '/tmp/filo-cache/transforms/Screenshot_2026_12_24_1280px.png',
+              filename: 'Screenshot_2026_12_24_1280px.png',
+              extension: 'png',
+              sizeBytes: 120_000,
+              actionLabel: 'Resized Image (1280px)',
+              summary: 'Quick shrink staged read-only',
+            }
+          case 'copy_ide_at_path':
+            return '@/Users/sakar/Desktop/Screenshot_2026_12_24.png'
+          case 'dismiss_ambient_pill':
+            return null
+          case 'list_learned_aliases':
+            return state.learnedAliases
+          case 'list_voice_corrections':
+            return state.voiceCorrections
+          case 'remove_voice_correction':
+            state.voiceCorrections = state.voiceCorrections.filter(
+              (v) =>
+                !(
+                  v.heardNorm === String(args?.heardNorm ?? '') &&
+                  v.targetTerm === String(args?.targetTerm ?? '')
+                ),
+            )
+            return true
+          case 'clear_voice_corrections':
+            state.voiceCorrections = []
+            return 1
+          case 'remove_learned_alias':
+            state.learnedAliases = state.learnedAliases.filter(
+              (a) => !(a.queryNorm === String(args?.queryNorm ?? '') && a.fileId === String(args?.fileId ?? '')),
+            )
+            return true
+          case 'promote_learned_alias': {
+            const qNorm = String(args?.queryNorm ?? '')
+            const fid = String(args?.fileId ?? '')
+            state.learnedAliases = state.learnedAliases.filter(
+              (a) => !(a.queryNorm === qNorm && a.fileId === fid),
+            )
+            state.aliases = [
+              {
+                id: `alias_${fid}_${qNorm}`,
+                fileId: fid,
+                alias: qNorm,
+                filename: 'document_1.pdf',
+                extension: 'pdf',
+                uri: '/Users/sakar/Filo/document_1.pdf',
+                createdAt: 1700000700,
+              },
+              ...state.aliases,
+            ]
+            return state.aliases
+          }
+          case 'export_team_alias_pack_json':
+            return JSON.stringify(
+              {
+                version: 1,
+                packName: String(args?.packName ?? 'Team Shortcuts'),
+                exportedAtUtc: '2026-12-24T10:00:00Z',
+                entries: [{ alias: 'vendor contract', filenameHint: 'document_1.pdf', folderHint: 'Filo' }],
+              },
+              null,
+              2,
+            )
+          case 'import_team_alias_pack_json':
+            return { imported: 1, unmatched: [], skippedSensitive: 0 }
+          case 'get_quota_status':
+            return state.quota
+          case 'get_impact_summary':
+            return {
+              totalGrabs: 24,
+              weeklyGrabs: 9,
+              excelSkipsEstimate: 6,
+              ocrHitsCount: 5,
+              top2RatePct: 92,
+              topApp: 'ide',
+              avgWakeMs: 9,
+              activationProgress: 10,
+              activationTarget: 10,
+              activationUnlocked: state.quota.referralUnlocked,
+            }
+          case 'activate_offline_pro_key':
+            if (!String(args?.key ?? '').includes('.')) {
+              throw new Error('Invalid unsigned Pro key')
+            }
+            state.quota = { ...state.quota, tier: 'pro' }
+            return state.quota
+          case 'claim_activation_referral':
+            state.quota = { ...state.quota, tier: 'referral_pro', referralUnlocked: true, bonusProDays: 30 }
+            return state.quota
           default:
             return null
         }
@@ -640,6 +795,11 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     const overlay = page.getByTestId('filo-overlay')
 
     await expect(row2).toBeVisible()
+    await expect(row3).toHaveCount(0)
+    await expect(page.getByTestId('overlay-toggle-more-hits')).toBeVisible()
+    await page.getByTestId('overlay-toggle-more-hits').click()
+    await expect(row3).toBeVisible()
+    await page.getByTestId('overlay-toggle-more-hits').click()
     await expect(row3).toHaveCount(0)
     await expect(strip).toBeVisible()
 
@@ -1007,5 +1167,99 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     expect(handoffStagedCall?.args?.fileIds).toEqual([
       'staged:/tmp/filo-cache/transforms/document_1_17977000.docx',
     ])
+  })
+
+  test('moat loop: Just-Landed shelf, Alt+1 transform, IDE @filepath, 3-rep rehearsal & quota', async ({
+    page,
+  }) => {
+    await installFiloBridge(page)
+
+    // 1) Overlay empty-state Just-Landed shelf + IDE @filepath copy on plain Enter
+    await page.goto(`${DESKTOP_URL}/`)
+    await page.evaluate(() => {
+      const bridge = (
+        window as unknown as {
+          __FILO_TEST_STATE__: { emit: (ev: string, payload: unknown) => void }
+        }
+      ).__FILO_TEST_STATE__
+      bridge.emit('overlay:woke', {
+        mode: 'search',
+        targetApp: 'Cursor',
+        contextLabel: 'Developer IDE',
+        isFileDialog: false,
+        accessibilityGranted: true,
+        directHandoffEnabled: true,
+      })
+    })
+    await expect(page.getByTestId('overlay-just-landed-shelf')).toBeVisible()
+    await expect(page.getByText('Screenshot_2026_12_24.png')).toBeVisible()
+    await expect(page.getByTestId('overlay-quick-actions-label')).toContainText('Resize 1280px')
+    await expect(page.getByTestId('overlay-result-row-0').locator('img')).toBeVisible()
+    await expect(page.getByTestId('overlay-context-pill')).toContainText('Cursor · ↵ @path')
+
+    await page.getByTestId('overlay-search-input').press('Enter')
+    const ideCopyCall = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __FILO_TEST_STATE__: { calls: Array<{ cmd: string; args?: Record<string, unknown> }> }
+        }
+      ).__FILO_TEST_STATE__.calls.find((c) => c.cmd === 'copy_ide_at_path'),
+    )
+    expect(ideCopyCall?.args?.fileId).toBe('landed-1')
+
+    // 1b) Alt+1 quick hotkey transform on highlighted shelf file without leaking '¡' into search box
+    await page.keyboard.press('Alt+1')
+    await expect(page.getByTestId('overlay-search-input')).toHaveValue('')
+    const quickTransformCall = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __FILO_TEST_STATE__: { calls: Array<{ cmd: string; args?: Record<string, unknown> }> }
+        }
+      ).__FILO_TEST_STATE__.calls.find((c) => c.cmd === 'run_quick_hotkey_transform'),
+    )
+    expect(quickTransformCall?.args).toEqual({ fileId: 'landed-1', preset: '1' })
+
+    // 2) Onboarding 3-rep rehearsal + real external hotkey rep event
+    await page.goto(`${DESKTOP_URL}/?view=onboarding#onboarding`)
+    await page.getByTestId('onboarding-next').click()
+    await expect(page.getByTestId('onboarding-3rep-rehearsal')).toBeVisible()
+    await page.evaluate(() => {
+      const bridge = (
+        window as unknown as {
+          __FILO_TEST_STATE__: { emit: (ev: string, payload: unknown) => void }
+        }
+      ).__FILO_TEST_STATE__
+      bridge.emit('onboarding:live-rep', { kind: 'wake', mode: 'search' })
+    })
+    await expect(page.getByTestId('onboarding-live-wake-badge')).toContainText('Real hotkey verified')
+    await page.getByTestId('onboarding-rep1-grab').click()
+    await page.getByTestId('onboarding-rep3-pin').click()
+    await expect(page.getByText('2/3 complete')).toBeVisible()
+
+    // 3) Preferences single-key trigger, chord-safety badge, learned aliases + team pack, and impact/quota cards
+    await page.goto(`${DESKTOP_URL}/?view=prefs#preferences`)
+    await expect(page.getByTestId('cc-single-key-chord-status')).toContainText('Chord-safe hook active')
+    await page.getByTestId('cc-single-key-left_option').click()
+    await expect(page.getByTestId('cc-single-key-left_option')).toHaveClass(/bg-\[#1D4ED8\]/)
+
+    await page.getByTestId('cc-tab-safety').click()
+    await expect(page.getByText('vendor contract')).toBeVisible()
+    await expect(page.getByTestId('cc-voice-corrections-card')).toContainText('exl')
+    await expect(page.getByTestId('cc-voice-corrections-card')).toContainText('excel')
+    await page.getByTestId('cc-remove-vc-exl').click()
+    await expect(page.getByTestId('cc-voice-corrections-card')).toContainText('No learned voice swaps yet')
+    await page.getByTestId('cc-export-team-pack').click()
+    await expect(page.getByTestId('cc-team-pack-notice')).toContainText('.filo-aliases.json')
+
+    await page.getByTestId('cc-tab-account').click()
+    await expect(page.getByTestId('cc-impact-summary')).toContainText('92%')
+    await expect(page.getByTestId('cc-weekly-quota')).toContainText('7/30 deep voice')
+    await page.getByTestId('cc-claim-referral').click()
+    await expect(page.getByTestId('cc-weekly-quota')).toContainText('Referral Pro (30d left)')
+    await page.getByTestId('cc-offline-pro-key').fill(
+      'FILO-PRO-UFJPOkVBUkxZMjY6MjAyNjEyMzE.4Tl70te7GcYMzUig_k-599mGkDIhM1m4PPThFYxZB6MQ8A0BHCv0kBBSIm5cJAjovIzqhUqf-T2FIMJL2tQCAQ',
+    )
+    await page.getByTestId('cc-activate-pro-key').click()
+    await expect(page.getByTestId('cc-weekly-quota')).toContainText('Pro Key Active')
   })
 })

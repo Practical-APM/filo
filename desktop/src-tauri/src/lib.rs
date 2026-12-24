@@ -6,7 +6,7 @@ mod macos_native;
 mod settings;
 mod telemetry;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ use filo_core::mcp::{
     read_mcp_audit_logs, McpHttpHandle, McpPolicy, StagedBrowserFile, StagedHandoffBatch,
 };
 use filo_core::models::{download_missing_models, models_status, ModelsStatus};
+use filo_core::parsers::ParsedDocument;
 use filo_core::search::context::context_app_profile_label;
 use filo_core::search::{
     count_hidden_sensitive_matches, search_fts_with_options, search_hybrid_with_options,
@@ -67,6 +68,9 @@ pub struct SearchRequest {
     options: SearchOptions,
 }
 
+pub type ActiveResultsMetaMap =
+    Arc<Mutex<std::collections::HashMap<String, (usize, String, String)>>>;
+
 pub struct DesktopState {
     pub settings: Mutex<AppSettings>,
     pub read_db: Mutex<Database>,
@@ -87,6 +91,12 @@ pub struct DesktopState {
     pub wake_started: Mutex<Option<Instant>>,
     pub target_context: Mutex<Option<TargetAppContext>>,
     pub reflex_stats: Mutex<LocalReflexStats>,
+    pub active_query: Mutex<String>,
+    pub active_query_is_voice: AtomicBool,
+    pub onboarding_live_test: AtomicBool,
+    pub active_results_meta: ActiveResultsMetaMap,
+    pub last_picked_file_ids: Mutex<Vec<String>>,
+    pub tray_stats_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub drag_icon_path: PathBuf,
     pub db_path: PathBuf,
     pub models_dir: PathBuf,
@@ -173,6 +183,14 @@ pub struct ReflexMetrics {
     pub hotkey: String,
     pub voice_hotkey: String,
     pub voice_trigger: String,
+    pub single_key_chord_safe: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnboardingLiveRepPayload {
+    pub kind: String,
+    pub mode: String,
 }
 
 fn ensure_drag_icon_path() -> PathBuf {
@@ -279,7 +297,7 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
         Some(ctx) => (ctx.app_name.clone(), ctx.is_file_dialog),
         None => (None, false),
     };
-    let (accessibility_granted, direct_handoff_enabled) = app
+    let (accessibility_granted, direct_handoff_enabled, onboarding_live) = app
         .try_state::<DesktopState>()
         .map(|st| {
             if let Ok(mut g) = st.target_context.lock() {
@@ -290,9 +308,13 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
                 .lock()
                 .map(|s| s.direct_handoff_enabled)
                 .unwrap_or(false);
-            (handoff::has_accessibility_permission(), direct)
+            (
+                handoff::has_accessibility_permission(),
+                direct,
+                st.onboarding_live_test.load(Ordering::Relaxed),
+            )
         })
-        .unwrap_or((handoff::has_accessibility_permission(), false));
+        .unwrap_or((handoff::has_accessibility_permission(), false, false));
 
     center_on_active_monitor(app, &window);
     let context_label = context_app_profile_label(target_app.as_deref()).map(ToString::to_string);
@@ -308,6 +330,19 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
             direct_handoff_enabled,
         },
     );
+    if onboarding_live {
+        let _ = app.emit(
+            "onboarding:live-rep",
+            OnboardingLiveRepPayload {
+                kind: if mode == "voice" {
+                    "voice".to_string()
+                } else {
+                    "wake".to_string()
+                },
+                mode: mode.to_string(),
+            },
+        );
+    }
 
     let elapsed_us = started.elapsed().as_micros() as u64;
     if let Some(state) = app.try_state::<DesktopState>() {
@@ -423,7 +458,16 @@ fn resolve_file_path(state: &DesktopState, file_id: &str) -> Option<PathBuf> {
     Some(PathBuf::from(record.local_cache_path.unwrap_or(record.uri)))
 }
 
-fn spawn_record_selection(db_path: PathBuf, file_ids: Vec<String>) {
+fn spawn_record_selection_and_learn(state: &DesktopState, file_ids: Vec<String>) {
+    if let Ok(mut picked) = state.last_picked_file_ids.lock() {
+        *picked = file_ids.clone();
+    }
+    let query_snapshot = state
+        .active_query
+        .lock()
+        .map(|q| q.trim().to_string())
+        .unwrap_or_default();
+    let was_voice = state.active_query_is_voice.load(Ordering::Relaxed);
     let real_ids: Vec<String> = file_ids
         .into_iter()
         .filter(|id| !id.is_empty() && !id.starts_with("staged:"))
@@ -431,13 +475,76 @@ fn spawn_record_selection(db_path: PathBuf, file_ids: Vec<String>) {
     if real_ids.is_empty() {
         return;
     }
+    let skipped_top_ids: Vec<String> = state
+        .active_results_meta
+        .lock()
+        .map(|meta| {
+            let min_picked_rank = real_ids
+                .iter()
+                .filter_map(|fid| meta.get(fid).map(|(idx, _, _)| *idx))
+                .min()
+                .unwrap_or(usize::MAX);
+            meta.iter()
+                .filter(|(fid, (idx, _, _))| {
+                    *idx < min_picked_rank && !real_ids.iter().any(|p| p == *fid)
+                })
+                .map(|(fid, _)| fid.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let db_path = state.db_path.clone();
     std::thread::spawn(move || {
         if let Ok(db) = Database::open(&db_path) {
             for id in real_ids {
                 let _ = db.record_file_selection(&id);
+                if !query_snapshot.is_empty() {
+                    let _ = db.record_query_selection_with_skips(
+                        &query_snapshot,
+                        &id,
+                        &skipped_top_ids,
+                    );
+                    if was_voice {
+                        if let Ok(Some(rec)) = db.get_file_by_id(&id) {
+                            let stem = rec
+                                .filename
+                                .rsplit_once('.')
+                                .map_or(rec.filename.as_str(), |(s, _)| s)
+                                .replace(['_', '-'], " ");
+                            let _ = db.record_voice_correction(&query_snapshot, &stem);
+                        }
+                    }
+                }
             }
         }
     });
+}
+
+fn record_deep_action(state: &DesktopState) {
+    let now = filo_core::entitlements::now_unix_secs();
+    if let Ok(mut stats) = state.reflex_stats.lock() {
+        filo_core::entitlements::sync_week_window(&mut stats, now);
+        stats.deep_actions_used = stats.deep_actions_used.saturating_add(1);
+        save_reflex_stats(&stats);
+    }
+}
+
+fn classify_app_bucket(app_name: Option<&str>) -> String {
+    use filo_core::search::context::AppContextCategory;
+    match filo_core::search::context::classify_target_app(app_name) {
+        Some(AppContextCategory::Developer) => "ide",
+        Some(AppContextCategory::Communication) => "chat",
+        Some(AppContextCategory::Design) => "design",
+        Some(AppContextCategory::Productivity) => "productivity",
+        None => "other",
+    }
+    .to_string()
+}
+
+fn tray_stats_label(stats: &LocalReflexStats) -> String {
+    format!(
+        "Grabs this week: {}  ·  100% Local",
+        stats.weekly_grabs_count
+    )
 }
 
 fn build_search_options(state: &DesktopState) -> SearchOptions {
@@ -475,9 +582,7 @@ fn record_drop_metric_with_action(state: &DesktopState, exit_action: &str, stage
             )
         })
         .unwrap_or((false, "auto".to_string(), "auto".to_string()));
-    if !telemetry_on {
-        return;
-    }
+
     let elapsed_ms = state
         .wake_started
         .lock()
@@ -485,11 +590,67 @@ fn record_drop_metric_with_action(state: &DesktopState, exit_action: &str, stage
         .and_then(|mut g| g.take())
         .map_or(0, |t| t.elapsed().as_millis() as u64);
     let wake_us = state.last_wake_us.load(Ordering::Relaxed);
-    if let Ok(mut stats) = state.reflex_stats.lock() {
-        stats.enabled = true;
-        stats.drop_count += 1;
+
+    let first_picked_id = state
+        .last_picked_file_ids
+        .lock()
+        .ok()
+        .and_then(|g| g.first().cloned());
+    let meta_hit = first_picked_id.as_deref().and_then(|fid| {
+        state
+            .active_results_meta
+            .lock()
+            .ok()
+            .and_then(|m| m.get(fid).cloned())
+    });
+    let target_app = state
+        .target_context
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|ctx| ctx.app_name.clone()));
+    let app_bucket = classify_app_bucket(target_app.as_deref());
+
+    let mut selected_rank = 1usize;
+    let mut had_ocr = false;
+    let mut had_sheet = false;
+    let updated_label = if let Ok(mut stats) = state.reflex_stats.lock() {
+        let now = filo_core::entitlements::now_unix_secs();
+        filo_core::entitlements::sync_week_window(&mut stats, now);
+        stats.enabled = telemetry_on;
+        let grab_n = staged_count.max(1) as u64;
+        stats.drop_count = stats.drop_count.saturating_add(grab_n);
+        stats.weekly_grabs_count = stats.weekly_grabs_count.saturating_add(grab_n);
         stats.last_search_to_drop_ms = elapsed_ms;
+        stats.total_pick_count = stats.total_pick_count.saturating_add(1);
+        if let Some((rank_idx, match_kind, ext)) = meta_hit {
+            selected_rank = rank_idx + 1;
+            if rank_idx <= 1 {
+                stats.top2_pick_count = stats.top2_pick_count.saturating_add(1);
+            }
+            if match_kind == "ocr" {
+                had_ocr = true;
+                stats.ocr_hits_count = stats.ocr_hits_count.saturating_add(1);
+            }
+            if matches!(ext.as_str(), "xlsx" | "xls" | "csv") {
+                had_sheet = true;
+                stats.excel_skips_estimate = stats.excel_skips_estimate.saturating_add(1);
+            }
+        }
+        *stats.app_pick_counts.entry(app_bucket).or_insert(0) += 1;
         save_reflex_stats(&stats);
+        Some(tray_stats_label(&stats))
+    } else {
+        None
+    };
+
+    if let (Some(lbl), Ok(guard)) = (updated_label, state.tray_stats_item.lock()) {
+        if let Some(ref item) = *guard {
+            let _ = item.set_text(lbl);
+        }
+    }
+
+    if !telemetry_on {
+        return;
     }
     telemetry::enqueue_event(
         true,
@@ -504,16 +665,28 @@ fn record_drop_metric_with_action(state: &DesktopState, exit_action: &str, stage
             voice_bucket: "na".to_string(),
             duration_bucket: telemetry::bucket_duration_ms(elapsed_ms).to_string(),
             result_bucket: telemetry::bucket_results(staged_count.max(1)).to_string(),
-            selected_rank: 1,
+            selected_rank: selected_rank.min(255) as u8,
             exit_action: exit_action.to_string(),
             staged_count,
-            had_ocr_hit: false,
-            had_cell_hit: false,
+            had_ocr_hit: had_ocr,
+            had_cell_hit: had_sheet,
             voice_outcome: "na".to_string(),
             mcp_connected_count: 0,
             mcp_calls_count: 0,
         },
     );
+}
+
+fn emit_onboarding_drop_if_testing(app: &AppHandle, state: &DesktopState, mode: &str) {
+    if state.onboarding_live_test.load(Ordering::Relaxed) {
+        let _ = app.emit(
+            "onboarding:live-rep",
+            OnboardingLiveRepPayload {
+                kind: "drop".to_string(),
+                mode: mode.to_string(),
+            },
+        );
+    }
 }
 
 fn record_drop_metric(state: &DesktopState) {
@@ -534,7 +707,11 @@ fn search_files(
     query: String,
     mode: Option<SearchMode>,
     limit: Option<usize>,
+    from_voice: Option<bool>,
 ) -> Vec<SearchResult> {
+    state
+        .active_query_is_voice
+        .store(from_voice.unwrap_or(false), Ordering::Relaxed);
     let max_results = limit.unwrap_or(6).clamp(1, 20);
     let seq = state.search_seq.fetch_add(1, Ordering::Relaxed) + 1;
     let search_mode = mode.unwrap_or_default();
@@ -555,6 +732,28 @@ fn search_files(
         search_fts_with_options(db.conn(), &effective_query, max_results, &options)
             .unwrap_or_default()
     };
+
+    if let Ok(mut aq) = state.active_query.lock() {
+        *aq = effective_query.clone();
+    }
+    if let Ok(mut meta_map) = state.active_results_meta.lock() {
+        meta_map.clear();
+        for (idx, item) in fts_hits.iter().enumerate() {
+            let mkind = if item.snippet.contains("(OCR)") {
+                "ocr".to_string()
+            } else if matches!(item.match_type, MatchType::Semantic) {
+                "semantic".to_string()
+            } else if matches!(item.match_type, MatchType::Cell) {
+                "cell".to_string()
+            } else {
+                "filename".to_string()
+            };
+            meta_map.insert(
+                item.file_id.clone(),
+                (idx, mkind, item.extension.to_ascii_lowercase()),
+            );
+        }
+    }
 
     let semantic_enabled = state
         .settings
@@ -631,6 +830,7 @@ fn set_dragging(app: AppHandle, state: State<'_, DesktopState>, dragging: bool, 
     state.is_dragging.store(dragging, Ordering::Relaxed);
     if !dragging && dismiss {
         record_drop_metric(&state);
+        emit_onboarding_drop_if_testing(&app, &state, "drag");
         if let Some(window) = app.get_webview_window("overlay") {
             macos_native::hide_overlay(&app, &window);
         }
@@ -677,6 +877,7 @@ fn start_voice_capture(
     if !voice_enabled {
         return Err("Voice dictation is disabled in Command Center → Voice & AI".to_string());
     }
+    record_deep_action(&state);
 
     let mut perms = macos_native::check_permissions(folders_ok);
     if perms.microphone_status == "not_determined" {
@@ -715,6 +916,7 @@ fn start_voice_capture(
         let err_app = app.clone();
         match macos_native::apple_speech::AppleVoiceSession::start_with_mode(
             use_auto_stop,
+            &noise_mode,
             contextual_hints,
             make_level_emitter(),
             move |partial| {
@@ -933,7 +1135,7 @@ fn start_drag_out(state: State<'_, DesktopState>, file_id: String) -> Result<Dra
     if !filo_core::platform::verify_readable(&path) {
         return Err(format!("file is no longer readable: {}", path.display()));
     }
-    spawn_record_selection(state.db_path.clone(), vec![file_id]);
+    spawn_record_selection_and_learn(&state, vec![file_id]);
     state.is_dragging.store(true, Ordering::Relaxed);
     Ok(DragPayload {
         uri: path.to_string_lossy().to_string(),
@@ -980,9 +1182,10 @@ fn copy_files_to_clipboard(
     }
     let copied_count = paths.len();
     macos_native::copy_files_to_pasteboard(&paths)?;
-    spawn_record_selection(state.db_path.clone(), file_ids);
+    spawn_record_selection_and_learn(&state, file_ids);
     let target = state.target_context.lock().ok().and_then(|g| g.clone());
     record_drop_metric_with_action(&state, "copy", copied_count);
+    emit_onboarding_drop_if_testing(&app, &state, "copy");
     if let Ok(listener_guard) = state.mcp_listener.lock() {
         if let Some(ref handle) = *listener_guard {
             let staged_browser_files: Vec<StagedBrowserFile> = paths
@@ -1121,8 +1324,9 @@ fn copy_extracted_file_text(
 
     let char_count = cleaned.chars().count();
     macos_native::copy_text_to_pasteboard(&cleaned)?;
-    spawn_record_selection(state.db_path.clone(), vec![file_id]);
+    spawn_record_selection_and_learn(&state, vec![file_id]);
     let target = state.target_context.lock().ok().and_then(|g| g.clone());
+    record_deep_action(&state);
     record_drop_metric_with_action(&state, "copy_text", 1);
     if let Some(window) = app.get_webview_window("overlay") {
         macos_native::hide_overlay(&app, &window);
@@ -1170,7 +1374,7 @@ fn handoff_files(
     }
 
     macos_native::copy_files_to_pasteboard(&paths)?;
-    spawn_record_selection(state.db_path.clone(), file_ids);
+    spawn_record_selection_and_learn(&state, file_ids);
 
     let target = state.target_context.lock().ok().and_then(|g| g.clone());
     let allow_direct = state
@@ -1215,6 +1419,7 @@ fn handoff_files(
         _ => "copy",
     };
     record_drop_metric_with_action(&state, handoff_action_name, paths.len());
+    emit_onboarding_drop_if_testing(&app, &state, handoff_action_name);
     if let Ok(listener_guard) = state.mcp_listener.lock() {
         if let Some(ref handle) = *listener_guard {
             let staged_browser_files: Vec<StagedBrowserFile> = paths
@@ -1638,6 +1843,10 @@ fn update_settings(
         state.asr.unload();
     }
 
+    if prev.single_key_trigger != next.single_key_trigger {
+        macos_native::set_single_key_trigger_mode(&next.single_key_trigger);
+    }
+
     if prev.mcp_localhost_enabled != next.mcp_localhost_enabled
         || prev.mcp_allowed_folders != next.mcp_allowed_folders
         || prev.mcp_localhost_port != next.mcp_localhost_port
@@ -1663,14 +1872,11 @@ fn update_settings(
 
     if prev.telemetry_opt_in != next.telemetry_opt_in {
         if let Ok(mut stats) = state.reflex_stats.lock() {
-            if next.telemetry_opt_in {
-                stats.enabled = true;
-                save_reflex_stats(&stats);
-            } else {
-                *stats = LocalReflexStats::default();
-                clear_reflex_stats();
-                telemetry::clear_queue();
-            }
+            stats.enabled = next.telemetry_opt_in;
+            save_reflex_stats(&stats);
+        }
+        if !next.telemetry_opt_in {
+            telemetry::clear_queue();
         }
     }
 
@@ -1976,26 +2182,20 @@ fn reflex_stats_path() -> PathBuf {
     AppSettings::app_support_dir().join("reflex_stats.json")
 }
 
-fn load_reflex_stats(enabled: bool) -> LocalReflexStats {
-    if !enabled {
-        return LocalReflexStats::default();
-    }
+fn load_reflex_stats(telemetry_enabled: bool) -> LocalReflexStats {
     if let Ok(raw) = std::fs::read_to_string(reflex_stats_path()) {
         if let Ok(mut parsed) = serde_json::from_str::<LocalReflexStats>(&raw) {
-            parsed.enabled = true;
+            parsed.enabled = telemetry_enabled;
             return parsed;
         }
     }
     LocalReflexStats {
-        enabled: true,
+        enabled: telemetry_enabled,
         ..Default::default()
     }
 }
 
 fn save_reflex_stats(stats: &LocalReflexStats) {
-    if !stats.enabled {
-        return;
-    }
     let path = reflex_stats_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -2003,10 +2203,6 @@ fn save_reflex_stats(stats: &LocalReflexStats) {
     if let Ok(body) = serde_json::to_string_pretty(stats) {
         let _ = std::fs::write(path, body);
     }
-}
-
-fn clear_reflex_stats() {
-    let _ = std::fs::remove_file(reflex_stats_path());
 }
 
 #[tauri::command]
@@ -2068,7 +2264,13 @@ fn get_reflex_metrics(state: State<'_, DesktopState>) -> ReflexMetrics {
         hotkey: settings.hotkey,
         voice_hotkey: settings.voice_hotkey,
         voice_trigger: settings.voice_trigger,
+        single_key_chord_safe: macos_native::is_single_key_hook_safe(),
     }
+}
+
+#[tauri::command]
+fn set_onboarding_live_test(state: State<'_, DesktopState>, enabled: bool) {
+    state.onboarding_live_test.store(enabled, Ordering::Relaxed);
 }
 
 #[tauri::command]
@@ -2531,7 +2733,8 @@ fn transform_and_stage_file(
     let pdfium_dir = resolve_pdfium_dir(&app);
     let out = execute_transform_to_cache(&path, &action, pdfium_dir.as_deref())
         .map_err(|e| e.to_string())?;
-    spawn_record_selection(state.db_path.clone(), vec![file_id]);
+    record_deep_action(&state);
+    spawn_record_selection_and_learn(&state, vec![file_id]);
     Ok(out)
 }
 
@@ -2555,7 +2758,8 @@ fn execute_action_hint_on_file(
     let pdfium_dir = resolve_pdfium_dir(&app);
     let out = execute_transform_to_cache(&path, &action, pdfium_dir.as_deref())
         .map_err(|e| e.to_string())?;
-    spawn_record_selection(state.db_path.clone(), vec![file_id]);
+    record_deep_action(&state);
+    spawn_record_selection_and_learn(&state, vec![file_id]);
     Ok(out)
 }
 
@@ -2574,7 +2778,8 @@ fn batch_transform_and_stage(
     let pdfium_dir = resolve_pdfium_dir(&app);
     let out = execute_batch_transform_to_cache(&paths, &action, pdfium_dir.as_deref())
         .map_err(|e| e.to_string())?;
-    spawn_record_selection(state.db_path.clone(), file_ids);
+    record_deep_action(&state);
+    spawn_record_selection_and_learn(&state, file_ids);
     Ok(out)
 }
 
@@ -2763,6 +2968,425 @@ async fn pick_alias_file(
     }))
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillLandedPayload {
+    pub file_id: String,
+    pub filename: String,
+    pub uri: String,
+    pub extension: String,
+    pub thumbnail_data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JustLandedFile {
+    #[serde(flatten)]
+    pub result: SearchResult,
+    pub thumbnail_data_url: Option<String>,
+}
+
+fn is_desktop_or_downloads_uri(uri: &str) -> bool {
+    let p = PathBuf::from(uri);
+    let in_desktop = dirs::desktop_dir().is_some_and(|d| p.starts_with(&d));
+    let in_downloads = dirs::download_dir().is_some_and(|d| p.starts_with(&d));
+    if in_desktop || in_downloads {
+        return true;
+    }
+    let lower = uri.to_ascii_lowercase();
+    lower.contains("/desktop/")
+        || lower.contains("\\desktop\\")
+        || lower.contains("/downloads/")
+        || lower.contains("\\downloads\\")
+}
+
+#[tauri::command]
+fn get_just_landed_files(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    limit: Option<usize>,
+) -> Result<Vec<JustLandedFile>, String> {
+    let cap = limit.unwrap_or(4).clamp(1, 10);
+    let pdfium_dir = resolve_pdfium_dir(&app);
+    let (guardrail_on, custom_blocked) = state
+        .settings
+        .lock()
+        .map(|s| {
+            (
+                s.sensitive_guardrail_enabled,
+                s.custom_blocked_terms.clone(),
+            )
+        })
+        .unwrap_or((true, Vec::new()));
+
+    let db = state
+        .read_db
+        .lock()
+        .map_err(|_| "db lock poisoned".to_string())?;
+    let recent = db
+        .list_recent_files(40, None, None)
+        .map_err(|e| e.to_string())?;
+
+    let mut landed = Vec::new();
+    let mut fallback = Vec::new();
+    for r in recent {
+        if r.filename.starts_with('.') {
+            continue;
+        }
+        if guardrail_on && is_sensitive_path(&r.uri, &r.filename, &custom_blocked) {
+            continue;
+        }
+        let thumbnail_data_url = filo_core::transforms::generate_micro_thumbnail_with_pdfium(
+            Path::new(&r.uri),
+            pdfium_dir.as_deref(),
+        );
+        let item = JustLandedFile {
+            result: SearchResult {
+                file_id: r.id,
+                filename: r.filename,
+                extension: r.extension,
+                snippet: short_parent_hint(&r.uri),
+                uri: r.uri.clone(),
+                source_type: r.source_type,
+                match_type: MatchType::Filename,
+                modified_at: r.modified_at,
+                score: 1.0,
+                matched_alias: None,
+            },
+            thumbnail_data_url,
+        };
+        if is_desktop_or_downloads_uri(&r.uri) {
+            landed.push(item);
+        } else if fallback.len() < cap {
+            fallback.push(item);
+        }
+        if landed.len() >= cap {
+            break;
+        }
+    }
+    if landed.is_empty() {
+        return Ok(fallback);
+    }
+    Ok(landed)
+}
+
+#[tauri::command]
+fn run_quick_hotkey_transform(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    file_id: String,
+    preset: String,
+) -> Result<TransformOutput, String> {
+    let path =
+        resolve_file_path(&state, &file_id).ok_or_else(|| format!("unknown file id: {file_id}"))?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let action = match preset.as_str() {
+        "1" | "compress" => match ext.as_str() {
+            "pdf" => TransformAction::PdfCompress,
+            "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" => {
+                TransformAction::ImageResize {
+                    max_dimension: 1280,
+                }
+            }
+            _ => TransformAction::DocToPdf,
+        },
+        "2" | "pdf" => match ext.as_str() {
+            "pdf" => TransformAction::PdfSplit {
+                page_range: "1-2".to_string(),
+            },
+            "xlsx" | "xls" | "csv" => TransformAction::SpreadsheetToPdf {
+                filter_query: String::new(),
+                max_rows: 100,
+            },
+            "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" => TransformAction::ImageToPdf,
+            _ => TransformAction::DocToPdf,
+        },
+        "3" | "portable" => match ext.as_str() {
+            "pdf" => TransformAction::PdfToDocx,
+            "png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff" => TransformAction::ImageConvert {
+                format: filo_core::transforms::ImageOutputFormat::Webp,
+                quality: 86,
+            },
+            "docx" | "doc" => TransformAction::DocToText,
+            "txt" | "md" | "markdown" => TransformAction::TextToDocx,
+            "xlsx" | "xls" | "csv" => TransformAction::SpreadsheetSlice {
+                filter_query: String::new(),
+                max_rows: 100,
+            },
+            _ => TransformAction::DocToPdf,
+        },
+        _ => return Err("unknown quick hotkey transform preset".to_string()),
+    };
+    let pdfium_dir = resolve_pdfium_dir(&app);
+    let out = execute_transform_to_cache(&path, &action, pdfium_dir.as_deref())
+        .map_err(|e| e.to_string())?;
+    record_deep_action(&state);
+    spawn_record_selection_and_learn(&state, vec![file_id]);
+    Ok(out)
+}
+
+fn format_git_aware_at_path(abs: &Path) -> String {
+    let mut cur = abs.parent();
+    for _ in 0..8 {
+        let Some(dir) = cur else {
+            break;
+        };
+        if dir.join(".git").exists() {
+            if let Ok(rel) = abs.strip_prefix(dir) {
+                let rel_slash = rel.to_string_lossy().replace('\\', "/");
+                return format!("@{rel_slash}");
+            }
+        }
+        cur = dir.parent();
+    }
+    format!("@{}", abs.to_string_lossy())
+}
+
+#[tauri::command]
+fn copy_ide_at_path(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+    file_id: String,
+) -> Result<String, String> {
+    let path =
+        resolve_file_path(&state, &file_id).ok_or_else(|| format!("unknown file id: {file_id}"))?;
+    if !filo_core::platform::verify_readable(&path) {
+        return Err(format!("file is no longer readable: {}", path.display()));
+    }
+    let abs = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let formatted = format_git_aware_at_path(&abs);
+    macos_native::copy_text_to_pasteboard(&formatted)?;
+    spawn_record_selection_and_learn(&state, vec![file_id]);
+    let target = state.target_context.lock().ok().and_then(|g| g.clone());
+    let direct_handoff_on = state
+        .settings
+        .lock()
+        .map(|s| s.direct_handoff_enabled)
+        .unwrap_or(false);
+    record_drop_metric_with_action(&state, "ide_at_path", 1);
+    if let Some(window) = app.get_webview_window("overlay") {
+        macos_native::hide_overlay(&app, &window);
+    }
+    let _ =
+        handoff::execute_post_hide_handoff(&[], target.as_ref(), "paste", direct_handoff_on, None);
+    Ok(formatted)
+}
+
+#[tauri::command]
+fn dismiss_ambient_pill(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("pill") {
+        macos_native::hide_ambient_pill(&win);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceCorrectionRecord {
+    pub heard_norm: String,
+    pub target_term: String,
+    pub confirm_count: i64,
+}
+
+#[tauri::command]
+fn list_voice_corrections(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<VoiceCorrectionRecord>, String> {
+    let db = state
+        .read_db
+        .lock()
+        .map_err(|_| "db lock poisoned".to_string())?;
+    let rows = db.list_voice_corrections().map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(heard_norm, target_term, confirm_count)| VoiceCorrectionRecord {
+                heard_norm,
+                target_term,
+                confirm_count,
+            },
+        )
+        .collect())
+}
+
+#[tauri::command]
+fn remove_voice_correction(
+    state: State<'_, DesktopState>,
+    heard_norm: String,
+    target_term: String,
+) -> Result<bool, String> {
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    db.remove_voice_correction(&heard_norm, &target_term)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_voice_corrections(state: State<'_, DesktopState>) -> Result<usize, String> {
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    db.clear_voice_corrections().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_learned_aliases(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<filo_core::db::LearnedQueryAliasRecord>, String> {
+    let db = state
+        .read_db
+        .lock()
+        .map_err(|_| "db lock poisoned".to_string())?;
+    db.list_learned_aliases().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_learned_alias(
+    state: State<'_, DesktopState>,
+    query_norm: String,
+    file_id: String,
+) -> Result<bool, String> {
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    db.remove_learned_alias(&query_norm, &file_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn promote_learned_alias(
+    state: State<'_, DesktopState>,
+    query_norm: String,
+    file_id: String,
+) -> Result<Vec<FileAliasRecord>, String> {
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    let _ = db
+        .set_file_alias(&file_id, &query_norm)
+        .map_err(|e| e.to_string())?;
+    let _ = db.remove_learned_alias(&query_norm, &file_id);
+    db.list_file_aliases().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_team_alias_pack_json(
+    state: State<'_, DesktopState>,
+    pack_name: String,
+) -> Result<String, String> {
+    let custom_blocked = state
+        .settings
+        .lock()
+        .map(|s| s.custom_blocked_terms.clone())
+        .unwrap_or_default();
+    let db = state
+        .read_db
+        .lock()
+        .map_err(|_| "db lock poisoned".to_string())?;
+    let pack = db
+        .export_team_alias_pack(&pack_name, &custom_blocked)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_string_pretty(&pack).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_team_alias_pack_json(
+    state: State<'_, DesktopState>,
+    json_text: String,
+) -> Result<filo_core::db::TeamAliasImportReport, String> {
+    let pack: filo_core::db::TeamAliasPack = serde_json::from_str(&json_text)
+        .map_err(|e| format!("Invalid .filo-aliases.json pack: {e}"))?;
+    let custom_blocked = state
+        .settings
+        .lock()
+        .map(|s| s.custom_blocked_terms.clone())
+        .unwrap_or_default();
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    db.import_team_alias_pack(&pack, &custom_blocked)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_quota_status(state: State<'_, DesktopState>) -> filo_core::entitlements::QuotaStatus {
+    let now = filo_core::entitlements::now_unix_secs();
+    if let Ok(mut stats) = state.reflex_stats.lock() {
+        let rotated = filo_core::entitlements::sync_week_window(&mut stats, now);
+        if rotated {
+            save_reflex_stats(&stats);
+        }
+        return filo_core::entitlements::compute_quota_status(&stats, now);
+    }
+    filo_core::entitlements::compute_quota_status(&LocalReflexStats::default(), now)
+}
+
+#[tauri::command]
+fn get_impact_summary(state: State<'_, DesktopState>) -> filo_core::entitlements::ImpactSummary {
+    let now = filo_core::entitlements::now_unix_secs();
+    if let Ok(mut stats) = state.reflex_stats.lock() {
+        let rotated = filo_core::entitlements::sync_week_window(&mut stats, now);
+        if rotated {
+            save_reflex_stats(&stats);
+        }
+        return filo_core::entitlements::compute_impact_summary(&stats, now);
+    }
+    filo_core::entitlements::compute_impact_summary(&LocalReflexStats::default(), now)
+}
+
+#[tauri::command]
+fn activate_offline_pro_key(
+    state: State<'_, DesktopState>,
+    key: String,
+) -> Result<filo_core::entitlements::QuotaStatus, String> {
+    if !filo_core::entitlements::verify_offline_pro_key(&key) {
+        return Err(
+            "Invalid Pro license key. Check the FILO-PRO-... key format and try again.".to_string(),
+        );
+    }
+    let now = filo_core::entitlements::now_unix_secs();
+    let mut stats = state
+        .reflex_stats
+        .lock()
+        .map_err(|_| "stats lock poisoned".to_string())?;
+    filo_core::entitlements::sync_week_window(&mut stats, now);
+    stats.offline_license_key = Some(key.trim().to_ascii_uppercase());
+    save_reflex_stats(&stats);
+    Ok(filo_core::entitlements::compute_quota_status(&stats, now))
+}
+
+#[tauri::command]
+fn claim_activation_referral(
+    state: State<'_, DesktopState>,
+    friend_code: Option<String>,
+) -> Result<filo_core::entitlements::QuotaStatus, String> {
+    let now = filo_core::entitlements::now_unix_secs();
+    let mut stats = state
+        .reflex_stats
+        .lock()
+        .map_err(|_| "stats lock poisoned".to_string())?;
+    filo_core::entitlements::sync_week_window(&mut stats, now);
+    let target = filo_core::entitlements::REFERRAL_ACTIVATION_TARGET;
+    if stats.drop_count < target {
+        let remaining = target - stats.drop_count;
+        return Err(format!(
+            "Drag or copy {remaining} more real files with Fi/o to unlock your 1-month Pro referral reward."
+        ));
+    }
+    if stats.referral_claimed {
+        return Ok(filo_core::entitlements::compute_quota_status(&stats, now));
+    }
+    stats.referral_claimed = true;
+    stats.bonus_pro_until_unix = now + 30 * 86_400;
+    let referral_code = stats.referral_code.clone();
+    let drop_count = stats.drop_count;
+    save_reflex_stats(&stats);
+    let install_id = state
+        .settings
+        .lock()
+        .ok()
+        .map(|s| s.telemetry_install_id.clone())
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| referral_code.clone());
+    telemetry::sync_referral_claim_async(referral_code, install_id, friend_code, drop_count);
+    Ok(filo_core::entitlements::compute_quota_status(&stats, now))
+}
+
 #[tauri::command]
 fn dismiss_overlay(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
     macos_native::hide_overlay(&app, &window);
@@ -2847,6 +3471,12 @@ fn apply_hotkey_change(app: &AppHandle, new_hotkey: &str) {
 }
 
 fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
+    let stats_text = app
+        .try_state::<DesktopState>()
+        .and_then(|st| st.reflex_stats.lock().ok().map(|s| tray_stats_label(&s)))
+        .unwrap_or_else(|| "Grabs this week: 0  ·  100% Local".to_string());
+    let stats_item = MenuItem::with_id(app, "stats_summary", stats_text, false, None::<&str>)?;
+    let stats_sep = PredefinedMenuItem::separator(app)?;
     let show_item = MenuItem::with_id(app, "show_overlay", "Show Fi/o", true, None::<&str>)?;
     let prefs_item = MenuItem::with_id(app, "open_prefs", "Command Center...", true, None::<&str>)?;
     let setup_item = MenuItem::with_id(app, "open_setup", "Setup Wizard...", true, None::<&str>)?;
@@ -2907,6 +3537,8 @@ fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
+            &stats_item,
+            &stats_sep,
             &show_item,
             &prefs_item,
             &setup_item,
@@ -2921,6 +3553,9 @@ fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
     )?;
 
     if let Some(state) = app.try_state::<DesktopState>() {
+        if let Ok(mut guard) = state.tray_stats_item.lock() {
+            *guard = Some(stats_item);
+        }
         if let Ok(mut guard) = state.shortcut_items.lock() {
             *guard = shortcut_menu_items;
         }
@@ -3098,7 +3733,191 @@ pub fn run() {
             };
             let pdfium_dir = resolve_pdfium_dir(app.handle());
             let status_app = app.handle().clone();
-            let indexer = IndexerHandle::start_with_options(
+            let landed_app = app.handle().clone();
+            let recent_landed_guard: Arc<Mutex<std::collections::HashMap<String, Instant>>> =
+                Arc::new(Mutex::new(std::collections::HashMap::new()));
+            let landed_cb: filo_core::indexer::LandedCallback = Arc::new(move |events| {
+                let Some(ev) = events.into_iter().rev().find(|ev| {
+                    if ev.filename.starts_with('.') {
+                        return false;
+                    }
+                    let lower_name = ev.filename.to_ascii_lowercase();
+                    if lower_name.ends_with(".tmp")
+                        || lower_name.ends_with(".crdownload")
+                        || lower_name.ends_with(".download")
+                        || lower_name.ends_with(".part")
+                    {
+                        return false;
+                    }
+                    is_desktop_or_downloads_uri(&ev.uri)
+                }) else {
+                    return;
+                };
+                if let Ok(mut seen) = recent_landed_guard.lock() {
+                    if let Some(prev) = seen.get(&ev.uri) {
+                        if prev.elapsed() < Duration::from_secs(4) {
+                            return;
+                        }
+                    }
+                    if seen.len() > 200 {
+                        seen.clear();
+                    }
+                    seen.insert(ev.uri.clone(), Instant::now());
+                }
+                let Some(st) = landed_app.try_state::<DesktopState>() else {
+                    return;
+                };
+                let (pill_on, onboarding_pending, guardrail_on, blocked_terms) = st
+                    .settings
+                    .lock()
+                    .map(|s| {
+                        (
+                            s.ambient_pill_enabled,
+                            s.needs_onboarding(),
+                            s.sensitive_guardrail_enabled,
+                            s.custom_blocked_terms.clone(),
+                        )
+                    })
+                    .unwrap_or((false, true, true, Vec::new()));
+                if !pill_on || onboarding_pending {
+                    return;
+                }
+                if landed_app
+                    .get_webview_window("overlay")
+                    .is_some_and(|ov| macos_native::is_overlay_visible(&landed_app, &ov))
+                {
+                    return;
+                }
+                if guardrail_on && is_sensitive_path(&ev.uri, &ev.filename, &blocked_terms) {
+                    return;
+                }
+                let resolved_id = st
+                    .read_db
+                    .lock()
+                    .ok()
+                    .and_then(|db| db.get_file_by_uri(&ev.uri).ok().flatten().map(|r| r.id));
+                let Some(file_id) = resolved_id else {
+                    return;
+                };
+                let pill_pdfium = resolve_pdfium_dir(&landed_app);
+                let thumbnail_data_url =
+                    filo_core::transforms::generate_micro_thumbnail_with_pdfium(
+                        Path::new(&ev.uri),
+                        pill_pdfium.as_deref(),
+                    );
+                let payload = PillLandedPayload {
+                    file_id,
+                    filename: ev.filename,
+                    uri: ev.uri,
+                    extension: ev.extension,
+                    thumbnail_data_url,
+                };
+                let _ = landed_app.emit("pill:landed", payload);
+                let show_app = landed_app.clone();
+                let _ = landed_app.run_on_main_thread(move || {
+                    if let Some(pill_win) = show_app.get_webview_window("pill") {
+                        macos_native::show_ambient_pill(&pill_win);
+                    }
+                });
+            });
+            {
+                let clip_app = app.handle().clone();
+                let clip_db_path = db_path.clone();
+                let clip_pdfium = pdfium_dir.clone();
+                let _ = std::thread::Builder::new()
+                    .name("filo-clipboard-pill".to_string())
+                    .spawn(move || {
+                        let mut last_change: isize = -1;
+                        let mut idle_ticks: u32 = 0;
+                        let _ = macos_native::read_clipboard_image_if_changed(&mut last_change);
+                        loop {
+                            let sleep_ms = if idle_ticks > 40 { 1800 } else { 750 };
+                            std::thread::sleep(Duration::from_millis(sleep_ms));
+                            let Some(st) = clip_app.try_state::<DesktopState>() else {
+                                idle_ticks = idle_ticks.saturating_add(1);
+                                continue;
+                            };
+                            let (pill_on, onboarding_pending, ocr_on) = st
+                                .settings
+                                .lock()
+                                .map(|s| {
+                                    (s.ambient_pill_enabled, s.needs_onboarding(), s.ocr_enabled)
+                                })
+                                .unwrap_or((false, true, true));
+                            if !pill_on || onboarding_pending {
+                                idle_ticks = 60;
+                                continue;
+                            }
+                            let Some(png_bytes) =
+                                macos_native::read_clipboard_image_if_changed(&mut last_change)
+                            else {
+                                idle_ticks = idle_ticks.saturating_add(1);
+                                continue;
+                            };
+                            idle_ticks = 0;
+                            if clip_app
+                                .get_webview_window("overlay")
+                                .is_some_and(|ov| macos_native::is_overlay_visible(&clip_app, &ov))
+                            {
+                                continue;
+                            }
+                            let clip_dir =
+                                PathBuf::from(filo_core::TEMP_CACHE_DIR).join("clipboard");
+                            let _ = std::fs::create_dir_all(&clip_dir);
+                            let now_secs = filo_core::entitlements::now_unix_secs();
+                            let filename = format!("screenshot-{now_secs}.png");
+                            let out_path = clip_dir.join(&filename);
+                            if std::fs::write(&out_path, &png_bytes).is_err() {
+                                continue;
+                            }
+                            let uri = out_path.to_string_lossy().to_string();
+                            let meta = FileMetadata {
+                                source_type: SourceType::Local,
+                                external_id: None,
+                                uri: uri.clone(),
+                                filename: filename.clone(),
+                                extension: "png".to_string(),
+                                size_bytes: png_bytes.len() as u64,
+                                modified_at: now_secs,
+                                content_hash: None,
+                                local_cache_path: None,
+                            };
+                            let parsed = if ocr_on {
+                                filo_core::parsers::parse_file(
+                                    &out_path,
+                                    meta.size_bytes,
+                                    clip_pdfium.as_deref(),
+                                )
+                                .unwrap_or_default()
+                            } else {
+                                ParsedDocument::default()
+                            };
+                            let Ok(mut db) = Database::open(&clip_db_path) else {
+                                continue;
+                            };
+                            let Ok(file_id) = db.upsert_indexed_file(&meta, &parsed) else {
+                                continue;
+                            };
+                            let thumbnail_data_url =
+                                filo_core::transforms::generate_micro_thumbnail_data_url(&out_path);
+                            let payload = PillLandedPayload {
+                                file_id,
+                                filename,
+                                uri,
+                                extension: "png".to_string(),
+                                thumbnail_data_url,
+                            };
+                            let _ = clip_app.emit("pill:landed", payload);
+                            let show_clip_app = clip_app.clone();
+                            let _ = clip_app.run_on_main_thread(move || {
+                                if let Some(pill_win) = show_clip_app.get_webview_window("pill") {
+                                    macos_native::show_ambient_pill(&pill_win);
+                                }
+                            });
+                        }
+                    });
+            }
+            let indexer = IndexerHandle::start_with_events(
                 db_path.clone(),
                 initial_roots,
                 pdfium_dir,
@@ -3106,6 +3925,7 @@ pub fn run() {
                 Some(Arc::new(move |st| {
                     let _ = status_app.emit("index:status", st);
                 })),
+                Some(landed_cb),
                 IndexerOptions {
                     initial_scan: start_scan_now,
                     deep_parse: initial_settings.deep_doc_reading,
@@ -3115,6 +3935,8 @@ pub fn run() {
             )
             .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
 
+            let active_results_meta: ActiveResultsMetaMap =
+                Arc::new(Mutex::new(std::collections::HashMap::new()));
             let search_seq = Arc::new(AtomicU64::new(0));
             let (search_tx, search_rx) = mpsc::channel::<SearchRequest>();
             {
@@ -3122,6 +3944,7 @@ pub fn run() {
                 let refiner_db_path = db_path.clone();
                 let refiner_embedder = Arc::clone(&embedder);
                 let refiner_seq = Arc::clone(&search_seq);
+                let refiner_meta = Arc::clone(&active_results_meta);
                 std::thread::Builder::new()
                     .name("filo-search-refiner".to_string())
                     .spawn(move || {
@@ -3160,6 +3983,24 @@ pub fn run() {
                             }
                             let hybrid_ids: Vec<String> =
                                 hybrid.iter().map(|r| r.file_id.clone()).collect();
+                            if let Ok(mut meta_map) = refiner_meta.lock() {
+                                meta_map.clear();
+                                for (idx, item) in hybrid.iter().enumerate() {
+                                    let mkind = if item.snippet.contains("(OCR)") {
+                                        "ocr".to_string()
+                                    } else if matches!(item.match_type, MatchType::Semantic) {
+                                        "semantic".to_string()
+                                    } else if matches!(item.match_type, MatchType::Cell) {
+                                        "cell".to_string()
+                                    } else {
+                                        "filename".to_string()
+                                    };
+                                    meta_map.insert(
+                                        item.file_id.clone(),
+                                        (idx, mkind, item.extension.to_ascii_lowercase()),
+                                    );
+                                }
+                            }
                             if hybrid_ids != req.fts_ids {
                                 let _ = refiner_app.emit(
                                     "search:refined",
@@ -3223,11 +4064,69 @@ pub fn run() {
                 wake_started: Mutex::new(None),
                 target_context: Mutex::new(None),
                 reflex_stats: Mutex::new(load_reflex_stats(initial_settings.telemetry_opt_in)),
+                active_query: Mutex::new(String::new()),
+                active_query_is_voice: AtomicBool::new(false),
+                onboarding_live_test: AtomicBool::new(false),
+                active_results_meta,
+                last_picked_file_ids: Mutex::new(Vec::new()),
+                tray_stats_item: Mutex::new(None),
                 drag_icon_path,
                 db_path,
                 models_dir,
                 shortcut_items: Mutex::new(Vec::new()),
             });
+
+            if let Some(pill_win) = app.get_webview_window("pill") {
+                macos_native::configure_pill_window(&pill_win);
+            }
+
+            {
+                let tap_app = app.handle().clone();
+                let hold_app = app.handle().clone();
+                let release_app = app.handle().clone();
+                macos_native::start_single_key_monitor(
+                    &initial_settings.single_key_trigger,
+                    move || {
+                        let (onboarding_pending, onboarding_live) = tap_app
+                            .try_state::<DesktopState>()
+                            .map(|st| {
+                                let pending = st
+                                    .settings
+                                    .lock()
+                                    .ok()
+                                    .is_some_and(|s| s.needs_onboarding());
+                                (pending, st.onboarding_live_test.load(Ordering::Relaxed))
+                            })
+                            .unwrap_or((false, false));
+                        if onboarding_pending && !onboarding_live {
+                            open_window_by_label(&tap_app, "onboarding");
+                        } else {
+                            wake_overlay(&tap_app, "search", true);
+                        }
+                    },
+                    move || {
+                        let (onboarding_pending, onboarding_live) = hold_app
+                            .try_state::<DesktopState>()
+                            .map(|st| {
+                                let pending = st
+                                    .settings
+                                    .lock()
+                                    .ok()
+                                    .is_some_and(|s| s.needs_onboarding());
+                                (pending, st.onboarding_live_test.load(Ordering::Relaxed))
+                            })
+                            .unwrap_or((false, false));
+                        if !onboarding_pending || onboarding_live {
+                            wake_overlay(&hold_app, "voice", false);
+                        }
+                    },
+                    move || {
+                        if is_voice_active(&release_app) {
+                            finish_active_voice(&release_app);
+                        }
+                    },
+                );
+            }
 
             if let Err(err) = app
                 .global_shortcut()
@@ -3341,6 +4240,7 @@ pub fn run() {
             get_entitlements,
             get_local_reflex_stats,
             get_reflex_metrics,
+            set_onboarding_live_test,
             get_diagnostic_packet,
             submit_feedback_direct,
             sync_telemetry_now,
@@ -3363,6 +4263,22 @@ pub fn run() {
             list_file_aliases,
             search_files_for_alias,
             pick_alias_file,
+            get_just_landed_files,
+            run_quick_hotkey_transform,
+            copy_ide_at_path,
+            dismiss_ambient_pill,
+            list_learned_aliases,
+            remove_learned_alias,
+            promote_learned_alias,
+            list_voice_corrections,
+            remove_voice_correction,
+            clear_voice_corrections,
+            export_team_alias_pack_json,
+            import_team_alias_pack_json,
+            get_quota_status,
+            get_impact_summary,
+            activate_offline_pro_key,
+            claim_activation_referral,
             dismiss_overlay,
         ])
         .build(tauri::generate_context!())

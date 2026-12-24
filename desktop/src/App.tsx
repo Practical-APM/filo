@@ -20,15 +20,40 @@ import { platformCopy } from './types/ipc'
 import type {
   AppSettings,
   BatchTransformOutput,
+  FileAliasRecord,
   FilePreviewInfo,
   HandoffOutcome,
   IndexStatus,
   OverlayWokePayload,
   ParsedCommandIntent,
+  QuotaStatus,
   SearchResult,
   TransformActionSpec,
   TransformOutput,
 } from './types/ipc'
+
+const IDE_APP_HINTS = [
+  'cursor',
+  'visual studio code',
+  'vscode',
+  'xcode',
+  'zed',
+  'windsurf',
+  'terminal',
+  'iterm',
+  'warp',
+  'ghostty',
+  'alacritty',
+]
+
+function isIdeTargetApp(app?: string | null): boolean {
+  if (!app) return false
+  const low = app.trim().toLowerCase()
+  return (
+    low === 'code' ||
+    IDE_APP_HINTS.some((hint) => low.includes(hint))
+  )
+}
 
 interface RefinedPayload {
   query: string
@@ -205,6 +230,21 @@ function formatHumanBytes(bytes?: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+function getQuickActionLabels(file: SearchResult | undefined, isMac: boolean): string {
+  const mod = isMac ? '⌥' : 'Alt+'
+  const ext = (file?.extension ?? '').toLowerCase()
+  if (ext === 'pdf') {
+    return `${mod}1 Compress · ${mod}2 Pages 1-2 · ${mod}3 To Word`
+  }
+  if (IMAGE_EXTS.has(ext)) {
+    return `${mod}1 Resize 1280px · ${mod}2 To PDF · ${mod}3 To WebP`
+  }
+  if (SHEET_EXTS.has(ext)) {
+    return `${mod}1 Clean PDF · ${mod}2 Table PDF · ${mod}3 Trim CSV`
+  }
+  return `${mod}1 Clean PDF · ${mod}2 Portable PDF · ${mod}3 To Word`
+}
+
 function CellMatchSnippet({ snippet }: { snippet: string }) {
   const parts = snippet.split(' · ')
   if (parts.length >= 3) {
@@ -236,6 +276,7 @@ export function App() {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchResult[]>([])
   const [allMatchedHits, setAllMatchedHits] = useState<SearchResult[]>([])
+  const [showMoreHits, setShowMoreHits] = useState(false)
   const [stagedFiles, setStagedFiles] = useState<SearchResult[]>([])
   const [isSearching, setIsSearching] = useState(false)
   const [selectedIndex, setSelectedIndex] = useState(0)
@@ -263,6 +304,10 @@ export function App() {
   })
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null)
   const [confirmBeforeInsert, setConfirmBeforeInsert] = useState(false)
+  const [ideAtPathEnabled, setIdeAtPathEnabled] = useState(true)
+  const [justLanded, setJustLanded] = useState<SearchResult[]>([])
+  const [pinnedSnippets, setPinnedSnippets] = useState<FileAliasRecord[]>([])
+  const [quotaStatus, setQuotaStatus] = useState<QuotaStatus | null>(null)
   const [inspectedFileId, setInspectedFileId] = useState<string | null>(null)
   const [previewInfo, setPreviewInfo] = useState<FilePreviewInfo | null>(null)
   const [transformingId, setTransformingId] = useState<string | null>(null)
@@ -292,14 +337,61 @@ export function App() {
   const inspectedFileIdRef = useRef<string | null>(null)
   const dragStartRef = useRef<{ x: number; y: number; file: SearchResult } | null>(null)
   const dragDispatchedRef = useRef(false)
+  const lastQueryWasVoiceRef = useRef(false)
+  const altDigitSuppressRef = useRef(false)
+
+  const shelfItems = useMemo<SearchResult[]>(() => {
+    const merged: SearchResult[] = []
+    const seen = new Set<string>()
+    for (const item of justLanded) {
+      if (!seen.has(item.fileId)) {
+        seen.add(item.fileId)
+        merged.push(item)
+      }
+      if (merged.length >= 2) break
+    }
+    for (const alias of pinnedSnippets) {
+      if (!seen.has(alias.fileId)) {
+        seen.add(alias.fileId)
+        merged.push({
+          fileId: alias.fileId,
+          filename: alias.filename,
+          extension: alias.extension,
+          uri: alias.uri,
+          sourceType: 'local',
+          matchType: 'filename',
+          snippet: `Pinned snippet · ${alias.uri}`,
+          modifiedAt: alias.createdAt,
+          score: 1,
+          matchedAlias: alias.alias,
+        })
+      }
+      if (merged.length >= 3) break
+    }
+    return merged
+  }, [justLanded, pinnedSnippets])
+
+  const isShelfMode =
+    query.trim().length === 0 &&
+    results.length === 0 &&
+    shelfItems.length > 0 &&
+    voiceState === 'idle' &&
+    !inspectedFileId
+
+  const activeList = useMemo(
+    () => (results.length > 0 ? results : isShelfMode ? shelfItems : []),
+    [results, isShelfMode, shelfItems],
+  )
+  const ideAtPathActive =
+    ideAtPathEnabled && isIdeTargetApp(targetContext.targetApp) && !targetContext.isFileDialog
 
   useEffect(() => {
     voiceStateRef.current = voiceState
   }, [voiceState])
 
   useEffect(() => {
-    resultsRef.current = results
-  }, [results])
+    resultsRef.current = activeList
+  }, [activeList])
 
   useEffect(() => {
     selectedIndexRef.current = selectedIndex
@@ -309,13 +401,35 @@ export function App() {
     inspectedFileIdRef.current = inspectedFileId
   }, [inspectedFileId])
 
+  const refreshShelfData = useCallback(() => {
+    void invokeIpc<SearchResult[]>('get_just_landed_files', { limit: 3 })
+      .then((rows) => {
+        if (Array.isArray(rows)) setJustLanded(rows)
+      })
+      .catch(() => {})
+    void invokeIpc<FileAliasRecord[]>('list_file_aliases')
+      .then((rows) => {
+        if (Array.isArray(rows)) setPinnedSnippets(rows)
+      })
+      .catch(() => {})
+    void invokeIpc<QuotaStatus>('get_quota_status')
+      .then((q) => {
+        if (q) setQuotaStatus(q)
+      })
+      .catch(() => {})
+  }, [])
+
   useEffect(() => {
     void invokeIpc<string>('get_drag_icon_path').then(setDragIconPath)
     void invokeIpc<IndexStatus>('get_index_status').then(setIndexStatus)
     void invokeIpc<AppSettings>('get_settings')
-      .then((s) => setConfirmBeforeInsert(Boolean(s?.confirmBeforeInsert)))
+      .then((s) => {
+        setConfirmBeforeInsert(Boolean(s?.confirmBeforeInsert))
+        setIdeAtPathEnabled(s?.ideAtPathEnabled !== false)
+      })
       .catch(() => {})
-  }, [])
+    refreshShelfData()
+  }, [refreshShelfData])
 
   const syncOverlaySize = useCallback(() => {
     const el = containerRef.current
@@ -333,6 +447,7 @@ export function App() {
   }, [
     syncOverlaySize,
     results.length,
+    shelfItems.length,
     stagedFiles.length,
     isSearching,
     query,
@@ -376,11 +491,13 @@ export function App() {
           query: q,
           mode: 'hybrid',
           limit: 12,
+          fromVoice: lastQueryWasVoiceRef.current,
         }),
         invokeIpc<ParsedCommandIntent>('parse_search_command', { query: q }).catch(() => null),
       ])
       if (latestQueryRef.current !== q) return
       setAllMatchedHits(hits)
+      setShowMoreHits(false)
       setResults(hits.slice(0, 3))
       setSelectedIndex(0)
       if (inspectedFileIdRef.current && hits[0]?.fileId !== inspectedFileIdRef.current) {
@@ -495,8 +612,12 @@ export function App() {
         directHandoffEnabled: Boolean(event.payload?.directHandoffEnabled),
       })
       void invokeIpc<AppSettings>('get_settings')
-        .then((s) => setConfirmBeforeInsert(Boolean(s?.confirmBeforeInsert)))
+        .then((s) => {
+          setConfirmBeforeInsert(Boolean(s?.confirmBeforeInsert))
+          setIdeAtPathEnabled(s?.ideAtPathEnabled !== false)
+        })
         .catch(() => {})
+      refreshShelfData()
       inputRef.current?.focus()
       if (event.payload?.mode === 'voice') {
         void startVoice(undefined, true)
@@ -519,7 +640,9 @@ export function App() {
     const unlistenRefined = listenIpc<RefinedPayload>('search:refined', (event) => {
       if (event.payload.query === latestQueryRef.current) {
         setAllMatchedHits(event.payload.results)
-        setResults(event.payload.results.slice(0, 3))
+        setResults((prev) =>
+          prev.length > 3 ? event.payload.results.slice(0, 6) : event.payload.results.slice(0, 3),
+        )
       }
     })
 
@@ -542,6 +665,7 @@ export function App() {
       setVoiceLevel(0.2)
       setVoiceNotice(null)
       if (event.payload.transcript.trim()) {
+        lastQueryWasVoiceRef.current = true
         setQuery(event.payload.transcript.trim())
       }
     })
@@ -581,7 +705,7 @@ export function App() {
       void unlistenHidden.then((fn) => fn())
       void unlistenFolderAccess.then((fn) => fn())
     }
-  }, [runSearch, startVoice])
+  }, [refreshShelfData, runSearch, startVoice])
 
   const toggleStageFile = useCallback((file: SearchResult) => {
     setStagedFiles((prev) => {
@@ -934,6 +1058,54 @@ export function App() {
     [aliasDraft],
   )
 
+  const handleIdeAtPathCopy = useCallback(async (file: SearchResult) => {
+    setCopiedId(file.fileId)
+    try {
+      const formatted = await invokeIpc<string>('copy_ide_at_path', {
+        fileId: file.fileId,
+      })
+      setHandoffNotice(`Copied ${formatted}`)
+    } catch {
+      await invokeIpc('dismiss_overlay').catch(() => {})
+    } finally {
+      setCopiedId(null)
+    }
+  }, [])
+
+  const handleQuickHotkeyTransform = useCallback(
+    async (file: SearchResult, preset: '1' | '2' | '3') => {
+      setTransformingId(`quick_${preset}`)
+      setHandoffNotice(null)
+      try {
+        const out = await invokeIpc<TransformOutput>('run_quick_hotkey_transform', {
+          fileId: file.fileId,
+          preset,
+        })
+        setTransformResult(out)
+        const stagedItem: SearchResult = {
+          fileId: `staged:${out.stagedPath}`,
+          filename: out.filename,
+          extension: out.extension,
+          uri: out.stagedPath,
+          sourceType: 'local',
+          matchType: 'filename',
+          snippet: out.summary,
+          modifiedAt: Math.floor(Date.now() / 1000),
+          score: 1.5,
+          matchedAlias: null,
+        }
+        setStagedFiles([stagedItem])
+        await copyOrHandoffStagedIds([stagedItem.fileId])
+        setHandoffNotice(`${out.actionLabel} ready`)
+      } catch (err) {
+        setHandoffNotice(`Quick action skipped: ${String(err)}`)
+      } finally {
+        setTransformingId(null)
+      }
+    },
+    [copyOrHandoffStagedIds],
+  )
+
   const handleRevealFile = useCallback(async (file: SearchResult) => {
     try {
       await invokeIpc('reveal_file_in_finder', { fileId: file.fileId })
@@ -1078,6 +1250,31 @@ export function App() {
         e.preventDefault()
         void handleCopySnippet(resultsRef.current[selectedIndexRef.current])
       } else if (
+        e.altKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        (e.code === 'Digit1' ||
+          e.code === 'Digit2' ||
+          e.code === 'Digit3' ||
+          e.key === '1' ||
+          e.key === '2' ||
+          e.key === '3')
+      ) {
+        e.preventDefault()
+        altDigitSuppressRef.current = true
+        window.requestAnimationFrame(() => {
+          altDigitSuppressRef.current = false
+        })
+        if (resultsRef.current[selectedIndexRef.current]) {
+          const preset =
+            e.code === 'Digit1' || e.key === '1'
+              ? '1'
+              : e.code === 'Digit2' || e.key === '2'
+                ? '2'
+                : '3'
+          void handleQuickHotkeyTransform(resultsRef.current[selectedIndexRef.current], preset)
+        }
+      } else if (
         e.key.toLowerCase() === 'o' &&
         (e.metaKey || e.ctrlKey) &&
         resultsRef.current[selectedIndexRef.current]
@@ -1112,6 +1309,7 @@ export function App() {
     commandIntent?.actionHint,
     handleCopySnippet,
     handleExecuteDetectedCommand,
+    handleQuickHotkeyTransform,
     handleRevealFile,
     inspectedFileId,
     launchNativeDragSync,
@@ -1152,25 +1350,52 @@ export function App() {
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      if (results.length === 0 && query.trim().length === 0) {
+      if (activeList.length === 0 && query.trim().length === 0) {
         void runSearch('')
-      } else if (results.length > 0) {
-        const nextIdx = (selectedIndex + 1) % results.length
+      } else if (activeList.length > 0) {
+        const nextIdx = (selectedIndex + 1) % activeList.length
         setSelectedIndex(nextIdx)
-        if (inspectedFileId && results[nextIdx] && results[nextIdx].fileId !== inspectedFileId) {
-          void openPreviewDrawer(results[nextIdx])
+        if (inspectedFileId && activeList[nextIdx] && activeList[nextIdx].fileId !== inspectedFileId) {
+          void openPreviewDrawer(activeList[nextIdx])
         }
       }
       return
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault()
-      if (results.length > 0) {
-        const nextIdx = (selectedIndex - 1 + results.length) % results.length
+      if (activeList.length > 0) {
+        const nextIdx = (selectedIndex - 1 + activeList.length) % activeList.length
         setSelectedIndex(nextIdx)
-        if (inspectedFileId && results[nextIdx] && results[nextIdx].fileId !== inspectedFileId) {
-          void openPreviewDrawer(results[nextIdx])
+        if (inspectedFileId && activeList[nextIdx] && activeList[nextIdx].fileId !== inspectedFileId) {
+          void openPreviewDrawer(activeList[nextIdx])
         }
+      }
+      return
+    }
+    if (
+      e.altKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      (e.code === 'Digit1' ||
+        e.code === 'Digit2' ||
+        e.code === 'Digit3' ||
+        e.key === '1' ||
+        e.key === '2' ||
+        e.key === '3')
+    ) {
+      e.preventDefault()
+      altDigitSuppressRef.current = true
+      window.requestAnimationFrame(() => {
+        altDigitSuppressRef.current = false
+      })
+      if (activeList[selectedIndex]) {
+        const preset =
+          e.code === 'Digit1' || e.key === '1'
+            ? '1'
+            : e.code === 'Digit2' || e.key === '2'
+              ? '2'
+              : '3'
+        void handleQuickHotkeyTransform(activeList[selectedIndex], preset)
       }
       return
     }
@@ -1179,9 +1404,9 @@ export function App() {
       selectAllMatched()
       return
     }
-    if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey) && results[selectedIndex]) {
+    if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey) && activeList[selectedIndex]) {
       e.preventDefault()
-      void openPreviewDrawer(results[selectedIndex], true)
+      void openPreviewDrawer(activeList[selectedIndex], true)
       return
     }
     if (
@@ -1210,16 +1435,16 @@ export function App() {
       void handleRevealFile(results[selectedIndex])
       return
     }
-    if ((e.key === '.' || e.key.toLowerCase() === 'p') && (e.metaKey || e.ctrlKey) && results[selectedIndex]) {
+    if ((e.key === '.' || e.key.toLowerCase() === 'p') && (e.metaKey || e.ctrlKey) && activeList[selectedIndex]) {
       e.preventDefault()
-      void openPreviewDrawer(results[selectedIndex])
+      void openPreviewDrawer(activeList[selectedIndex])
       return
     }
     const activeBatch =
       stagedFiles.length > 0
         ? stagedFiles
-        : results[selectedIndex]
-          ? [results[selectedIndex]]
+        : activeList[selectedIndex]
+          ? [activeList[selectedIndex]]
           : []
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && activeBatch.length > 0) {
       e.preventDefault()
@@ -1245,13 +1470,17 @@ export function App() {
       void handleDirectHandoff(activeBatch, 'dialog_inject')
       return
     }
-    if (e.key === 'Enter' && results[selectedIndex]) {
+    if (e.key === 'Enter' && activeList[selectedIndex]) {
       e.preventDefault()
-      if (confirmBeforeInsert && inspectedFileId !== results[selectedIndex].fileId && stagedFiles.length === 0) {
-        void openPreviewDrawer(results[selectedIndex])
+      if (confirmBeforeInsert && inspectedFileId !== activeList[selectedIndex].fileId && stagedFiles.length === 0) {
+        void openPreviewDrawer(activeList[selectedIndex])
         return
       }
-      void handleCopyAndDismiss(results[selectedIndex])
+      if (ideAtPathActive && stagedFiles.length === 0) {
+        void handleIdeAtPathCopy(activeList[selectedIndex])
+        return
+      }
+      void handleCopyAndDismiss(activeList[selectedIndex])
     } else if (e.key === 'Enter' && stagedFiles.length > 0) {
       e.preventDefault()
       void handleCopyStagedAndDismiss()
@@ -1293,7 +1522,14 @@ export function App() {
           data-testid="overlay-search-input"
           type="text"
           value={query}
+          onBeforeInput={(e) => {
+            const data = (e as unknown as InputEvent).data
+            if (altDigitSuppressRef.current || data === '¡' || data === '™' || data === '£') {
+              e.preventDefault()
+            }
+          }}
           onChange={(e) => {
+            lastQueryWasVoiceRef.current = false
             setQuery(e.target.value)
             if (voiceNotice) setVoiceNotice(null)
           }}
@@ -1311,7 +1547,9 @@ export function App() {
             className="hidden shrink-0 items-center gap-1 rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-medium text-[#1D4ED8] sm:inline-flex"
           >
             <Sparkles className="h-3 w-3" />
-            {targetContext.targetApp}
+            {ideAtPathActive
+              ? `${targetContext.targetApp} · ↵ @path`
+              : targetContext.targetApp}
           </span>
         )}
 
@@ -1458,13 +1696,21 @@ export function App() {
         )
       })()}
 
-      {/* Results List (capped cleanly at 3 rows with seamless multi-file check selection) */}
-      {results.length > 0 && (
+      {/* Results List or Just-Landed + Pinned Snippets Shelf */}
+      {(results.length > 0 || isShelfMode) && (
         <div
-          data-testid="overlay-results-list"
-          className="max-h-[250px] space-y-1 overflow-y-auto border-t border-[rgba(20,20,19,0.07)] p-2"
+          data-testid={isShelfMode ? 'overlay-just-landed-shelf' : 'overlay-results-list'}
+          className="max-h-[270px] space-y-1 overflow-y-auto border-t border-[rgba(20,20,19,0.07)] p-2"
         >
-          {results.slice(0, 3).map((item, idx) => {
+          {isShelfMode && (
+            <div className="flex items-center justify-between px-2 pb-0.5 text-[10.5px] font-medium text-[#8C877E]">
+              <span>Just landed &amp; pinned snippets</span>
+              <span className="font-mono" data-testid="overlay-quick-actions-label">
+                {getQuickActionLabels(activeList[selectedIndex] ?? activeList[0], pCopy.os === 'macos')}
+              </span>
+            </div>
+          )}
+          {activeList.slice(0, isShelfMode ? 3 : showMoreHits ? 6 : 3).map((item, idx) => {
             const isSelected = idx === selectedIndex
             const isStaged = stagedFiles.some((f) => f.fileId === item.fileId)
             const isDragging = draggingId === item.fileId
@@ -1521,7 +1767,18 @@ export function App() {
                     }`}
                     title="Click to select multiple files across searches"
                   >
-                    {isStaged ? <Check className="h-4 w-4" /> : <FileIcon extension={item.extension} />}
+                    {isStaged ? (
+                      <Check className="h-4 w-4" />
+                    ) : item.thumbnailDataUrl ? (
+                      <img
+                        src={item.thumbnailDataUrl}
+                        alt=""
+                        draggable={false}
+                        className="h-7 w-7 rounded-[6px] border border-[rgba(20,20,19,0.08)] object-cover"
+                      />
+                    ) : (
+                      <FileIcon extension={item.extension} />
+                    )}
                   </button>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
@@ -1611,6 +1868,8 @@ export function App() {
                               targetContext.accessibilityGranted)
                           ) {
                             void handleDirectHandoff([item])
+                          } else if (ideAtPathActive) {
+                            void handleIdeAtPathCopy(item)
                           } else {
                             void handleCopyAndDismiss(item)
                           }
@@ -1629,6 +1888,8 @@ export function App() {
                           targetContext.directHandoffEnabled &&
                           targetContext.accessibilityGranted ? (
                           '↵ Inject'
+                        ) : ideAtPathActive ? (
+                          '↵ @path'
                         ) : (
                           '↩ Copy'
                         )}
@@ -1646,6 +1907,39 @@ export function App() {
               </div>
             )
           })}
+          {!isShelfMode && results.length > 0 && !inspectedFileId && (
+            <div className="flex items-center justify-between gap-2 px-2 pt-0.5 text-[10.5px] text-[#8C877E]">
+              <span className="font-mono truncate" data-testid="overlay-quick-actions-label">
+                {getQuickActionLabels(activeList[selectedIndex] ?? activeList[0], pCopy.os === 'macos')}
+              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                {allMatchedHits.length > 3 && (
+                  <button
+                    type="button"
+                    data-testid="overlay-toggle-more-hits"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      const next = !showMoreHits
+                      setShowMoreHits(next)
+                      setResults(allMatchedHits.slice(0, next ? 6 : 3))
+                    }}
+                    className="font-medium text-[#1D4ED8] hover:underline"
+                  >
+                    {showMoreHits
+                      ? 'Show top 3'
+                      : `+${Math.min(allMatchedHits.length, 6) - 3} more`}
+                  </button>
+                )}
+                {quotaStatus && (
+                  <span>
+                    {quotaStatus.tier === 'pro' || quotaStatus.tier === 'referral_pro'
+                      ? 'Pro active'
+                      : `Free preview · ${quotaStatus.weeklyDeepUsed}/${quotaStatus.weeklyDeepLimit} deep actions this week`}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

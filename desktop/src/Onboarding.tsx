@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   Check,
+  Copy,
   Download,
   FolderCheck,
   FolderPlus,
@@ -9,6 +10,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Tag,
 } from 'lucide-react'
 import { SliderToggle } from './components/SliderToggle'
 import { invokeIpc, listenIpc } from './ipcClient'
@@ -18,6 +20,7 @@ import type {
   IndexStatus,
   ModelsStatus,
   PermissionStatus,
+  SearchResult,
   WatchedFoldersPayload,
 } from './types/ipc'
 
@@ -44,7 +47,20 @@ export function Onboarding() {
   const [voicePhase, setVoicePhase] = useState<'idle' | 'listening' | 'processing'>('idle')
   const [liveTranscript, setLiveTranscript] = useState('')
   const [voiceError, setVoiceError] = useState<string | null>(null)
+  const [rehearsalFile, setRehearsalFile] = useState<SearchResult | null>(null)
+  const [rep1Done, setRep1Done] = useState(false)
+  const [rep2Done, setRep2Done] = useState(false)
+  const [rep3Done, setRep3Done] = useState(false)
+  const [liveWakeDone, setLiveWakeDone] = useState(false)
+  const [repAliasDraft, setRepAliasDraft] = useState('latest drop')
   const micDownAtRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    void invokeIpc('set_onboarding_live_test', { enabled: step === 2 }).catch(() => {})
+    return () => {
+      void invokeIpc('set_onboarding_live_test', { enabled: false }).catch(() => {})
+    }
+  }, [step])
 
   useEffect(() => {
     const refresh = () => {
@@ -53,6 +69,11 @@ export function Onboarding() {
       void invokeIpc<IndexStatus>('get_index_status').then(setIndexStatus)
       void invokeIpc<AppSettings>('get_settings').then(setSettings)
       void invokeIpc<WatchedFoldersPayload>('get_watched_folders').then(setFolders)
+      void invokeIpc<SearchResult[]>('get_just_landed_files', { limit: 1 })
+        .then((rows) => {
+          if (Array.isArray(rows) && rows[0]) setRehearsalFile(rows[0])
+        })
+        .catch(() => {})
     }
     refresh()
     const timer = window.setInterval(() => {
@@ -84,11 +105,22 @@ export function Onboarding() {
       setVoiceError(null)
       if (e.payload.transcript.trim()) {
         setLiveTranscript(e.payload.transcript)
+        setRep2Done(true)
       }
     })
     const unlistenVoiceErr = listenIpc<{ message: string }>('voice:error', (e) => {
       setVoicePhase('idle')
       setVoiceError(e.payload.message || 'Voice capture heard only silence — try speaking closer')
+    })
+    const unlistenLiveRep = listenIpc<{ kind: string; mode: string }>('onboarding:live-rep', (e) => {
+      const kind = e.payload?.kind
+      if (kind === 'wake' || kind === 'voice') {
+        setLiveWakeDone(true)
+      }
+      if (kind === 'drop') {
+        setLiveWakeDone(true)
+        setRep1Done(true)
+      }
     })
 
     return () => {
@@ -100,6 +132,7 @@ export function Onboarding() {
       void unlistenProcessing.then((fn) => fn())
       void unlistenFinal.then((fn) => fn())
       void unlistenVoiceErr.then((fn) => fn())
+      void unlistenLiveRep.then((fn) => fn())
     }
   }, [])
 
@@ -466,11 +499,125 @@ export function Onboarding() {
                 <div className="mt-1 font-mono text-[15px] font-medium text-[#141413]">
                   {formatShortcutDisplay(settings?.hotkey ?? pCopy.defaultSearchHotkey)}
                 </div>
+                {pCopy.os === 'macos' && (
+                  <div className="mt-0.5 text-[11px] text-[#8C877E]">
+                    Or quick-tap Right ⌥ anytime
+                  </div>
+                )}
               </div>
               <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
                 <div className="text-[11.5px] text-[#8C877E]">Voice Search</div>
                 <div className="mt-1 font-mono text-[15px] font-medium text-[#1D4ED8]">
                   {formatShortcutDisplay(settings?.voiceHotkey ?? pCopy.defaultVoiceHotkey)}
+                </div>
+                {pCopy.os === 'macos' && (
+                  <div className="mt-0.5 text-[11px] text-[#8C877E]">
+                    Or hold Right ⌥ while speaking
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div
+              data-testid="onboarding-3rep-rehearsal"
+              className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] font-medium text-[#141413]">
+                  30-second live muscle-memory rehearsal
+                </span>
+                <span
+                  data-testid="onboarding-live-wake-badge"
+                  className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                    liveWakeDone
+                      ? 'bg-[#EEF5F0] text-[#15803D]'
+                      : 'bg-[#EFF6FF] text-[#1D4ED8]'
+                  }`}
+                >
+                  {liveWakeDone
+                    ? '✓ Real hotkey verified'
+                    : `Try ${pCopy.os === 'macos' ? 'Right ⌥' : pCopy.defaultSearchHotkey} live now`}
+                </span>
+                <span className="font-mono text-[11px] text-[#15803D]">
+                  {[rep1Done, rep2Done, rep3Done].filter(Boolean).length}/3 complete
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 rounded-[10px] bg-[#FAF8F5] px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+                      rep1Done ? 'bg-[#15803D] text-white' : 'bg-[#E7E3DC] text-[#57534E]'
+                    }`}
+                  >
+                    {rep1Done ? <Check className="h-3 w-3" /> : '1'}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-medium text-[#141413]">
+                      Grab your latest Desktop or Downloads file
+                    </div>
+                    <div className="truncate text-[11px] text-[#8C877E]">
+                      {rehearsalFile ? rehearsalFile.filename : 'Ready as soon as first scan finishes'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="onboarding-rep1-grab"
+                  disabled={!rehearsalFile}
+                  onClick={() => {
+                    if (!rehearsalFile) return
+                    void invokeIpc('copy_file_to_clipboard', { fileId: rehearsalFile.fileId })
+                      .then(() => setRep1Done(true))
+                      .catch(() => setRep1Done(true))
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#141413] px-3 py-1 text-[11.5px] font-medium text-white disabled:opacity-45"
+                >
+                  <Copy className="h-3 w-3" />
+                  {rep1Done ? 'Grabbed' : 'Copy Latest'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 rounded-[10px] bg-[#FAF8F5] px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+                      rep3Done ? 'bg-[#15803D] text-white' : 'bg-[#E7E3DC] text-[#57534E]'
+                    }`}
+                  >
+                    {rep3Done ? <Check className="h-3 w-3" /> : '3'}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12.5px] font-medium text-[#141413]">
+                      Pin a voice shortcut nickname
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={repAliasDraft}
+                    onChange={(e) => setRepAliasDraft(e.target.value)}
+                    className="w-28 rounded-full border border-[rgba(20,20,19,0.12)] bg-white px-2.5 py-0.5 text-[11.5px] text-[#141413] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    data-testid="onboarding-rep3-pin"
+                    disabled={!rehearsalFile || repAliasDraft.trim().length < 2}
+                    onClick={() => {
+                      if (!rehearsalFile) return
+                      void invokeIpc('set_file_alias', {
+                        fileId: rehearsalFile.fileId,
+                        alias: repAliasDraft.trim(),
+                      })
+                        .then(() => setRep3Done(true))
+                        .catch(() => {})
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#141413] disabled:opacity-45"
+                  >
+                    <Tag className="h-3 w-3 text-[#1D4ED8]" />
+                    {rep3Done ? 'Pinned' : 'Pin'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -478,7 +625,14 @@ export function Onboarding() {
             <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
-                  <div className="text-[11.5px] text-[#8C877E]">Offline Mic Check</div>
+                  <div className="flex items-center gap-2 text-[11.5px] text-[#8C877E]">
+                    <span>2 · Offline Mic Check</span>
+                    {rep2Done && (
+                      <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10px] font-medium text-[#15803D]">
+                        Rep 2 complete
+                      </span>
+                    )}
+                  </div>
                   <div
                     data-testid="onboarding-voice-transcript"
                     className="mt-0.5 truncate text-[14.5px] text-[#141413]"
@@ -565,13 +719,22 @@ export function Onboarding() {
       {/* Footer Navigation */}
       <div className="flex items-center justify-between border-t border-[rgba(20,20,19,0.08)] pt-4">
         {step === 2 ? (
-          <button
-            type="button"
-            onClick={() => setStep(1)}
-            className="text-[13px] text-[#57534E] hover:text-[#141413]"
-          >
-            Back
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="text-[13px] text-[#57534E] hover:text-[#141413]"
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              onClick={() => void invokeIpc('complete_onboarding')}
+              className="text-[12px] text-[#8C877E] hover:text-[#57534E]"
+            >
+              Skip for now
+            </button>
+          </div>
         ) : (
           <span className="text-[12px] text-[#8C877E]">Step 1 of 2</span>
         )}

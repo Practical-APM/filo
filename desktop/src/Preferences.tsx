@@ -35,7 +35,9 @@ import type {
   DeviceCodePrompt,
   DiagnosticPacket,
   FileAliasRecord,
+  ImpactSummary,
   IndexStatus,
+  LearnedQueryAliasRecord,
   LocalReflexStats,
   McpAuditEntry,
   McpBridgeInfo,
@@ -44,9 +46,13 @@ import type {
   McpTestResult,
   OAuthCapabilities,
   PermissionStatus,
+  QuotaStatus,
+  ReflexMetrics,
   SearchResult,
+  TeamAliasImportReport,
   UpdateCheckPayload,
   UserIdentity,
+  VoiceCorrectionRecord,
   WatchedFoldersPayload,
 } from './types/ipc'
 
@@ -165,6 +171,14 @@ export function Preferences() {
   const [savingAlias, setSavingAlias] = useState(false)
   const [editingAliasId, setEditingAliasId] = useState<string | null>(null)
   const [editingAliasDraft, setEditingAliasDraft] = useState('')
+  const [learnedAliases, setLearnedAliases] = useState<LearnedQueryAliasRecord[]>([])
+  const [voiceCorrections, setVoiceCorrections] = useState<VoiceCorrectionRecord[]>([])
+  const [reflexMetrics, setReflexMetrics] = useState<ReflexMetrics | null>(null)
+  const [teamPackNotice, setTeamPackNotice] = useState<string | null>(null)
+  const [quotaStatus, setQuotaStatus] = useState<QuotaStatus | null>(null)
+  const [impactSummary, setImpactSummary] = useState<ImpactSummary | null>(null)
+  const [proKeyDraft, setProKeyDraft] = useState('')
+  const [licenseNotice, setLicenseNotice] = useState<string | null>(null)
   const [blockedTermDraft, setBlockedTermDraft] = useState('')
   const pCopy = platformCopy()
 
@@ -277,6 +291,9 @@ export function Preferences() {
       void invokeIpc<LocalReflexStats>('get_local_reflex_stats')
         .then(setReflexStats)
         .catch(() => {})
+      void invokeIpc<ReflexMetrics>('get_reflex_metrics')
+        .then(setReflexMetrics)
+        .catch(() => {})
       void invokeIpc<DiagnosticPacket>('get_diagnostic_packet')
         .then(setDiagnosticPacket)
         .catch(() => {})
@@ -284,6 +301,22 @@ export function Preferences() {
         .then((rows) => {
           if (Array.isArray(rows)) setFileAliases(rows)
         })
+        .catch(() => {})
+      void invokeIpc<LearnedQueryAliasRecord[]>('list_learned_aliases')
+        .then((rows) => {
+          if (Array.isArray(rows)) setLearnedAliases(rows)
+        })
+        .catch(() => {})
+      void invokeIpc<VoiceCorrectionRecord[]>('list_voice_corrections')
+        .then((rows) => {
+          if (Array.isArray(rows)) setVoiceCorrections(rows)
+        })
+        .catch(() => {})
+      void invokeIpc<QuotaStatus>('get_quota_status')
+        .then(setQuotaStatus)
+        .catch(() => {})
+      void invokeIpc<ImpactSummary>('get_impact_summary')
+        .then(setImpactSummary)
         .catch(() => {})
     }
     load()
@@ -657,6 +690,95 @@ export function Preferences() {
                   accent="terracotta"
                   checked={settings.voiceAutoStop}
                   onChange={(voiceAutoStop) => void saveSettings({ voiceAutoStop })}
+                />
+              </div>
+
+              <div className="px-4 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                      <span>Single-Key Reflex Trigger</span>
+                      {reflexMetrics && (settings.singleKeyTrigger ?? (pCopy.os === 'macos' ? 'right_option' : 'disabled')) !== 'disabled' && (
+                        reflexMetrics.singleKeyChordSafe !== false ? (
+                          <span
+                            data-testid="cc-single-key-chord-status"
+                            className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]"
+                          >
+                            Chord-safe hook active
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid="cc-single-key-chord-status"
+                            onClick={() => void invokeIpc('open_privacy_settings', { pane: 'accessibility' })}
+                            className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10.5px] font-medium text-[#B45309] hover:underline"
+                          >
+                            Grant Accessibility for chord safety
+                          </button>
+                        )
+                      )}
+                    </div>
+                    <div className="text-[12px] text-[#8C877E]">
+                      Hold one modifier key to speak, or tap quickly for text search — keeps ⌥+Space working too.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5" data-testid="cc-single-key-picker">
+                    {[
+                      { id: 'right_option', label: pCopy.os === 'macos' ? 'Right ⌥' : 'Right Alt' },
+                      { id: 'left_option', label: pCopy.os === 'macos' ? 'Left ⌥' : 'Left Alt' },
+                      { id: 'right_command', label: pCopy.os === 'macos' ? 'Right ⌘' : 'Right Win' },
+                      { id: 'disabled', label: 'Off' },
+                    ].map((opt) => {
+                      const active = (settings.singleKeyTrigger ?? (pCopy.os === 'macos' ? 'right_option' : 'disabled')) === opt.id
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`cc-single-key-${opt.id}`}
+                          onClick={() => void saveSettings({ singleKeyTrigger: opt.id })}
+                          className={`rounded-full px-3 py-1 text-[11.5px] font-medium transition ${
+                            active
+                              ? 'bg-[#1D4ED8] text-white'
+                              : 'border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] text-[#57534E] hover:text-[#141413]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div>
+                  <div className="text-[13.5px] font-medium">3-Second Edge Pill for New Drops</div>
+                  <div className="text-[12px] text-[#8C877E]">
+                    Shows a quiet corner pill when a screenshot or file lands on Desktop or Downloads
+                  </div>
+                </div>
+                <SliderToggle
+                  testId="prefs-toggle-ambient-pill"
+                  ariaLabel="3-Second Edge Pill for New Drops"
+                  accent="green"
+                  checked={settings.ambientPillEnabled !== false}
+                  onChange={(ambientPillEnabled) => void saveSettings({ ambientPillEnabled })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div>
+                  <div className="text-[13.5px] font-medium">Developer @filepath Paste Mode</div>
+                  <div className="text-[12px] text-[#8C877E]">
+                    Pressing Enter in Cursor, VS Code, Windsurf, Zed, or Terminal copies @filepath ({pCopy.pasteShortcut} still copies the file)
+                  </div>
+                </div>
+                <SliderToggle
+                  testId="prefs-toggle-ide-at-path"
+                  ariaLabel="Developer at-filepath Paste Mode"
+                  accent="green"
+                  checked={settings.ideAtPathEnabled !== false}
+                  onChange={(ideAtPathEnabled) => void saveSettings({ ideAtPathEnabled })}
                 />
               </div>
 
@@ -1418,6 +1540,229 @@ export function Preferences() {
                 </div>
               )}
             </div>
+
+            {/* Silently Learned Aliases & Team Pack Export/Import */}
+            <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[14px] font-medium text-[#141413]">
+                    Silently Learned Nicknames &amp; Team Pack
+                  </div>
+                  <div className="text-[12px] text-[#8C877E]">
+                    When you search and pick the same file twice, Fi/o remembers it locally. Share a
+                    portable <span className="font-mono">.filo-aliases.json</span> map with zero raw files.
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="cc-export-team-pack"
+                    onClick={() => {
+                      void invokeIpc<string>('export_team_alias_pack_json', {
+                        packName: 'Team Shortcuts',
+                      })
+                        .then((json) => {
+                          void navigator.clipboard?.writeText(json).catch(() => {})
+                          const blob = new Blob([json], { type: 'application/json' })
+                          const url = URL.createObjectURL(blob)
+                          const a = document.createElement('a')
+                          a.href = url
+                          a.download = 'filo-team.filo-aliases.json'
+                          a.click()
+                          URL.revokeObjectURL(url)
+                          setTeamPackNotice('Exported & copied .filo-aliases.json pack (metadata-only)')
+                        })
+                        .catch((err) => setTeamPackNotice(String(err)))
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3 py-1 text-[11.5px] font-medium text-[#141413] hover:bg-[#FAF8F5]"
+                  >
+                    <Download className="h-3 w-3" /> Export &amp; Copy Pack
+                  </button>
+                  <label className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#141413] px-3 py-1 text-[11.5px] font-medium text-white hover:bg-[#1D4ED8]">
+                    <ArrowDownToLine className="h-3 w-3" /> Import Pack
+                    <input
+                      type="file"
+                      accept=".json,.filo-aliases.json"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0]
+                        if (!file) return
+                        void file.text().then((jsonText) =>
+                          invokeIpc<TeamAliasImportReport>('import_team_alias_pack_json', {
+                            jsonText,
+                          })
+                            .then((rep) => {
+                              setTeamPackNotice(
+                                `Imported ${rep.imported} team aliases (${rep.unmatched.length} files not on this machine, ${rep.skippedSensitive} sensitive skipped).`,
+                              )
+                              return invokeIpc<FileAliasRecord[]>('list_file_aliases').then(setFileAliases)
+                            })
+                            .catch((err) => setTeamPackNotice(String(err))),
+                        )
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {teamPackNotice && (
+                <div
+                  data-testid="cc-team-pack-notice"
+                  className="rounded-[8px] bg-[#EFF6FF] px-3 py-1.5 text-[11.5px] text-[#1D4ED8]"
+                >
+                  {teamPackNotice}
+                </div>
+              )}
+
+              {learnedAliases.length === 0 ? (
+                <div className="rounded-[10px] bg-[#FAF8F5] px-3 py-2 text-[12px] text-[#8C877E]">
+                  No auto-learned shortcuts yet — search a phrase and pick the same file twice to train it.
+                </div>
+              ) : (
+                <div className="divide-y divide-[rgba(20,20,19,0.06)] rounded-[10px] border border-[rgba(20,20,19,0.06)]">
+                  {learnedAliases.slice(0, 8).map((row) => (
+                    <div
+                      key={`${row.queryNorm}:${row.fileId}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]"
+                    >
+                      <div className="min-w-0">
+                        <span className="rounded-full bg-[#F2EFE9] px-2 py-0.5 font-mono text-[11px] text-[#141413]">
+                          {row.queryNorm}
+                        </span>{' '}
+                        <span className="font-medium text-[#141413]">{row.filename}</span>{' '}
+                        <span className="text-[11px] text-[#8C877E]">
+                          · {row.confirmCount} picks
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void invokeIpc<FileAliasRecord[]>('promote_learned_alias', {
+                              queryNorm: row.queryNorm,
+                              fileId: row.fileId,
+                            }).then((aliases) => {
+                              setFileAliases(aliases)
+                              setLearnedAliases((prev) =>
+                                prev.filter(
+                                  (x) =>
+                                    !(x.queryNorm === row.queryNorm && x.fileId === row.fileId),
+                                ),
+                              )
+                            })
+                          }
+                          className="rounded-full border border-[rgba(20,20,19,0.12)] px-2.5 py-0.5 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF]"
+                        >
+                          Promote
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void invokeIpc<boolean>('remove_learned_alias', {
+                              queryNorm: row.queryNorm,
+                              fileId: row.fileId,
+                            }).then(() =>
+                              setLearnedAliases((prev) =>
+                                prev.filter(
+                                  (x) =>
+                                    !(x.queryNorm === row.queryNorm && x.fileId === row.fileId),
+                                ),
+                              ),
+                            )
+                          }
+                          className="rounded p-1 text-[#8C877E] hover:text-[#141413]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Learned Voice Corrections */}
+            <div
+              data-testid="cc-voice-corrections-card"
+              className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[14px] font-medium text-[#141413]">
+                    Auto-Learned Voice Word Fixes
+                  </div>
+                  <div className="text-[12px] text-[#8C877E]">
+                    Activates only after a misheard word resolves cleanly twice. Remove or reset any swap anytime.
+                  </div>
+                </div>
+                {voiceCorrections.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="cc-clear-voice-corrections"
+                    onClick={() =>
+                      void invokeIpc<number>('clear_voice_corrections')
+                        .then(() => setVoiceCorrections([]))
+                        .catch(() => {})
+                    }
+                    className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3 py-1 text-[11.5px] font-medium text-[#57534E] hover:text-[#141413]"
+                  >
+                    Reset all
+                  </button>
+                )}
+              </div>
+              {voiceCorrections.length === 0 ? (
+                <div className="rounded-[10px] bg-[#FAF8F5] px-3 py-2 text-[12px] text-[#8C877E]">
+                  No learned voice swaps yet — requires 2 separate voice confirmations before applying.
+                </div>
+              ) : (
+                <div className="divide-y divide-[rgba(20,20,19,0.06)] rounded-[10px] border border-[rgba(20,20,19,0.06)]">
+                  {voiceCorrections.slice(0, 10).map((row) => (
+                    <div
+                      key={`${row.heardNorm}:${row.targetTerm}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]"
+                    >
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span className="rounded-full bg-[#FEF2F2] px-2 py-0.5 font-mono text-[11px] text-[#B91C1C]">
+                          {row.heardNorm}
+                        </span>
+                        <span className="text-[#8C877E]">→</span>
+                        <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 font-mono text-[11px] text-[#15803D]">
+                          {row.targetTerm}
+                        </span>
+                        <span className="text-[11px] text-[#8C877E]">
+                          · {row.confirmCount} confirm{row.confirmCount === 1 ? '' : 's'}
+                          {row.confirmCount < 2 ? ' (pending 2nd pick)' : ' (active)'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`cc-remove-vc-${row.heardNorm}`}
+                        title="Remove learned voice fix"
+                        onClick={() =>
+                          void invokeIpc<boolean>('remove_voice_correction', {
+                            heardNorm: row.heardNorm,
+                            targetTerm: row.targetTerm,
+                          }).then(() =>
+                            setVoiceCorrections((prev) =>
+                              prev.filter(
+                                (x) =>
+                                  !(
+                                    x.heardNorm === row.heardNorm &&
+                                    x.targetTerm === row.targetTerm
+                                  ),
+                              ),
+                            ),
+                          )
+                        }
+                        className="rounded p-1 text-[#8C877E] hover:text-[#141413]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </section>
         )}
 
@@ -1877,6 +2222,166 @@ export function Preferences() {
                 </form>
 
                 {authNotice && <p className="text-[12px] text-[#1D4ED8]">{authNotice}</p>}
+              </div>
+            )}
+
+            {/* Calm Local Impact & Soft-Metered Weekly Plan */}
+            {(impactSummary || quotaStatus) && (
+              <div className="space-y-4">
+                {impactSummary && (
+                  <div
+                    data-testid="cc-impact-summary"
+                    className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-[14px] font-medium text-[#141413]">
+                          Your Local Impact (100% On-Device)
+                        </div>
+                        <div className="text-[11.5px] text-[#8C877E]">
+                          Always visible to you — calculated strictly from local usage on this device.
+                        </div>
+                      </div>
+                      <span className="rounded-full bg-[#EEF5F0] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#15803D]">
+                        {impactSummary.weeklyGrabs} grabs this week
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2.5 rounded-[10px] bg-[#FAF8F5] p-3 text-[12px]">
+                      <div>
+                        <div className="text-[#8C877E]">Total Grabs</div>
+                        <div className="mt-0.5 font-mono font-semibold text-[#141413]">
+                          {impactSummary.totalGrabs}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[#8C877E]">Top-2 Accuracy</div>
+                        <div className="mt-0.5 font-mono font-semibold text-[#15803D]">
+                          {impactSummary.top2RatePct}%
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[#8C877E]">OCR Finds</div>
+                        <div className="mt-0.5 font-mono font-semibold text-[#1D4ED8]">
+                          {impactSummary.ocrHitsCount}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[#8C877E]">Sheet Opens Saved</div>
+                        <div className="mt-0.5 font-mono font-semibold text-[#141413]">
+                          {impactSummary.excelSkipsEstimate}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {quotaStatus && (
+                  <div
+                    data-testid="cc-weekly-quota"
+                    className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 text-[14px] font-medium text-[#141413]">
+                          <span>Weekly Deep Allowance</span>
+                          <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+                            {quotaStatus.tier === 'pro'
+                              ? 'Pro Key Active'
+                              : quotaStatus.tier === 'referral_pro'
+                                ? `Referral Pro (${quotaStatus.bonusProDays}d left)`
+                                : 'Early Access Preview'}
+                          </span>
+                        </div>
+                        <div className="text-[11.5px] text-[#8C877E]">
+                          Filename search &amp; Just-Landed are unlimited forever. {quotaStatus.weeklyDeepUsed}/
+                          {quotaStatus.weeklyDeepLimit} deep voice, OCR &amp; convert actions ({quotaStatus.resetsHint}).
+                        </div>
+                      </div>
+                      <span className="font-mono text-[11.5px] text-[#57534E]">
+                        Pro: {quotaStatus.pricingGlobalUsd} · {quotaStatus.pricingIndiaInr}
+                      </span>
+                    </div>
+
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#EFECE5]">
+                      <div
+                        className="h-full rounded-full bg-[#1D4ED8] transition-all"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              (quotaStatus.weeklyDeepUsed / Math.max(1, quotaStatus.weeklyDeepLimit)) *
+                                100,
+                            ),
+                          )}%`,
+                        }}
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[#FAF8F5] px-3 py-2 text-[12px]">
+                      <div>
+                        <span className="font-medium text-[#141413]">
+                          Referral Code {quotaStatus.referralCode}
+                        </span>{' '}
+                        <span className="text-[#8C877E]">
+                          · {quotaStatus.referralGrabsProgress}/{quotaStatus.referralGrabsTarget} real grabs to unlock 30 days Pro
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="cc-claim-referral"
+                        disabled={
+                          quotaStatus.referralUnlocked ||
+                          quotaStatus.referralGrabsProgress < quotaStatus.referralGrabsTarget
+                        }
+                        onClick={() =>
+                          void invokeIpc<QuotaStatus>('claim_activation_referral', {
+                            friendCode: null,
+                          })
+                            .then((q) => {
+                              setQuotaStatus(q)
+                              setLicenseNotice('30 days of Pro unlocked via 10 real grabs!')
+                            })
+                            .catch((err) => setLicenseNotice(String(err)))
+                        }
+                        className="rounded-full bg-[#141413] px-3 py-1 text-[11px] font-medium text-white disabled:opacity-40"
+                      >
+                        {quotaStatus.referralUnlocked ? '30d Pro Claimed' : 'Unlock 30d Pro'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        data-testid="cc-offline-pro-key"
+                        type="text"
+                        value={proKeyDraft}
+                        onChange={(e) => setProKeyDraft(e.target.value)}
+                        placeholder="Enter offline Pro key (FILO-PRO-...)"
+                        className="min-w-0 flex-1 rounded-full border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-3.5 py-1.5 font-mono text-[12px] text-[#141413] focus:border-[#1D4ED8] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        data-testid="cc-activate-pro-key"
+                        onClick={() =>
+                          void invokeIpc<QuotaStatus>('activate_offline_pro_key', {
+                            key: proKeyDraft,
+                          })
+                            .then((q) => {
+                              setQuotaStatus(q)
+                              setProKeyDraft('')
+                              setLicenseNotice('Offline Pro license activated.')
+                            })
+                            .catch((err) => setLicenseNotice(String(err)))
+                        }
+                        className="shrink-0 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 text-[12px] font-medium text-[#141413] hover:bg-[#FAF8F5]"
+                      >
+                        Activate Key
+                      </button>
+                    </div>
+                    {licenseNotice && (
+                      <div className="text-[11.5px] text-[#1D4ED8]">{licenseNotice}</div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

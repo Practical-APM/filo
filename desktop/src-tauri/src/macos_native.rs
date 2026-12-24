@@ -487,8 +487,10 @@ pub mod apple_speech {
     }
 
     impl AppleVoiceSession {
+        #[allow(clippy::too_many_arguments)]
         pub fn start_with_mode<L, P, Pr, F, E>(
             auto_stop: bool,
+            noise_mode: &str,
             contextual_hints: Vec<String>,
             on_level: L,
             on_partial: P,
@@ -625,22 +627,39 @@ pub mod apple_speech {
             let audio_final = Arc::clone(&on_final);
             let mut on_level = on_level;
 
-            let mut native_resampler: Option<StreamingResampler> = None;
+            let noise_mode_owned = noise_mode.to_string();
+            let mut whisper_agc = filo_core::voice::StreamingWhisperAgc::new();
+            let mut agc_buf: Vec<f32> = Vec::with_capacity(2048);
+            let mut clean_resampler: Option<StreamingResampler> = None;
+            let mut fallback_resampler: Option<StreamingResampler> = None;
             let stream = AudioCaptureStream::start_dual_with_mode(
                 auto_stop,
-                move |native_mono, src_rate, _mono_16k, vad_step| {
+                move |native_mono, src_rate, mono_16k, vad_step| {
                     if audio_stopping.load(Ordering::Relaxed) {
                         return;
                     }
-                    if !native_mono.is_empty() {
+                    if !mono_16k.is_empty() || !native_mono.is_empty() {
                         if let Ok(guard) = audio_handles.lock() {
                             if let Some(ref h) = *guard {
                                 let dst_rate = h.target_rate.round().max(16_000.0) as u32;
-                                let samples = native_resampler
-                                    .get_or_insert_with(|| {
-                                        StreamingResampler::new(src_rate, dst_rate)
-                                    })
-                                    .push_mono(native_mono);
+                                let samples = if !mono_16k.is_empty() {
+                                    whisper_agc.process_into(
+                                        mono_16k,
+                                        &noise_mode_owned,
+                                        &mut agc_buf,
+                                    );
+                                    clean_resampler
+                                        .get_or_insert_with(|| {
+                                            StreamingResampler::new(16_000, dst_rate)
+                                        })
+                                        .push_mono(&agc_buf)
+                                } else {
+                                    fallback_resampler
+                                        .get_or_insert_with(|| {
+                                            StreamingResampler::new(src_rate, dst_rate)
+                                        })
+                                        .push_mono(native_mono)
+                                };
                                 if !samples.is_empty() {
                                     unsafe {
                                         if let Some(pcm) =
@@ -1047,4 +1066,658 @@ pub fn reveal_in_file_manager(path: &std::path::Path) -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+static SINGLE_KEY_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+fn encode_single_key_mode(mode: &str) -> u8 {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "right_option" => 1,
+        "left_option" => 2,
+        "right_command" => 3,
+        _ => 0,
+    }
+}
+
+pub fn set_single_key_trigger_mode(mode: &str) {
+    let encoded = encode_single_key_mode(mode);
+    SINGLE_KEY_MODE.store(encoded, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(target_os = "windows")]
+    win_single_key::sync_hook_lifecycle(encoded);
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventSourceCounterForEventType(state_id: u32, event_type: u32) -> u32;
+}
+
+#[cfg(target_os = "macos")]
+fn snapshot_hid_counters() -> (u32, u32, u32) {
+    // kCGEventSourceStateCombinedSessionState = 1
+    // kCGEventKeyDown = 10, kCGEventLeftMouseDown = 1, kCGEventRightMouseDown = 3
+    // CoreGraphics reports session-wide counters without reading keys or needing Accessibility consent.
+    unsafe {
+        (
+            CGEventSourceCounterForEventType(1, 10),
+            CGEventSourceCounterForEventType(1, 1),
+            CGEventSourceCounterForEventType(1, 3),
+        )
+    }
+}
+
+/// Single-key chord detection works without Accessibility or Input Monitoring prompts.
+pub fn is_single_key_hook_safe() -> bool {
+    true
+}
+
+/// Read raw PNG screenshot bytes from the clipboard if the pasteboard change count bumped cleanly.
+#[cfg(target_os = "macos")]
+pub fn read_clipboard_image_if_changed(last_change: &mut isize) -> Option<Vec<u8>> {
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::NSString;
+
+    let pb = NSPasteboard::generalPasteboard();
+    let count = pb.changeCount();
+    if count == *last_change {
+        return None;
+    }
+    *last_change = count;
+    // Ignore file-URL copies (including our own drag/Cmd+C copies) so only raw image/screenshot captures land.
+    if pb
+        .stringForType(&NSString::from_str("public.file-url"))
+        .is_some()
+    {
+        return None;
+    }
+    let data = pb.dataForType(&NSString::from_str("public.png"))?;
+    let bytes = data.to_vec();
+    if bytes.is_empty() || bytes.len() > 20 * 1024 * 1024 {
+        return None;
+    }
+    Some(bytes)
+}
+
+#[cfg(target_os = "windows")]
+pub fn read_clipboard_image_if_changed(last_change: &mut isize) -> Option<Vec<u8>> {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+        OpenClipboard, RegisterClipboardFormatW,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+
+    unsafe {
+        let seq = GetClipboardSequenceNumber() as isize;
+        if seq == 0 || seq == *last_change {
+            return None;
+        }
+        *last_change = seq;
+        if IsClipboardFormatAvailable(15) != 0 {
+            return None;
+        }
+        let fmt_name: Vec<u16> = "PNG".encode_utf16().chain(std::iter::once(0)).collect();
+        let png_fmt = RegisterClipboardFormatW(fmt_name.as_ptr());
+        if png_fmt == 0 || IsClipboardFormatAvailable(png_fmt) == 0 {
+            return None;
+        }
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(png_fmt);
+        let bytes = if handle.is_null() {
+            None
+        } else {
+            let size = GlobalSize(handle);
+            let ptr = GlobalLock(handle) as *const u8;
+            let out = if !ptr.is_null() && size > 8 && size <= 20 * 1024 * 1024 {
+                Some(std::slice::from_raw_parts(ptr, size).to_vec())
+            } else {
+                None
+            };
+            let _ = GlobalUnlock(handle);
+            out
+        };
+        CloseClipboard();
+        bytes
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn read_clipboard_image_if_changed(last_change: &mut isize) -> Option<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    use std::process::Command;
+
+    let (types, img_cmd, img_args): (Vec<u8>, &str, &[&str]) =
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            let out = Command::new("wl-paste").arg("--list-types").output().ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            (
+                out.stdout,
+                "wl-paste",
+                &["--no-newline", "--type", "image/png"],
+            )
+        } else {
+            let out = Command::new("xclip")
+                .args(["-selection", "clipboard", "-t", "TARGETS", "-o"])
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            (
+                out.stdout,
+                "xclip",
+                &["-selection", "clipboard", "-t", "image/png", "-o"],
+            )
+        };
+    let types_str = String::from_utf8_lossy(&types);
+    if types_str.contains("text/uri-list") || !types_str.contains("image/png") {
+        return None;
+    }
+    let img_out = Command::new(img_cmd).args(img_args).output().ok()?;
+    if !img_out.status.success()
+        || img_out.stdout.len() < 8
+        || img_out.stdout.len() > 20 * 1024 * 1024
+    {
+        return None;
+    }
+    let digest = Sha256::digest(&img_out.stdout);
+    let mut head = [0u8; 8];
+    head.copy_from_slice(&digest[..8]);
+    let tag = i64::from_le_bytes(head) as isize;
+    if tag == *last_change {
+        return None;
+    }
+    *last_change = tag;
+    Some(img_out.stdout)
+}
+
+#[cfg(target_os = "macos")]
+pub fn start_single_key_monitor<F1, F2, F3>(
+    initial_mode: &str,
+    on_quick_tap: F1,
+    on_hold_start: F2,
+    on_hold_end: F3,
+) where
+    F1: Fn() + Send + Sync + 'static,
+    F2: Fn() + Send + Sync + 'static,
+    F3: Fn() + Send + Sync + 'static,
+{
+    use block2::RcBlock;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType};
+    use std::ptr::NonNull;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    set_single_key_trigger_mode(initial_mode);
+
+    #[derive(Default)]
+    struct Tracker {
+        down_at: Option<Instant>,
+        start_counters: (u32, u32, u32),
+        chord_dirty: bool,
+        voice_started: bool,
+        seq: u64,
+    }
+
+    let tracker = Arc::new(Mutex::new(Tracker::default()));
+    let on_quick_tap = Arc::new(on_quick_tap);
+    let on_hold_start = Arc::new(on_hold_start);
+    let on_hold_end = Arc::new(on_hold_end);
+
+    let handle_event = {
+        let tracker = Arc::clone(&tracker);
+        let on_quick_tap = Arc::clone(&on_quick_tap);
+        let on_hold_start = Arc::clone(&on_hold_start);
+        let on_hold_end = Arc::clone(&on_hold_end);
+        move |event_ptr: NonNull<NSEvent>| {
+            let mode = SINGLE_KEY_MODE.load(std::sync::atomic::Ordering::Relaxed);
+            if mode == 0 {
+                if let Ok(mut g) = tracker.lock() {
+                    g.down_at = None;
+                    g.chord_dirty = false;
+                    g.voice_started = false;
+                }
+                return;
+            }
+            let (target_keycode, target_flag) = match mode {
+                1 => (61u16, NSEventModifierFlags::Option),
+                2 => (58u16, NSEventModifierFlags::Option),
+                3 => (54u16, NSEventModifierFlags::Command),
+                _ => return,
+            };
+
+            let ev = unsafe { event_ptr.as_ref() };
+            let ev_type = ev.r#type();
+            if matches!(
+                ev_type,
+                NSEventType::KeyDown | NSEventType::LeftMouseDown | NSEventType::RightMouseDown
+            ) {
+                if let Ok(mut g) = tracker.lock() {
+                    if g.down_at.is_some() {
+                        g.chord_dirty = true;
+                    }
+                }
+                return;
+            }
+            if ev_type != NSEventType::FlagsChanged {
+                return;
+            }
+
+            let key_code = ev.keyCode();
+            let flags = ev.modifierFlags();
+            let relevant = flags
+                & (NSEventModifierFlags::Control
+                    | NSEventModifierFlags::Shift
+                    | NSEventModifierFlags::Option
+                    | NSEventModifierFlags::Command
+                    | NSEventModifierFlags::CapsLock
+                    | NSEventModifierFlags::Function);
+
+            let mut action: Option<u8> = None; // 1 = quick tap, 2 = hold end
+            {
+                let Ok(mut g) = tracker.lock() else {
+                    return;
+                };
+                if key_code == target_keycode
+                    && flags.contains(target_flag)
+                    && relevant == target_flag
+                {
+                    if g.down_at.is_none() {
+                        g.down_at = Some(Instant::now());
+                        g.start_counters = snapshot_hid_counters();
+                        g.chord_dirty = false;
+                        g.voice_started = false;
+                        g.seq = g.seq.wrapping_add(1);
+                        let seq = g.seq;
+                        let tracker_timer = Arc::clone(&tracker);
+                        let on_hold_start_timer = Arc::clone(&on_hold_start);
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(220));
+                            let current_counters = snapshot_hid_counters();
+                            let fire = {
+                                let Ok(mut tg) = tracker_timer.lock() else {
+                                    return;
+                                };
+                                if current_counters != tg.start_counters {
+                                    tg.chord_dirty = true;
+                                }
+                                if tg.seq == seq
+                                    && tg.down_at.is_some()
+                                    && !tg.chord_dirty
+                                    && !tg.voice_started
+                                    && SINGLE_KEY_MODE.load(std::sync::atomic::Ordering::Relaxed)
+                                        != 0
+                                {
+                                    tg.voice_started = true;
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if fire {
+                                on_hold_start_timer();
+                            }
+                        });
+                    }
+                } else if g.down_at.is_some() {
+                    if snapshot_hid_counters() != g.start_counters {
+                        g.chord_dirty = true;
+                    }
+                    if key_code == target_keycode && !flags.contains(target_flag) {
+                        let started = g.down_at.take();
+                        let was_voice = g.voice_started;
+                        let dirty = g.chord_dirty;
+                        g.voice_started = false;
+                        g.chord_dirty = false;
+                        g.seq = g.seq.wrapping_add(1);
+                        if !dirty {
+                            if was_voice {
+                                action = Some(2);
+                            } else if started
+                                .is_some_and(|t| t.elapsed() < Duration::from_millis(280))
+                            {
+                                action = Some(1);
+                            }
+                        }
+                    } else if !relevant.is_empty() && relevant != target_flag {
+                        g.chord_dirty = true;
+                    }
+                }
+            }
+
+            match action {
+                Some(1) => on_quick_tap(),
+                Some(2) => on_hold_end(),
+                _ => {}
+            }
+        }
+    };
+
+    let mask = NSEventMask::FlagsChanged
+        | NSEventMask::KeyDown
+        | NSEventMask::LeftMouseDown
+        | NSEventMask::RightMouseDown;
+    let global_handler = handle_event.clone();
+    let global_block = RcBlock::new(move |ev: NonNull<NSEvent>| {
+        global_handler(ev);
+    });
+    if let Some(mon) = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global_block) {
+        std::mem::forget(mon);
+    }
+    std::mem::forget(global_block);
+
+    let local_handler = handle_event;
+    let local_block = RcBlock::new(move |ev: NonNull<NSEvent>| -> *mut NSEvent {
+        local_handler(ev);
+        ev.as_ptr()
+    });
+    if let Some(mon) =
+        unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local_block) }
+    {
+        std::mem::forget(mon);
+    }
+    std::mem::forget(local_block);
+}
+
+#[cfg(target_os = "windows")]
+mod win_single_key {
+    use super::SINGLE_KEY_MODE;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
+    use std::sync::{Arc, OnceLock};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_CONTROL, VK_LMENU, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RWIN,
+        VK_SHIFT,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+        KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN,
+        WM_SYSKEYUP,
+    };
+
+    #[derive(Clone, Copy)]
+    enum WinHookEvent {
+        TargetDown,
+        TargetUp,
+        ChordDirty,
+    }
+
+    static HOOK_TX: OnceLock<SyncSender<WinHookEvent>> = OnceLock::new();
+    static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+    static HOOK_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "system" fn ll_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0 {
+            if let Some(tx) = HOOK_TX.get() {
+                let mode = SINGLE_KEY_MODE.load(Ordering::Relaxed);
+                if mode != 0 {
+                    let target_vk: u32 = match mode {
+                        1 => VK_RMENU as u32,
+                        2 => VK_LMENU as u32,
+                        3 => VK_RCONTROL as u32,
+                        _ => 0,
+                    };
+                    if target_vk != 0 {
+                        let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
+                        let msg = wparam as u32;
+                        let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+                        let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+                        if kb.vkCode != target_vk {
+                            if is_down {
+                                let _ = tx.try_send(WinHookEvent::ChordDirty);
+                            }
+                        } else if is_down {
+                            let other_mods = (GetAsyncKeyState(VK_CONTROL as i32) as u16 & 0x8000
+                                != 0
+                                && target_vk != VK_RCONTROL as u32)
+                                || (GetAsyncKeyState(VK_SHIFT as i32) as u16 & 0x8000 != 0)
+                                || (GetAsyncKeyState(VK_MENU as i32) as u16 & 0x8000 != 0
+                                    && target_vk != VK_RMENU as u32
+                                    && target_vk != VK_LMENU as u32)
+                                || (GetAsyncKeyState(VK_LWIN as i32) as u16 & 0x8000 != 0)
+                                || (GetAsyncKeyState(VK_RWIN as i32) as u16 & 0x8000 != 0);
+                            let _ = tx.try_send(if other_mods {
+                                WinHookEvent::ChordDirty
+                            } else {
+                                WinHookEvent::TargetDown
+                            });
+                        } else if is_up {
+                            let _ = tx.try_send(WinHookEvent::TargetUp);
+                        }
+                    }
+                }
+            }
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    }
+
+    pub fn spawn_hook_thread_if_needed() {
+        if HOOK_ACTIVE.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        std::thread::spawn(move || unsafe {
+            let tid = GetCurrentThreadId();
+            HOOK_THREAD_ID.store(tid, Ordering::SeqCst);
+            let hook =
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_hook_proc), std::ptr::null_mut(), 0);
+            if hook.is_null() {
+                HOOK_THREAD_ID.store(0, Ordering::SeqCst);
+                HOOK_ACTIVE.store(false, Ordering::SeqCst);
+                return;
+            }
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {}
+            let _ = UnhookWindowsHookEx(hook);
+            HOOK_THREAD_ID.store(0, Ordering::SeqCst);
+            HOOK_ACTIVE.store(false, Ordering::SeqCst);
+        });
+    }
+
+    pub fn sync_hook_lifecycle(mode: u8) {
+        if HOOK_TX.get().is_none() {
+            return;
+        }
+        if mode == 0 {
+            let tid = HOOK_THREAD_ID.load(Ordering::SeqCst);
+            if tid != 0 {
+                unsafe {
+                    let _ = PostThreadMessageW(tid, WM_QUIT, 0, 0);
+                }
+            }
+        } else {
+            spawn_hook_thread_if_needed();
+        }
+    }
+
+    pub fn start<F1, F2, F3>(
+        initial_mode: &str,
+        on_quick_tap: F1,
+        on_hold_start: F2,
+        on_hold_end: F3,
+    ) where
+        F1: Fn() + Send + Sync + 'static,
+        F2: Fn() + Send + Sync + 'static,
+        F3: Fn() + Send + Sync + 'static,
+    {
+        let (tx, rx) = sync_channel::<WinHookEvent>(64);
+        let _ = HOOK_TX.set(tx);
+        let mode = super::encode_single_key_mode(initial_mode);
+        SINGLE_KEY_MODE.store(mode, Ordering::Relaxed);
+
+        let cb_tap = Arc::new(on_quick_tap);
+        let cb_hold = Arc::new(on_hold_start);
+        let cb_end = Arc::new(on_hold_end);
+
+        std::thread::spawn(move || {
+            let mut down_at: Option<Instant> = None;
+            let mut chord_dirty = false;
+            let mut voice_started = false;
+            loop {
+                let wait = if down_at.is_some() && !voice_started && !chord_dirty {
+                    Duration::from_millis(20)
+                } else {
+                    Duration::from_millis(250)
+                };
+                match rx.recv_timeout(wait) {
+                    Ok(WinHookEvent::ChordDirty) => {
+                        if down_at.is_some() {
+                            chord_dirty = true;
+                        }
+                    }
+                    Ok(WinHookEvent::TargetDown) => {
+                        if SINGLE_KEY_MODE.load(Ordering::Relaxed) != 0 && down_at.is_none() {
+                            down_at = Some(Instant::now());
+                            chord_dirty = false;
+                            voice_started = false;
+                        }
+                    }
+                    Ok(WinHookEvent::TargetUp) => {
+                        if let Some(started) = down_at.take() {
+                            let was_voice = voice_started;
+                            let dirty = chord_dirty;
+                            voice_started = false;
+                            chord_dirty = false;
+                            if !dirty && SINGLE_KEY_MODE.load(Ordering::Relaxed) != 0 {
+                                if was_voice {
+                                    let f = Arc::clone(&cb_end);
+                                    std::thread::spawn(move || f());
+                                } else if started.elapsed() < Duration::from_millis(280) {
+                                    let f = Arc::clone(&cb_tap);
+                                    std::thread::spawn(move || f());
+                                }
+                            }
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        if let Some(started) = down_at {
+                            if !chord_dirty
+                                && !voice_started
+                                && SINGLE_KEY_MODE.load(Ordering::Relaxed) != 0
+                                && started.elapsed() >= Duration::from_millis(220)
+                            {
+                                voice_started = true;
+                                let f = Arc::clone(&cb_hold);
+                                std::thread::spawn(move || f());
+                            }
+                        }
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        });
+
+        if mode != 0 {
+            spawn_hook_thread_if_needed();
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn start_single_key_monitor<F1, F2, F3>(
+    initial_mode: &str,
+    on_quick_tap: F1,
+    on_hold_start: F2,
+    on_hold_end: F3,
+) where
+    F1: Fn() + Send + Sync + 'static,
+    F2: Fn() + Send + Sync + 'static,
+    F3: Fn() + Send + Sync + 'static,
+{
+    win_single_key::start(initial_mode, on_quick_tap, on_hold_start, on_hold_end);
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn start_single_key_monitor<F1, F2, F3>(
+    initial_mode: &str,
+    _on_quick_tap: F1,
+    _on_hold_start: F2,
+    _on_hold_end: F3,
+) where
+    F1: Fn() + Send + Sync + 'static,
+    F2: Fn() + Send + Sync + 'static,
+    F3: Fn() + Send + Sync + 'static,
+{
+    set_single_key_trigger_mode(initial_mode);
+}
+
+#[cfg(target_os = "macos")]
+tauri_nspanel::tauri_panel! {
+    panel!(PillPanel {
+        config: {
+            can_become_key_window: false,
+            is_floating_panel: true
+        }
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub fn configure_pill_window(win: &tauri::WebviewWindow) {
+    use objc2_app_kit::{NSWindowCollectionBehavior, NSWindowStyleMask};
+    use tauri_nspanel::{PanelLevel, WebviewWindowExt};
+
+    if let Ok(panel) = win.to_panel::<PillPanel>() {
+        panel.set_level(PanelLevel::Floating.value());
+        panel.set_hides_on_deactivate(false);
+        panel.set_floating_panel(true);
+        let _ = panel.add_style_mask(NSWindowStyleMask::NonactivatingPanel);
+        panel.set_collection_behavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::Transient
+                | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        );
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn configure_pill_window(_win: &tauri::WebviewWindow) {}
+
+fn position_pill_top_right(win: &tauri::WebviewWindow) {
+    if let Ok(Some(monitor)) = win.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let size = monitor.size().to_logical::<f64>(scale);
+        let pos = monitor.position().to_logical::<f64>(scale);
+        let x = pos.x + (size.width - 380.0).max(16.0);
+        let y = pos.y + 42.0;
+        let _ = win.set_position(tauri::LogicalPosition::new(x, y));
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn show_ambient_pill(win: &tauri::WebviewWindow) {
+    use tauri::Manager;
+    use tauri_nspanel::ManagerExt;
+    position_pill_top_right(win);
+    if let Ok(panel) = win.app_handle().get_webview_panel("pill") {
+        panel.order_front_regardless();
+    } else {
+        let _ = win.show();
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn show_ambient_pill(win: &tauri::WebviewWindow) {
+    position_pill_top_right(win);
+    let _ = win.show();
+}
+
+#[cfg(target_os = "macos")]
+pub fn hide_ambient_pill(win: &tauri::WebviewWindow) {
+    use tauri::Manager;
+    use tauri_nspanel::ManagerExt;
+    if let Ok(panel) = win.app_handle().get_webview_panel("pill") {
+        panel.hide();
+    } else {
+        let _ = win.hide();
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn hide_ambient_pill(win: &tauri::WebviewWindow) {
+    let _ = win.hide();
 }

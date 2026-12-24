@@ -48,6 +48,20 @@
         "decorations": true,
         "visible": false,
         "center": true
+      },
+      {
+        "label": "pill",
+        "title": "Fi/o Ready",
+        "url": "index.html#pill",
+        "width": 364,
+        "height": 46,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "visible": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "acceptFirstMouse": true
       }
     ],
     "security": {

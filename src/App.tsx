@@ -135,8 +135,8 @@ export function App() {
               <ArrowDownToLine className="h-4 w-4" />
               Download
             </a>
-            <span className="max-w-[340px] text-[12px] leading-[1.5] text-[#8C877E] sm:max-w-none sm:text-[12.5px]">
-              {primaryDownload.caption}
+            <span className="max-w-[460px] text-[12px] leading-[1.5] text-[#8C877E] sm:max-w-none sm:text-[12.5px]">
+              {primaryDownload.caption} · Unlimited search free forever · Early Access Pro preview ($12/mo · ₹320/mo)
             </span>
           </div>
 

@@ -12,6 +12,7 @@ export interface SearchResult {
   modifiedAt: number
   score: number
   matchedAlias?: string | null
+  thumbnailDataUrl?: string | null
 }
 
 export interface IndexStatus {
@@ -57,6 +58,9 @@ export interface AppSettings {
   sensitiveGuardrailEnabled?: boolean
   customBlockedTerms?: string[]
   confirmBeforeInsert?: boolean
+  singleKeyTrigger?: 'right_option' | 'left_option' | 'right_command' | 'disabled' | string
+  ambientPillEnabled?: boolean
+  ideAtPathEnabled?: boolean
 }
 
 export interface TransformActionSpec {
@@ -136,6 +140,65 @@ export interface OverlayWokePayload {
   isFileDialog?: boolean
   accessibilityGranted?: boolean
   directHandoffEnabled?: boolean
+}
+
+export interface PillLandedPayload {
+  fileId: string
+  filename: string
+  uri: string
+  extension: string
+  thumbnailDataUrl?: string | null
+}
+
+export interface LearnedQueryAliasRecord {
+  queryNorm: string
+  fileId: string
+  filename: string
+  extension: string
+  uri: string
+  confirmCount: number
+  lastConfirmedAt: number
+}
+
+export interface VoiceCorrectionRecord {
+  heardNorm: string
+  targetTerm: string
+  confirmCount: number
+}
+
+export interface TeamAliasImportReport {
+  imported: number
+  unmatched: string[]
+  skippedSensitive: number
+}
+
+export interface QuotaStatus {
+  tier: string
+  softMetered: boolean
+  weeklyDeepLimit: number
+  weeklyDeepUsed: number
+  weekId: string
+  resetsHint: string
+  bonusProDays: number
+  referralCode: string
+  referralGrabsProgress: number
+  referralGrabsTarget: number
+  referralUnlocked: boolean
+  pricingGlobalUsd: string
+  pricingIndiaInr: string
+}
+
+export interface ImpactSummary {
+  totalGrabs: number
+  weeklyGrabs: number
+  excelSkipsEstimate: number
+  ocrHitsCount: number
+  top2RatePct: number
+  topApp?: string | null
+  avgWakeMs: number
+  activationProgress: number
+  activationTarget: number
+  activationUnlocked: boolean
 }
 
 export interface HandoffOutcome {
@@ -226,6 +289,14 @@ export interface LocalReflexStats {
   avgWakeUs: number
   dropCount: number
   lastSearchToDropMs: number
+}
+
+export interface ReflexMetrics {
+  lastWakeUs: number
+  hotkey: string
+  voiceHotkey: string
+  voiceTrigger: string
+  singleKeyChordSafe?: boolean
 }
 
 export interface DiagnosticPacket {

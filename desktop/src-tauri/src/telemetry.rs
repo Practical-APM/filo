@@ -303,3 +303,28 @@ pub fn submit_feedback_direct(
             .unwrap_or_else(|| "Sent cleanly. Zero filenames or searches were shared.".to_string()),
     })
 }
+
+/// Sync an unlocked/progressing activation referral to `/api/referrals` with non-PII IDs only.
+pub fn sync_referral_claim_async(
+    referral_code: String,
+    invitee_install_id: String,
+    inviter_code: Option<String>,
+    grabs_progress: u64,
+) {
+    std::thread::spawn(move || {
+        let endpoint = format!("{}/api/referrals", api_origin());
+        let Ok(client) = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(6))
+            .build()
+        else {
+            return;
+        };
+        let payload = serde_json::json!({
+            "referralCode": referral_code,
+            "inviteeInstallId": invitee_install_id,
+            "inviterInstallId": inviter_code,
+            "grabsProgress": grabs_progress,
+        });
+        let _ = client.post(&endpoint).json(&payload).send();
+    });
+}

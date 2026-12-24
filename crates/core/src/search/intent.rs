@@ -192,6 +192,12 @@ fn is_conversational_filler(word: &str) -> bool {
             | "already"
             | "ever"
             | "have"
+            | "um"
+            | "uh"
+            | "erm"
+            | "hmm"
+            | "basically"
+            | "literally"
             | "file"
             | "files"
             | "doc"
@@ -220,6 +226,137 @@ fn is_conversational_filler(word: &str) -> bool {
     )
 }
 
+fn is_month_or_quarter_word(word: &str) -> bool {
+    matches!(
+        word,
+        "january"
+            | "jan"
+            | "february"
+            | "feb"
+            | "march"
+            | "mar"
+            | "april"
+            | "apr"
+            | "may"
+            | "june"
+            | "jun"
+            | "july"
+            | "jul"
+            | "august"
+            | "aug"
+            | "september"
+            | "sep"
+            | "sept"
+            | "october"
+            | "oct"
+            | "november"
+            | "nov"
+            | "december"
+            | "dec"
+            | "q1"
+            | "q2"
+            | "q3"
+            | "q4"
+    )
+}
+
+fn is_revisable_slot(word: &str) -> bool {
+    let clean = word
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_ascii_lowercase();
+    if clean.is_empty() {
+        return false;
+    }
+    weekday_index(&clean).is_some()
+        || is_month_or_quarter_word(&clean)
+        || type_extensions(&clean).is_some()
+        || matches!(clean.as_str(), "today" | "yesterday" | "week" | "month")
+        || clean.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Resolve natural spoken backtracking cues (`"October actually November"`,
+/// `"invoice 8840 wait no 8849"`, `"Q3 deck scratch that Q4 deck"`) deterministically.
+pub fn strip_voice_backtracking(raw: &str) -> String {
+    let normalized_ellipsis = raw.replace(['…', ','], " ");
+    let mut tokens: Vec<String> = normalized_ellipsis
+        .split_whitespace()
+        .map(ToString::to_string)
+        .collect();
+    if tokens.len() < 3 {
+        return raw.trim().to_string();
+    }
+
+    let markers_two: &[(&str, &str)] = &[
+        ("wait", "no"),
+        ("no", "wait"),
+        ("i", "mean"),
+        ("scratch", "that"),
+        ("never", "mind"),
+        ("or", "rather"),
+    ];
+    let markers_one: &[&str] = &["actually", "rather", "instead", "nevermind", "correction"];
+
+    let mut idx = 0usize;
+    while idx < tokens.len() {
+        let cur = tokens[idx]
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_ascii_lowercase();
+        let next = tokens
+            .get(idx + 1)
+            .map(|t| {
+                t.trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_ascii_lowercase()
+            })
+            .unwrap_or_default();
+
+        let cue_len = if markers_two.iter().any(|(a, b)| cur == *a && next == *b) {
+            2
+        } else if markers_one.contains(&cur.as_str()) {
+            1
+        } else {
+            0
+        };
+
+        if cue_len > 0 && idx + cue_len < tokens.len() {
+            let after_len = tokens.len() - (idx + cue_len);
+            if cur == "scratch" || cur == "never" || cur == "nevermind" {
+                // Short false start or full phrase reset (`"Q3 deck scratch that Q4 deck"` -> `"Q4 deck"`).
+                if idx <= 3 {
+                    tokens.drain(0..idx + cue_len);
+                    idx = 0;
+                    continue;
+                }
+                let drop_count = after_len.min(idx).min(2);
+                tokens.drain(idx - drop_count..idx + cue_len);
+                idx = idx.saturating_sub(drop_count);
+                continue;
+            }
+            if idx >= 1 {
+                let prev_clean = tokens[idx - 1]
+                    .trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_ascii_lowercase();
+                if is_revisable_slot(&prev_clean) || after_len == 1 {
+                    tokens.drain(idx - 1..idx + cue_len);
+                    idx = idx.saturating_sub(1);
+                    continue;
+                }
+                // Drop trailing revised noun phrase up to 2 tokens back if replacement spans similarly.
+                let drop_count = if idx >= 2 && is_revisable_slot(&tokens[idx - 2]) {
+                    2
+                } else {
+                    1
+                };
+                tokens.drain(idx - drop_count..idx + cue_len);
+                idx = idx.saturating_sub(drop_count);
+                continue;
+            }
+        }
+        idx += 1;
+    }
+
+    tokens.join(" ")
+}
+
 fn is_known_folder_word(word: &str) -> bool {
     matches!(
         word,
@@ -240,7 +377,19 @@ fn is_known_folder_word(word: &str) -> bool {
 
 /// Parse a user query against local calendar wall clock into metadata filters + clean residual topic.
 pub fn parse_query_intent(normalized_query: &str, now_unix: i64) -> QueryIntent {
-    let trimmed = normalized_query.trim();
+    let trimmed_raw = normalized_query.trim();
+    if trimmed_raw.is_empty() {
+        return QueryIntent {
+            raw_query: String::new(),
+            topic_query: String::new(),
+            modified_range: None,
+            extensions: Vec::new(),
+            folder_hint: None,
+            prefer_recent: false,
+        };
+    }
+    let resolved = strip_voice_backtracking(trimmed_raw);
+    let trimmed = resolved.trim();
     if trimmed.is_empty() {
         return QueryIntent {
             raw_query: String::new(),
@@ -524,5 +673,22 @@ mod tests {
         assert_eq!(noisy.topic_query, "");
         assert!(noisy.prefer_recent);
         assert!(noisy.extensions.contains(&"xlsx"));
+    }
+
+    #[test]
+    fn resolves_spoken_backtracking_and_filler_words_cleanly() {
+        let now = 1_797_595_200;
+        let revised =
+            strip_voice_backtracking("Rohan's hotel bill from October… actually November");
+        assert_eq!(revised, "Rohan's hotel bill from November");
+
+        let revised_num = strip_voice_backtracking("invoice 8840 wait no 8849");
+        assert_eq!(revised_num, "invoice 8849");
+
+        let reset = strip_voice_backtracking("Q3 deck scratch that Q4 board deck");
+        assert_eq!(reset, "Q4 board deck");
+
+        let intent = parse_query_intent("um uh Rohan's invoice wait no 8849", now);
+        assert_eq!(intent.topic_query, "Rohan's 8849");
     }
 }

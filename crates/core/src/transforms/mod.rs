@@ -1960,6 +1960,91 @@ const DOCX_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="
 const DOCX_DOCUMENT_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#;
 
+/// Strictly read-only 64x64 micro-thumbnail generator (images + optional PDF page 1) cached under `/tmp/filo-cache/thumbs/`.
+pub fn generate_micro_thumbnail_with_pdfium(
+    path: &Path,
+    pdfium_dir: Option<&Path>,
+) -> Option<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use pdfium_render::prelude::{PdfBitmapFormat, PdfRenderConfig};
+    use std::io::Cursor;
+
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())?;
+    let is_image = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp");
+    let is_pdf = ext == "pdf";
+    if !is_image && !is_pdf {
+        return None;
+    }
+    let meta = fs::metadata(path).ok()?;
+    let max_bytes = if is_pdf {
+        15 * 1024 * 1024
+    } else {
+        25 * 1024 * 1024
+    };
+    if !meta.is_file() || meta.len() == 0 || meta.len() > max_bytes {
+        return None;
+    }
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let key = format!("{}|{}|{}", path.to_string_lossy(), meta.len(), mtime);
+    let hash = blake3::hash(key.as_bytes()).to_hex();
+    let thumb_dir = default_cache_dir().join("thumbs");
+    let thumb_path = thumb_dir.join(format!("{}.png", &hash[..24]));
+    if let Ok(cached) = fs::read(&thumb_path) {
+        if !cached.is_empty() {
+            return Some(format!("data:image/png;base64,{}", STANDARD.encode(cached)));
+        }
+    }
+
+    let thumb: DynamicImage = if is_image {
+        image::open(path).ok()?.thumbnail(64, 64)
+    } else {
+        let dir = pdfium_dir?;
+        let pdfium = acquire_pdfium(Some(dir))?;
+        let doc = pdfium.load_pdf_from_file(path, None).ok()?;
+        let page = doc.pages().get(0).ok()?;
+        let cfg = PdfRenderConfig::new()
+            .set_target_width(128)
+            .set_maximum_width(128)
+            .set_maximum_height(160)
+            .set_format(PdfBitmapFormat::BGRA);
+        let bitmap = page.render_with_config(&cfg).ok()?;
+        let w = bitmap.width().max(1) as u32;
+        let h = bitmap.height().max(1) as u32;
+        let rgba = bitmap.as_rgba_bytes();
+        drop(bitmap);
+        let img = image::RgbaImage::from_raw(w, h, rgba)?;
+        DynamicImage::ImageRgba8(img).thumbnail(64, 64)
+    };
+
+    let mut png_bytes = Vec::with_capacity(4096);
+    thumb
+        .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+        .ok()?;
+    if png_bytes.is_empty() {
+        return None;
+    }
+    let _ = fs::create_dir_all(&thumb_dir);
+    let _ = fs::write(&thumb_path, &png_bytes);
+    Some(format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(png_bytes)
+    ))
+}
+
+/// Strictly read-only 64x64 micro-thumbnail generator cached under `/tmp/filo-cache/thumbs/`.
+pub fn generate_micro_thumbnail_data_url(path: &Path) -> Option<String> {
+    generate_micro_thumbnail_with_pdfium(path, None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

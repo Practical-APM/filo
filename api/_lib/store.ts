@@ -72,10 +72,35 @@ export interface CommunityBenchmarkRecord {
   metrics: Array<{ area: string; measured: string; target: string; status: string }>
 }
 
+export interface ReferralRecord {
+  id: string
+  referralCode: string
+  inviterInstallId?: string | null
+  inviteeInstallId: string
+  grabsProgress: number
+  activationTarget: number
+  unlocked: boolean
+  bonusDays: number
+  createdAtUtc: string
+  unlockedAtUtc?: string | null
+}
+
+export interface LicenseRecord {
+  licenseKey: string
+  planTier: 'pro_global' | 'pro_india' | 'team_pack' | 'referral_bonus'
+  regionCurrency: string
+  priceCents: number
+  installId?: string | null
+  active: boolean
+  issuedAtUtc: string
+}
+
 interface InternalStoreData {
   telemetry: TelemetryEventRecord[]
   complaints: FeedbackComplaint[]
   benchmarks: CommunityBenchmarkRecord[]
+  referrals: ReferralRecord[]
+  licenses: LicenseRecord[]
   complianceBlockedCount: number
   sampleSeeded: boolean
 }
@@ -119,6 +144,8 @@ function readStore(): InternalStoreData {
         telemetry: Array.isArray(parsed.telemetry) ? parsed.telemetry : [],
         complaints: Array.isArray(parsed.complaints) ? parsed.complaints : [],
         benchmarks: Array.isArray(parsed.benchmarks) ? parsed.benchmarks : [],
+        referrals: Array.isArray(parsed.referrals) ? parsed.referrals : [],
+        licenses: Array.isArray(parsed.licenses) ? parsed.licenses : [],
         complianceBlockedCount: Number(parsed.complianceBlockedCount ?? 0),
         sampleSeeded: Boolean(parsed.sampleSeeded),
       }
@@ -130,6 +157,8 @@ function readStore(): InternalStoreData {
     telemetry: [],
     complaints: [],
     benchmarks: [],
+    referrals: [],
+    licenses: [],
     complianceBlockedCount: 0,
     sampleSeeded: false,
   }
@@ -141,6 +170,8 @@ function writeStore(data: InternalStoreData): void {
     telemetry: data.telemetry.slice(-5000),
     complaints: data.complaints.slice(0, 500),
     benchmarks: data.benchmarks.slice(0, 200),
+    referrals: (data.referrals ?? []).slice(0, 1000),
+    licenses: (data.licenses ?? []).slice(0, 1000),
     complianceBlockedCount: data.complianceBlockedCount,
     sampleSeeded: data.sampleSeeded,
   }
@@ -856,6 +887,8 @@ export async function handleAdminOverviewGet(req: NodeReq, res: NodeRes): Promis
     telemetry: sbTelemetry ?? localStore.telemetry,
     complaints: sbComplaints ?? localStore.complaints,
     benchmarks: sbBenchmarks ?? localStore.benchmarks,
+    referrals: localStore.referrals,
+    licenses: localStore.licenses,
     complianceBlockedCount: localStore.complianceBlockedCount,
     sampleSeeded: localStore.sampleSeeded,
   }
@@ -1054,6 +1087,8 @@ export async function handleAdminOverviewAction(req: NodeReq, res: NodeRes): Pro
       telemetry: [],
       complaints: [],
       benchmarks: [],
+      referrals: [],
+      licenses: [],
       complianceBlockedCount: 0,
       sampleSeeded: false,
     })
@@ -1091,6 +1126,223 @@ export async function handleAdminFeedbackPatch(req: NodeReq, res: NodeRes): Prom
     writeStore(store)
     void supabaseUpdateFeedback(id, { status: target.status, pmNote: target.pmNote })
     sendJson(res, 200, { ok: true, item: target })
+  } catch (err) {
+    sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Bad request' })
+  }
+}
+
+export async function handleReferralsGet(req: NodeReq, res: NodeRes): Promise<void> {
+  const urlStr = req.url ?? ''
+  const qIdx = urlStr.indexOf('?')
+  const params = new URLSearchParams(qIdx >= 0 ? urlStr.slice(qIdx + 1) : '')
+  const code = (params.get('code') ?? '').trim().toUpperCase()
+  const store = readStore()
+  const sbRows = await supabaseSelectAll<Record<string, unknown>>('filo_referrals', 'created_at_utc', 200)
+  const items: ReferralRecord[] = sbRows
+    ? sbRows.map((r) => ({
+        id: String(r.id ?? ''),
+        referralCode: String(r.referral_code ?? ''),
+        inviterInstallId: r.inviter_install_id ? String(r.inviter_install_id) : null,
+        inviteeInstallId: String(r.invitee_install_id ?? ''),
+        grabsProgress: Number(r.grabs_progress ?? 0),
+        activationTarget: Number(r.activation_target ?? 10),
+        unlocked: Boolean(r.unlocked),
+        bonusDays: Number(r.bonus_days ?? 30),
+        createdAtUtc: String(r.created_at_utc ?? ''),
+        unlockedAtUtc: r.unlocked_at_utc ? String(r.unlocked_at_utc) : null,
+      }))
+    : store.referrals
+  const matching = code ? items.filter((r) => r.referralCode === code) : items
+  sendJson(res, 200, {
+    ok: true,
+    activationTarget: 10,
+    bonusDays: 30,
+    referrals: matching.slice(0, 50),
+  })
+}
+
+export async function handleReferralsPost(req: NodeReq, res: NodeRes): Promise<void> {
+  try {
+    const body = await readJsonBody<Record<string, unknown>>(req)
+    const forbidden = findForbiddenKey(body)
+    if (forbidden) {
+      sendJson(res, 400, {
+        ok: false,
+        error: `Disallowed field '${forbidden}' rejected.`,
+      })
+      return
+    }
+    const referralCode =
+      typeof body.referralCode === 'string' && /^[A-Z0-9-]{4,24}$/i.test(body.referralCode.trim())
+        ? body.referralCode.trim().toUpperCase()
+        : 'FILO-EARLY'
+    const inviteeInstallId =
+      typeof body.inviteeInstallId === 'string' &&
+      /^[a-zA-Z0-9_-]{4,48}$/.test(body.inviteeInstallId.trim())
+        ? body.inviteeInstallId.trim()
+        : `ref-${crypto.randomUUID().slice(0, 12)}`
+    const inviterInstallId =
+      typeof body.inviterInstallId === 'string' &&
+      /^[a-zA-Z0-9_-]{4,48}$/.test(body.inviterInstallId.trim())
+        ? body.inviterInstallId.trim()
+        : null
+    const grabsProgress = Math.max(0, Math.min(1000, Number(body.grabsProgress ?? 0) || 0))
+    const activationTarget = 10
+    const unlocked = grabsProgress >= activationTarget
+    const nowUtc = new Date().toISOString()
+
+    const rec: ReferralRecord = {
+      id: crypto.randomUUID(),
+      referralCode,
+      inviterInstallId,
+      inviteeInstallId,
+      grabsProgress,
+      activationTarget,
+      unlocked,
+      bonusDays: 30,
+      createdAtUtc: nowUtc,
+      unlockedAtUtc: unlocked ? nowUtc : null,
+    }
+
+    const store = readStore()
+    const existingIdx = store.referrals.findIndex((r) => r.inviteeInstallId === inviteeInstallId)
+    if (existingIdx >= 0) {
+      rec.id = store.referrals[existingIdx].id
+      store.referrals[existingIdx] = rec
+    } else {
+      store.referrals.unshift(rec)
+    }
+    writeStore(store)
+
+    await supabaseInsert('filo_referrals', {
+      id: rec.id,
+      referral_code: rec.referralCode,
+      inviter_install_id: rec.inviterInstallId,
+      invitee_install_id: rec.inviteeInstallId,
+      grabs_progress: rec.grabsProgress,
+      activation_target: rec.activationTarget,
+      unlocked: rec.unlocked,
+      bonus_days: rec.bonusDays,
+      created_at_utc: rec.createdAtUtc,
+      unlocked_at_utc: rec.unlockedAtUtc,
+    })
+
+    sendJson(res, 200, {
+      ok: true,
+      referralCode: rec.referralCode,
+      grabsProgress: rec.grabsProgress,
+      activationTarget,
+      unlocked: rec.unlocked,
+      bonusDays: rec.bonusDays,
+      message: unlocked
+        ? '10 real grabs reached! 30 bonus Pro days unlocked.'
+        : `Complete ${activationTarget - grabsProgress} more real file grabs to unlock 30 Pro days.`,
+    })
+  } catch (err) {
+    sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Bad request' })
+  }
+}
+
+const DEFAULT_ED25519_PUBKEY_HEX =
+  '26cd0998970732efd808ad81555fe993aa27e2f9defbb831c1a4b3462cea7450'
+
+function decodeBase64UrlNoPad(input: string): Buffer | null {
+  if (!input || !/^[A-Za-z0-9_-]+$/.test(input)) return null
+  try {
+    const b64 = input.replace(/-/g, '+').replace(/_/g, '/')
+    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4))
+    return Buffer.from(b64 + pad, 'base64')
+  } catch {
+    return null
+  }
+}
+
+function verifyEd25519OfflineProKey(rawKey: string): boolean {
+  const clean = rawKey.trim()
+  const prefix = clean.slice(0, 9).toUpperCase()
+  if (prefix !== 'FILO-PRO-' && prefix !== 'FILO-REF-') return false
+  const rest = clean.slice(9)
+  const dotIdx = rest.indexOf('.')
+  if (dotIdx <= 0) return false
+  const payloadB64 = rest.slice(0, dotIdx)
+  const sigB64 = rest.slice(dotIdx + 1)
+  if (!payloadB64 || !sigB64 || sigB64.includes('.')) return false
+
+  const payloadBytes = decodeBase64UrlNoPad(payloadB64)
+  const sigBytes = decodeBase64UrlNoPad(sigB64)
+  if (!payloadBytes || payloadBytes.length === 0 || payloadBytes.length > 128) return false
+  if (!sigBytes || sigBytes.length !== 64) return false
+
+  const rawHex = (process.env.FILO_PRO_ED25519_PUBKEY_HEX ?? DEFAULT_ED25519_PUBKEY_HEX).trim()
+  if (!/^[0-9a-fA-F]{64}$/.test(rawHex)) return false
+  try {
+    const spkiDer = Buffer.concat([
+      Buffer.from('302a300506032b6570032100', 'hex'),
+      Buffer.from(rawHex, 'hex'),
+    ])
+    const pubKey = crypto.createPublicKey({ key: spkiDer, format: 'der', type: 'spki' })
+    return crypto.verify(null, Buffer.from(payloadB64, 'utf8'), pubKey, sigBytes)
+  } catch {
+    return false
+  }
+}
+
+export async function handleLicensesPost(req: NodeReq, res: NodeRes): Promise<void> {
+  try {
+    const body = await readJsonBody<Record<string, unknown>>(req)
+    const rawLicenseKey = typeof body.licenseKey === 'string' ? body.licenseKey.trim() : ''
+    const licenseKey = rawLicenseKey.toUpperCase()
+    const isValidOfflineKey = verifyEd25519OfflineProKey(rawLicenseKey)
+    const store = readStore()
+    const sbUrl = process.env.SUPABASE_URL
+    const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+
+    let dbHit: LicenseRecord | null =
+      store.licenses.find((l) => l.licenseKey === rawLicenseKey || l.licenseKey === licenseKey) ??
+      null
+    if (!dbHit && sbUrl && sbKey && rawLicenseKey) {
+      try {
+        const resp = await fetch(
+          `${sbUrl.replace(/\/+$/, '')}/rest/v1/filo_licenses?license_key=eq.${encodeURIComponent(licenseKey)}&active=eq.true&limit=1`,
+          { headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` } },
+        )
+        if (resp.ok) {
+          const rows = (await resp.json()) as Array<Record<string, unknown>>
+          if (rows[0]) {
+            dbHit = {
+              licenseKey: String(rows[0].license_key ?? rawLicenseKey),
+              planTier: String(rows[0].plan_tier ?? 'pro_global') as LicenseRecord['planTier'],
+              regionCurrency: String(rows[0].region_currency ?? 'USD'),
+              priceCents: Number(rows[0].price_cents ?? 1200),
+              installId: rows[0].install_id ? String(rows[0].install_id) : null,
+              active: Boolean(rows[0].active ?? true),
+              issuedAtUtc: String(rows[0].issued_at_utc ?? new Date().toISOString()),
+            }
+          }
+        }
+      } catch {
+        // fallback cleanly
+      }
+    }
+
+    if (!dbHit && !isValidOfflineKey) {
+      sendJson(res, 400, {
+        ok: false,
+        active: false,
+        error: 'Invalid or unsigned Pro license key.',
+      })
+      return
+    }
+
+    sendJson(res, 200, {
+      ok: true,
+      active: true,
+      planTier: dbHit?.planTier ?? 'pro_global',
+      pricing: {
+        globalUsd: '$12/mo',
+        indiaInr: '₹320/mo',
+      },
+    })
   } catch (err) {
     sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Bad request' })
   }

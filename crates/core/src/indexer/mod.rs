@@ -67,6 +67,18 @@ pub struct IndexStatus {
 /// Callback invoked when indexer status transitions meaningfully.
 pub type StatusCallback = Arc<dyn Fn(IndexStatus) + Send + Sync>;
 
+/// Lightweight notification emitted when a newly created/updated file lands inside watched folders.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileLandedEvent {
+    pub filename: String,
+    pub uri: String,
+    pub extension: String,
+}
+
+/// Callback invoked when live filesystem events land new files (`Desktop` / `Downloads`).
+pub type LandedCallback = Arc<dyn Fn(Vec<FileLandedEvent>) + Send + Sync>;
+
 /// Compute deterministic BLAKE3 hex digest for incremental re-indexing checks.
 pub fn content_hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
@@ -271,6 +283,21 @@ impl IndexerHandle {
         on_status: Option<StatusCallback>,
         options: IndexerOptions,
     ) -> crate::Result<Self> {
+        Self::start_with_events(
+            db_path, roots, pdfium_dir, embedder, on_status, None, options,
+        )
+    }
+
+    /// Start background indexing plus live newly-landed file callback for ambient pills.
+    pub fn start_with_events(
+        db_path: PathBuf,
+        roots: Vec<PathBuf>,
+        pdfium_dir: Option<PathBuf>,
+        embedder: Option<Arc<EmbeddingEngine>>,
+        on_status: Option<StatusCallback>,
+        on_landed: Option<LandedCallback>,
+        options: IndexerOptions,
+    ) -> crate::Result<Self> {
         let status = Arc::new(Mutex::new(IndexStatus::default()));
         let stop_flag = Arc::new(AtomicBool::new(false));
         let deep_parse = Arc::new(AtomicBool::new(options.deep_parse));
@@ -344,6 +371,7 @@ impl IndexerHandle {
                     &worker_deep,
                     &worker_ocr,
                     on_status.as_deref(),
+                    on_landed.as_deref(),
                     &worker_embed_tx,
                 );
             })?;
@@ -549,6 +577,7 @@ fn run_worker_loop(
     deep_parse: &Arc<AtomicBool>,
     ocr_enabled: &Arc<AtomicBool>,
     on_status: Option<&(dyn Fn(IndexStatus) + Send + Sync)>,
+    on_landed: Option<&(dyn Fn(Vec<FileLandedEvent>) + Send + Sync)>,
     embed_wake_tx: &mpsc::Sender<()>,
 ) {
     if db.stats().map(|(c, _)| c > 0).unwrap_or(false) {
@@ -630,6 +659,7 @@ fn run_worker_loop(
 
                 let home_dir = dirs::home_dir();
                 let mut any_indexed = false;
+                let mut landed_events: Vec<FileLandedEvent> = Vec::new();
                 let parse_content = deep_parse.load(Ordering::Relaxed);
                 let parse_ocr = ocr_enabled.load(Ordering::Relaxed);
                 for path in batch {
@@ -642,10 +672,20 @@ fn run_worker_loop(
                         continue;
                     }
                     if let Some((p, meta)) = collect_metadata(&path, &roots, home_dir.as_deref()) {
+                        let filename = meta.filename.clone();
+                        let uri = meta.uri.clone();
+                        let extension = meta.extension.clone();
                         let (stored, _) =
                             index_file_content(db, &p, meta, pdfium_dir, parse_content, parse_ocr);
                         if stored {
                             any_indexed = true;
+                            if landed_events.len() < 4 {
+                                landed_events.push(FileLandedEvent {
+                                    filename,
+                                    uri,
+                                    extension,
+                                });
+                            }
                         }
                     }
                 }
@@ -658,6 +698,11 @@ fn run_worker_loop(
                     guard.last_updated = latest;
                 }
                 emit_status(status, on_status);
+                if !landed_events.is_empty() {
+                    if let Some(cb) = on_landed {
+                        cb(landed_events);
+                    }
+                }
                 if any_indexed {
                     let _ = embed_wake_tx.send(());
                 }
@@ -1107,6 +1152,7 @@ mod tests {
             &stop_flag,
             &deep_parse,
             &ocr_enabled,
+            None,
             None,
             &embed_tx,
         );
