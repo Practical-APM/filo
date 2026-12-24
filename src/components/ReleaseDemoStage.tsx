@@ -37,16 +37,16 @@ interface ReleaseStepMeta {
 const DEMO_STEPS: Record<ReleaseDemoId, ReleaseStepMeta[]> = {
   'v0.4.1': [
     {
-      label: '1. Right ⌥ & 3s Corner Pill',
-      caption: 'Tap Right Option to type, hold it to speak—or drag fresh Desktop/Downloads screenshots right off the 3-second corner pill.',
+      label: '1. One-Key Wake & Corner Pill',
+      caption: 'Tap Right Option to type, hold it to speak, or grab new screenshots right off the 3-second corner preview.',
     },
     {
-      label: '2. Self-learning & ⌥1/⌥2/⌥3',
-      caption: 'Pick a file twice and Fi/o remembers it offline. Press ⌥1/⌥2/⌥3 to shrink, split, or convert without opening menus.',
+      label: '2. Smart Learning & Option+1/2/3',
+      caption: 'Correct yourself mid-sentence, let Fi/o remember favorite picks, and press Option+1/2/3 to prep files fast.',
     },
     {
-      label: '3. IDE @path & Free Weekly Plan',
-      caption: 'Press Enter in Cursor or Terminal to paste @filepath cleanly, share Team Alias Packs, and track your weekly preview meter.',
+      label: '3. Editor Paths & Team Sharing',
+      caption: 'Paste short project paths straight into code editors, share saved nicknames with teammates, and track free usage.',
     },
   ],
   'v0.4.0': [
@@ -284,7 +284,7 @@ function DemoV041({ step }: { step: number }) {
       {step === 0 && (
         <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
           <div className="flex items-center justify-between border-b border-black/8 pb-2">
-            <span className="font-mono text-[11.5px] font-semibold">Right ⌥ Reflex · Tap or Hold</span>
+            <span className="font-mono text-[11.5px] font-semibold">Right Option · Tap or Hold</span>
             <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF5F0] px-2.5 py-0.5 text-[10.5px] font-medium text-[#15803D]">
               Just landed · Drag
             </span>
@@ -295,9 +295,14 @@ function DemoV041({ step }: { step: number }) {
               <ImageIcon className="h-3.5 w-3.5 text-[#1D4ED8]" />
               <span className="text-[12px] font-medium">Screenshot_2026_12_24.png</span>
             </div>
-            <span className="rounded-full bg-[#141413] px-2.5 py-0.5 text-[10.5px] font-medium text-white">
-              Grab
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="rounded-full border border-black/10 bg-[#FAF8F5] px-2 py-0.5 text-[10px] font-medium text-[#1D4ED8]">
+                PDF
+              </span>
+              <span className="rounded-full bg-[#141413] px-2.5 py-0.5 text-[10.5px] font-medium text-white">
+                Grab
+              </span>
+            </div>
           </div>
         </div>
       )}
@@ -307,18 +312,18 @@ function DemoV041({ step }: { step: number }) {
           <div className="flex items-center justify-between border-b border-black/8 pb-2">
             <span className="font-mono text-[11.5px]">“resume wait no cover letter”</span>
             <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-medium text-[#1D4ED8]">
-              Backtracking Cleaned
+              Understood
             </span>
           </div>
           <div className="mt-2.5 flex items-center justify-between rounded-[10px] border border-black/10 bg-white px-3 py-2">
             <div>
               <div className="text-[12.5px] font-semibold">Sakar_Cover_Letter_2026.pdf</div>
               <div className="font-mono text-[10.5px] text-[#57534E]">
-                Learned #1 after 2 picks · ⌥1 Shrink · ⌥2 PDF · ⌥3 Word
+                Remembered from last picks · Option+1 Shrink · Option+2 Pages · Option+3 Word
               </div>
             </div>
             <span className="rounded bg-[#EEF5F0] px-2 py-0.5 text-[10px] font-medium text-[#15803D]">
-              Top-1
+              #1 Match
             </span>
           </div>
         </div>
@@ -329,18 +334,18 @@ function DemoV041({ step }: { step: number }) {
           <div className="flex items-center justify-between border-b border-black/8 pb-2">
             <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold">
               <Sparkles className="h-3.5 w-3.5 text-[#1D4ED8]" />
-              Cursor IDE Detected · ↵ @path
+              Cursor open · Enter pastes file path
             </span>
             <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 font-mono text-[10px] font-medium text-[#1D4ED8]">
-              ⌘↵ still copies file
+              Cmd+Enter copies file
             </span>
           </div>
           <div className="mt-2.5 rounded-[10px] border border-black/10 bg-white px-3 py-2 font-mono text-[11.5px] text-[#141413]">
-            @/Users/sakar/Filo/crates/core/src/search/mod.rs
+            @src/search/mod.rs
           </div>
           <div className="mt-2 flex items-center justify-between text-[11px] text-[#57534E]">
-            <span>Unlimited search forever · 7/30 weekly deep preview</span>
-            <span className="font-medium text-[#15803D]">.filo-aliases.json ready</span>
+            <span>Unlimited search forever · Clear weekly usage bar</span>
+            <span className="font-medium text-[#15803D]">Team nicknames ready</span>
           </div>
         </div>
       )}

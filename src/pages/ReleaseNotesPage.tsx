@@ -24,34 +24,34 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.4.1',
     version: 'v0.4.1',
     kind: 'Major Update',
-    date: 'Daily Reflexes, Learning & Team Packs',
-    headline: 'Single-key wake, a 3-second corner drop pill, self-learning search, and @filepath paste.',
+    date: 'Everyday Habits, Quick Previews & Team Sharing',
+    headline: 'Open Fi/o with one tap, grab screenshots from your screen corner, and teach Fi/o what you mean.',
     pmStory:
-      'Speed matters only when Fi/o becomes an automatic daily habit. Version 0.4.1 lets you tap or hold Right Option on macOS, catch fresh screenshots straight off a quiet 3-second corner pill, auto-learn shortcuts from the files you actually pick twice, and paste clean @filepaths directly into Cursor or Terminal.',
+      'Great tools disappear into your day. Version 0.4.1 lets you tap or hold a single key to search or speak, grab fresh screenshots or downloads off a small corner pop-up with live previews, and teaches Fi/o to bring up your favorite files automatically when you pick them more than once.',
     highlights: [
       {
         badge: 'New',
-        title: 'Single-key wake (macOS & Windows) + clipboard screenshot corner pill',
+        title: 'Open with one key & grab fresh screenshots from your corner',
         detail:
-          'Tap Right Option (Mac) or Right Alt (Windows) to type, or hold it while speaking without clashing with Alt+Tab or mouse clicks. Fresh screenshots on your clipboard or Desktop/Downloads pop up in a quiet 3-second corner pill with real photo thumbnails, Shrink/PDF prep, and 1-click Grab.',
+          'Tap Right Option (Mac) or Right Alt (Windows) to type, or hold it down while speaking—without getting in the way of Alt+Tab or clicks. When a screenshot or download arrives, a quiet 3-second corner pill pops up with a preview so you can Shrink, save as PDF, or Grab it in one click.',
       },
       {
         badge: 'New',
-        title: 'Whisper-boosted voice cleanup & automatic voice self-correction',
+        title: 'Clearer voice search when speaking softly or changing your mind',
         detail:
-          'Both local voice models and macOS system dictation now share high-pass noise cleanup and whisper volume leveling, and Fi/o remembers spoken corrections locally when you pick the real file after a misheard word.',
+          'Whether you speak quietly or correct yourself mid-sentence ("find resume, wait no, cover letter"), Fi/o filters room noise cleanly and follows your real intent. If you ever pick the right file twice after a misheard word, Fi/o learns that fix privately—and you can delete or reset any fix in Settings.',
       },
       {
         badge: 'New',
-        title: 'Smart per-file ⌥1/⌥2/⌥3 shortcuts & self-demoting search learning',
+        title: 'Simple file shortcuts (Option+1/2/3) & smarter results over time',
         detail:
-          'Press Option+1/2/3 (or Alt+1/2/3) to see and run file-aware actions (resize/PDF/WebP for photos, shrink/split/Word for PDFs). Picking a lower result demotes stale top hits automatically, and verified shortcuts export cleanly in .filo-aliases.json Team Packs.',
+          'Press Option+1, Option+2, or Option+3 (Alt+1/2/3 on Windows) on any highlighted file to resize photos, shrink PDFs, or switch formats right on the spot. Pick the same file twice and it moves straight to #1 next time; pass over an old top hit and Fi/o adjusts quietly.',
       },
       {
         badge: 'Faster',
-        title: 'Repo-relative @filepath auto-paste, live setup rep & cryptographic Pro keys',
+        title: 'Cleaner path paste in code editors, live setup practice & team sharing',
         detail:
-          'Pressing Enter inside Cursor, VS Code, or Terminal copies and auto-pastes clean git-relative @paths (⌘↵ still copies the file). Onboarding Step 2 now verifies your real Right Option key live, and offline Pro license keys verify cryptographically.',
+          'Inside Cursor, VS Code, or Terminal, pressing Enter drops the short project file path straight in while Command+Enter still copies the real file. You can also export your saved shortcuts for teammates without sharing raw files, and test your real hotkeys live during setup.',
       },
     ],
   },
