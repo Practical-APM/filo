@@ -36,16 +36,16 @@ interface ReleaseStepMeta {
 const DEMO_STEPS: Record<ReleaseDemoId, ReleaseStepMeta[]> = {
   'v0.4.0': [
     {
-      label: '1. Slash & ⌘K Actions',
-      caption: 'Type /pdf, /docx, /nobg or press ⌘K to convert, combine receipts, copy text, or ⌘⇧↵ Run & Copy.',
+      label: '1. Quick convert (⌘K)',
+      caption: 'Press ⌘K on any file—or add /pdf after your search—to convert, combine receipts, or copy all its text safely.',
     },
     {
-      label: '2. Pin voice alias',
-      caption: 'Save "my PAN card" or "Q4 deck" on any file so saying it once always pulls that exact file first.',
+      label: '2. Voice nicknames',
+      caption: 'Save "my PAN card" or "Q4 deck" on any file in Settings or Actions so saying it always brings that file up first.',
     },
     {
-      label: '3. Vault guardrails',
-      caption: '.ssh keys, Passwords, credentials, and private folders stay blocked in search and Local MCP.',
+      label: '3. Private file protection',
+      caption: 'Password lists, private keys, and blocked folders stay hidden automatically in both search and connected AI apps.',
     },
   ],
   'v0.3.6': [
@@ -270,14 +270,14 @@ function DemoV040({ step }: { step: number }) {
           <div className="flex items-center justify-between border-b border-black/8 pb-2">
             <div className="flex items-center gap-2">
               <span className="font-mono text-[11.5px] font-semibold text-[#141413]">
-                receipts /pdf
+                vendor contract
               </span>
-              <span className="rounded-full bg-[#F2EFE9] px-2 py-0.5 font-mono text-[10px] text-[#57534E]">
-                ⌘K Actions
+              <span className="rounded-full bg-[#F2EFE9] px-2 py-0.5 text-[10px] font-medium text-[#57534E]">
+                ⌘K Quick Actions
               </span>
             </div>
             <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
-              Ready for Slack
+              Originals untouched
             </span>
           </div>
           <div className="mt-2.5 rounded-[10px] border border-black/10 bg-white p-3">
@@ -289,22 +289,22 @@ function DemoV040({ step }: { step: number }) {
                   1.4 MB
                 </span>
               </div>
-              <span className="rounded-full bg-[#141413] px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#FAF8F5]">
-                ⌘⇧↵ Run &amp; Copy
+              <span className="rounded-full bg-[#141413] px-2.5 py-0.5 text-[10px] font-medium text-[#FAF8F5]">
+                Convert &amp; Paste
               </span>
             </div>
             <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10.5px]">
               <span className="rounded-full border border-[#1D4ED8]/35 bg-[#EFF6FF] px-2 py-0.5 font-medium text-[#1D4ED8]">
-                → Word (.docx)
+                Save as Word
               </span>
               <span className="rounded-full border border-black/12 bg-white px-2 py-0.5 text-[#57534E]">
-                Receipts → PDF
+                Combine Photos → PDF
               </span>
               <span className="rounded-full border border-black/12 bg-white px-2 py-0.5 text-[#57534E]">
                 Copy Full Text
               </span>
               <span className="rounded-full border border-black/12 bg-white px-2 py-0.5 text-[#57534E]">
-                Slice / Clean PNG
+                Shrink Screenshot
               </span>
             </div>
           </div>
@@ -316,18 +316,18 @@ function DemoV040({ step }: { step: number }) {
           <div className="flex items-center justify-between border-b border-black/8 pb-2">
             <span className="font-mono text-[12px] text-[#141413]">my PAN card</span>
             <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
-              Alias · #1 Match
+              Nickname · #1 Match
             </span>
           </div>
           <div className="mt-2.5 flex items-center justify-between rounded-[10px] border border-black/10 bg-white px-3 py-2.5">
             <div>
               <div className="text-[12.5px] font-semibold">scan_doc_2024_final.pdf</div>
               <div className="text-[11px] text-[#57534E]">
-                Alias · &ldquo;my PAN card&rdquo; · Documents/Identity
+                Saved nickname · &ldquo;my PAN card&rdquo; · Documents/Identity
               </div>
             </div>
             <span className="rounded bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
-              Frecency boosted
+              Always on top
             </span>
           </div>
         </div>
@@ -337,17 +337,17 @@ function DemoV040({ step }: { step: number }) {
         <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
           <div className="flex items-center gap-2 text-[12px] font-semibold">
             <ShieldCheck className="h-4 w-4 text-[#15803D]" />
-            <span>Sensitive-File Vault Exclusion · Protected</span>
+            <span>Private File Protection · On</span>
           </div>
           <div className="mt-2.5 space-y-1.5 rounded-[10px] border border-black/8 bg-white p-3 text-[11.5px]">
             <div className="flex items-center justify-between text-[#8C877E]">
-              <span>~/.ssh/id_ed25519 · Passwords/ · *.pem · *credentials*</span>
+              <span>Password files, private keys &amp; blocked folders</span>
               <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10px] font-medium text-[#15803D]">
                 Hidden
               </span>
             </div>
             <div className="flex items-center justify-between text-[#141413]">
-              <span>Enforced across both Overlay Search &amp; AI MCP tools</span>
+              <span>Kept hidden in both Fi/o Search &amp; connected AI apps</span>
               <Check className="h-3.5 w-3.5 text-[#15803D]" />
             </div>
           </div>

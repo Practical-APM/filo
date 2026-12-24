@@ -24,34 +24,34 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.4.0',
     version: 'v0.4.0',
     kind: 'Major Update',
-    date: 'Phase 4 Complete · Quick Actions & Safe Context',
-    headline: 'Convert & slice files in place, pin voice aliases, and protect sensitive folders automatically.',
+    date: 'Everyday File Prep, Nicknames & Privacy',
+    headline: 'Change a file format, save voice nicknames, and keep private files hidden.',
     pmStory:
-      'Finding a file fast is great—until you realize a PDF needs to be a Word doc, a screenshot is twice too wide, or a spreadsheet has 4,000 extra rows. Version 0.4.0 completes Phase 4: prepare clean ready-to-drop copies right inside Fi/o without touching your originals, pin personal voice nicknames, and block credential files automatically.',
+      'Finding a file is only half the job—often a PDF needs to be a Word doc, a few receipt photos need to become one PDF, or a spreadsheet has thousands of extra rows. Version 0.4.0 lets you make ready-to-send copies right inside Fi/o without touching your original files, save personal voice nicknames, and hide sensitive folders automatically.',
     highlights: [
       {
         badge: 'New',
-        title: 'All-Type Local Convert, Receipts → PDF, Sheet Tables & Batch Rename',
+        title: 'Convert, shrink, and combine files safely',
         detail:
-          'Turn PDFs into Word (.docx), plain text (.txt), single PNGs, All-Pages PNG zips, or lighter split/merged PDFs; wrap Word, Notes, Code, Spreadsheets, or multiple receipt photos straight into clean multi-page PDFs; slice Excel/CSV rows; strip photo backgrounds; and batch-rename or ZIP files without touching originals.',
+          'Turn a PDF into a Word doc or plain text, combine receipt photos into a single PDF, remove solid image backgrounds, or pull just the rows you searched for from a big spreadsheet. Originals stay untouched.',
       },
       {
         badge: 'New',
-        title: 'Slash Shortcuts, ⌘K Action Palette, Copy Full Text & ⌘⇧↵ Run & Copy',
+        title: 'One Actions menu (⌘K) & instant text copy',
         detail:
-          'Drop quick shortcuts (/pdf, /docx, /txt, /webp, /nobg, /resize 800, /split 1-3) or open the ⌘K action palette to filter actions with arrow keys, copy a file’s full readable text in one click, or run + copy/paste converted files in a single keystroke.',
+          'Press ⌘K (or Ctrl+K on Windows) on any file to convert it, copy all readable text straight to your clipboard, or add /pdf after a search to convert and paste in one go.',
       },
       {
         badge: 'New',
-        title: 'Personal Voice Aliases ("my PAN card", "Q4 deck")',
+        title: 'Personal voice nicknames (like "my PAN card")',
         detail:
-          'Pin any everyday phrase to a file right inside Actions and manage your saved nicknames under Command Center → Safety & Aliases—plus smarter learning from your frequent picks.',
+          'Save easy everyday nicknames inside Settings → Safety & Aliases—or on any search result—so saying "my PAN card" or "Q4 deck" always puts that exact file first.',
       },
       {
         badge: 'Fixed',
-        title: 'Sensitive-File Guardrail ON by default',
+        title: 'Private files & password folders stay hidden by default',
         detail:
-          'Automatically keeps .ssh keys, Passwords, Keychain files, credentials, and custom blocked words out of both overlay search results and Local MCP AI tools.',
+          'Password files, private keys, and any personal keywords you add are hidden automatically across both search results and connected AI tools.',
       },
     ],
   },
