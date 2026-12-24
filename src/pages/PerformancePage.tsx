@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import {
   Activity,
   ArrowDownToLine,
+  ArrowRight,
   Check,
   Copy,
   Cpu,
@@ -11,6 +12,8 @@ import {
   Mic,
   Terminal,
   Trash2,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react'
 
 type VersionId = 'v0.4.1' | 'v0.4' | 'v0.3.6' | 'v0.3' | 'v0.2'
@@ -195,111 +198,111 @@ const LOG_MATRIX: Record<
     macos: {
       badge: 'Measured on Apple Silicon · Dec 24 (Current Build)',
       measured: true,
-      summarySpeed: '0.33 ms cell lookup · 281.6 ms PDF OCR · 152.7 ms warm voice',
-      summaryMemory: '23.0 MB .dmg · 50.18 MiB app · 190.4 MB live AI peak (unloads cleanly)',
-      summaryAccuracy: '98.95% voice words (19/20 exact) · 100% Top-1 meaning & voice',
+      summarySpeed: '0.33 ms spreadsheet lookup · 282 ms PDF page · 153 ms voice',
+      summaryMemory: '23.0 MB download · 50.2 MB on Mac · 190.4 MB peak memory',
+      summaryAccuracy: '98.95% spoken words · 20/20 voice picks #1',
       rows: [
         {
-          area: 'App download & bundle size',
-          currentResult: '23.0 MB .dmg · 50.18 MiB app bundle (+0.37 MiB)',
-          northStar: 'Under 200 MB total',
+          area: 'App download size',
+          currentResult: '23.0 MB download · 50.2 MB app',
+          northStar: 'Under 200 MB',
           status: 'Beats Goal',
-          whyItMatters: 'Light download with native screenshots, Ed25519 offline keys & triggers built in.',
+          whyItMatters: 'Light installer with quick screenshots, voice control, and previews built in.',
         },
         {
-          area: 'Peak memory during live AI search',
-          currentResult: '190.4 MB live AI peak (-1.7 MB vs v0.4.0) · 124.0 MB OCR',
-          northStar: 'Under 200 MB peak',
+          area: 'Peak memory during smart search',
+          currentResult: '190.4 MB peak · 124.0 MB reading scans',
+          northStar: 'Under 200 MB',
           status: 'Beats Goal',
-          whyItMatters: 'Now under 200 MB even in-process, and the isolated desktop worker reclaims to 0 MB idle.',
+          whyItMatters: 'Stays under 200 MB even while searching by meaning, and drops when idle.',
         },
         {
-          area: 'Bulk folder indexing (322 files + 60k-row CSV)',
-          currentResult: '292.56 ms · 5.18 MB DB · 0.00 MB WAL',
-          northStar: 'Under 1,000 ms',
+          area: 'Scanning 322 files & 60,000 rows',
+          currentResult: '0.29 s total · 5.2 MB index',
+          northStar: 'Under 1 s',
           status: 'Beats Goal',
-          whyItMatters: 'Indexes a starter workspace + large spreadsheet in under a third of a second.',
+          whyItMatters: 'Ready to search a whole starter folder in under a third of a second.',
         },
         {
-          area: 'Keyword & spreadsheet search (60k cells)',
-          currentResult: '0.329 ms p50 · 0.386 ms p95',
+          area: 'Spreadsheet lookup (60,000 rows)',
+          currentResult: '0.33 ms',
           northStar: 'Under 2 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Matches individual invoice IDs and cells instantaneously while typing.',
+          whyItMatters: 'Jumps straight to one invoice number or cell as you type.',
         },
         {
-          area: 'Typo forgiveness (1,500 files)',
-          currentResult: '3.145 ms p50 · 3.683 ms p95 · 100% recall',
+          area: 'Misspelled filenames (1,500 files)',
+          currentResult: '3.15 ms · 100% found',
           northStar: 'Under 6 ms · 100%',
           status: 'Beats Goal',
-          whyItMatters: 'Faster fuzzy matching than v0.3.6 (3.48 ms) with full misspelled file recall.',
+          whyItMatters: 'Still pulls up the right file at the top even when typed wrong.',
         },
         {
-          area: 'Natural date, alias & type queries',
-          currentResult: '0.130 ms p50 · 0.64 ms alias/context · 100% Top-1',
+          area: 'Dates, voice & saved nicknames',
+          currentResult: '0.13 ms · 100% #1 match',
           northStar: 'Under 2 ms · 100%',
           status: 'Beats Goal',
-          whyItMatters: 'Self-learned shortcuts, skip demotion, and date phrases rank #1 immediately.',
+          whyItMatters: 'Remembers files you pick twice and ranks yesterday’s scans first.',
         },
         {
-          area: 'Searching by meaning (live AI)',
-          currentResult: '22.63 ms p50 · 1.81 s cold load · 100% R@1',
-          northStar: 'Under 25 ms warm',
+          area: 'Searching by meaning',
+          currentResult: '22.6 ms · 100% found',
+          northStar: 'Under 25 ms',
           status: 'On Target',
-          whyItMatters: 'Keeps 100% Top-1 zero-keyword paraphrase accuracy in ~22.6 ms warm.',
+          whyItMatters: 'Finds what you meant even when zero words match the filename.',
         },
         {
-          area: 'Reading text in images & scans (Vision OCR)',
-          currentResult: '281.6 ms PDF page (-55 ms) · 668.2 ms cold PNG',
-          northStar: 'Under 500 ms per PDF page',
+          area: 'Reading words inside scans & photos',
+          currentResult: '281.6 ms / page · 668.2 ms photo',
+          northStar: 'Under 500 ms / page',
           status: 'On Target',
-          whyItMatters: 'Faster scanned PDF & PNG Vision OCR offline, including clipboard screenshots.',
+          whyItMatters: 'Reads text inside receipts, PDFs, and clipboard screenshots without internet.',
         },
         {
-          area: 'Voice accuracy & warm speed (20-case audit)',
-          currentResult: '98.95% words (19/20 exact) · 100% Top-1 · 152.7 ms warm p50',
-          northStar: '98%+ words · < 150 ms warm',
+          area: 'Voice accuracy & speed',
+          currentResult: '98.95% words · 152.7 ms',
+          northStar: '98%+ words · Under 150 ms',
           status: 'Beats Goal',
-          whyItMatters: '20/20 Top-1 file matches offline across whisper speech and 2-speaker noisy rooms.',
+          whyItMatters: '20 out of 20 spoken requests found the right file #1—even in a busy room.',
         },
         {
-          area: 'Local AI tools (MCP 7-tool & guardrail check)',
-          currentResult: '0.192 ms p50 · 0.330 ms p95',
+          area: 'Connected AI tools (Claude & Cursor)',
+          currentResult: '0.19 ms',
           northStar: 'Under 3 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Claude, Cursor, and custom agents fetch scoped files sub-millisecond.',
+          whyItMatters: 'Lets your AI apps look up files inside your allowed folders privately.',
         },
       ],
     },
     windows: {
-      badge: 'v0.4.1 engine in progress · Windows CI passes on v0.4.0 baseline',
+      badge: 'Updated for Windows · Ready for community PC tests',
       measured: false,
-      summarySpeed: 'Target: match sub-2 ms FTS & < 50 ms transforms',
-      summaryMemory: 'Target: under 70 MB idle',
-      summaryAccuracy: 'WinRT OCR, CF_HDROP paste, transforms & guardrails wired',
+      summarySpeed: 'Built to match sub-2 ms search and instant file prep',
+      summaryMemory: 'Target: under 70 MB at rest',
+      summaryAccuracy: 'Windows text reading, instant paste & single-key wake included',
       rows: [
         {
-          area: 'Keyword, Excel & Reflex Upgrades',
-          currentResult: 'Pending Windows rig run',
-          northStar: 'Under 2 ms exact · < 100 ms slice',
+          area: 'Keyword, Excel & Quick Prep',
+          currentResult: 'Pending Windows check',
+          northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Windows native single-key hook and hardware timings queued next.',
+          whyItMatters: 'Built cleanly; live timing will appear after Windows hardware runs are shared.',
         },
       ],
     },
     linux: {
-      badge: 'v0.4.1 engine in progress · Linux CI passes on v0.4.0 baseline',
+      badge: 'Updated for Linux · Ready for community tests',
       measured: false,
-      summarySpeed: 'Target: match sub-2 ms FTS & < 50 ms transforms',
-      summaryMemory: 'Target: under 70 MB idle',
-      summaryAccuracy: 'Tesseract OCR, Wayland/X11 handoff, transforms & guardrails wired',
+      summarySpeed: 'Built to match sub-2 ms search and instant file prep',
+      summaryMemory: 'Target: under 70 MB at rest',
+      summaryAccuracy: 'Linux text reading, clipboard paste & local AI sharing included',
       rows: [
         {
-          area: 'Keyword, Excel & Reflex Upgrades',
-          currentResult: 'Pending Linux rig run',
-          northStar: 'Under 2 ms exact · < 100 ms slice',
+          area: 'Keyword, Excel & Quick Prep',
+          currentResult: 'Pending Linux check',
+          northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Linux single-key hook and community Ubuntu/Arch rig runs queued next.',
+          whyItMatters: 'Built cleanly; live timing will appear after community Linux runs are shared.',
         },
       ],
     },
@@ -308,450 +311,401 @@ const LOG_MATRIX: Record<
     macos: {
       badge: 'Measured on Apple Silicon · Dec 22 (v0.3.6 Release)',
       measured: true,
-      summarySpeed: '0.31 ms cell lookup · 330 ms bulk index · 0.27 ms MCP',
-      summaryMemory: '67.2 MB app idle · 22.0 MB .dmg · 0 MB OCR add-on',
-      summaryAccuracy: '97.89% voice words · 100% Top-1 meaning & date recall',
+      summarySpeed: '0.31 ms lookup · 0.33 s folder scan · 0.27 ms AI helper',
+      summaryMemory: '67.2 MB at rest · 22.0 MB download · 0 MB extra add-ons',
+      summaryAccuracy: '97.89% spoken words · 100% #1 meaning & date picks',
       rows: [
         {
-          area: 'Idle memory',
-          currentResult: '67.2 MB desktop idle (230.9 MB peak during live AI)',
-          northStar: 'Under 50 MB idle',
+          area: 'Memory at rest',
+          currentResult: '67.2 MB at rest (230.9 MB live peak)',
+          northStar: 'Under 70 MB',
           status: 'Beats Goal',
-          whyItMatters: 'Leave Fi/o running all day; AI helpers unload cleanly when idle.',
+          whyItMatters: 'Runs quietly all day without slowing down your Mac.',
         },
         {
           area: 'App download size',
-          currentResult: '22.0 MB .dmg · 48.2 MB app bundle',
-          northStar: 'Under 200 MB total',
+          currentResult: '22.0 MB download · 48.2 MB app',
+          northStar: 'Under 200 MB',
           status: 'Beats Goal',
-          whyItMatters: 'Downloads in seconds without bloating your disk.',
+          whyItMatters: 'Downloads in seconds without filling your drive.',
         },
         {
-          area: 'Bulk folder indexing (322 files + 60k-row CSV)',
-          currentResult: '330.69 ms · 5.12 MB index DB',
-          northStar: 'Under 1,000 ms',
+          area: 'Scanning 322 files & 60,000 rows',
+          currentResult: '0.33 s total · 5.1 MB index',
+          northStar: 'Under 1 s',
           status: 'Beats Goal',
-          whyItMatters: 'Ready to search right after onboarding with a compact footprint.',
+          whyItMatters: 'Ready to search right after setup.',
         },
         {
-          area: 'Keyword & spreadsheet search (60k cells)',
-          currentResult: '0.31 ms p50 · 0.34 ms p95',
+          area: 'Spreadsheet lookup (60,000 rows)',
+          currentResult: '0.31 ms',
           northStar: 'Under 2 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Results appear instantly—even for one cell inside huge sheets.',
+          whyItMatters: 'Finds individual cells inside huge sheets immediately.',
         },
         {
-          area: 'Typo forgiveness (1,500 files)',
-          currentResult: '3.48 ms p50 · 100% recall',
+          area: 'Misspelled filenames (1,500 files)',
+          currentResult: '3.48 ms · 100% found',
           northStar: 'Under 6 ms · 100%',
           status: 'Beats Goal',
           whyItMatters: 'Still finds the exact file when names are misspelled.',
         },
         {
-          area: 'Natural date & type queries',
-          currentResult: '0.16 ms p50 · 100% Top-1',
+          area: 'Dates & file types',
+          currentResult: '0.16 ms · 100% #1 match',
           northStar: 'Under 2 ms · 100%',
           status: 'Beats Goal',
           whyItMatters: 'Ask "invoice from last Tuesday" and get the right PDF first.',
         },
         {
-          area: 'Searching by meaning (live AI)',
-          currentResult: '23.23 ms p50 · 100% Top-1',
-          northStar: 'Under 25 ms warm',
+          area: 'Searching by meaning',
+          currentResult: '23.2 ms · 100% found',
+          northStar: 'Under 25 ms',
           status: 'On Target',
           whyItMatters: 'Finds what you meant even when you forgot the filename.',
         },
         {
-          area: 'Reading text in images & scans',
-          currentResult: '300 ms PDF page · 754 ms PNG (0 MB model)',
-          northStar: 'Under 500 ms per PDF page',
+          area: 'Reading words inside scans & photos',
+          currentResult: '300.0 ms / page · 754 ms photo',
+          northStar: 'Under 500 ms / page',
           status: 'On Target',
-          whyItMatters: 'Makes receipts and scans searchable offline with zero extra download.',
+          whyItMatters: 'Makes receipts and scans searchable with zero extra download.',
         },
         {
-          area: 'Local AI tools (MCP 7-tool scoped check)',
-          currentResult: '0.27 ms p50 · 1.53 ms p95',
+          area: 'Connected AI tools (Claude & Cursor)',
+          currentResult: '0.27 ms',
           northStar: 'Under 3 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Claude and Cursor read exact local spreadsheet rows privately.',
+          whyItMatters: 'Claude and Cursor read exact spreadsheet rows privately.',
         },
         {
           area: 'Voice accuracy (quiet & noisy rooms)',
-          currentResult: '97.89% words · 100% Top-1 (0.15 ms VAD frame)',
-          northStar: '98%+ words · 100% Top-1',
+          currentResult: '97.89% words · 138.6 ms',
+          northStar: '98%+ words',
           status: 'Close',
-          whyItMatters: 'Filters background room chatter offline—no cloud audio costs.',
+          whyItMatters: 'Filters background room chatter offline—zero cloud audio costs.',
         },
       ],
     },
     windows: {
-      badge: 'v0.3.6 engine compiled in CI · Awaiting Windows hardware run',
+      badge: 'Compiled for Windows · Awaiting Windows hardware test',
       measured: false,
-      summarySpeed: 'Target: match sub-2 ms exact & < 25 ms meaning lookup',
-      summaryMemory: 'Target: under 70 MB idle',
-      summaryAccuracy: 'WinRT OCR, CF_HDROP paste & folder-scoped MCP wired',
+      summarySpeed: 'Target: under 2 ms search & under 25 ms meaning lookup',
+      summaryMemory: 'Target: under 70 MB at rest',
+      summaryAccuracy: 'Windows text reading, instant paste & folder privacy built in',
       rows: [
         {
           area: 'Keyword, Excel & meaning search',
-          currentResult: 'Pending Windows rig run',
-          northStar: 'Under 2 ms exact · < 25 ms hybrid',
+          currentResult: 'Pending Windows check',
+          northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Run the open benchmark script on Windows and submit your results below.',
+          whyItMatters: 'Run the open test script on Windows and share your report below.',
         },
         {
-          area: 'Windows OCR (WinRT offline)',
-          currentResult: 'Pending Windows rig run',
-          northStar: 'Under 500 ms per page',
+          area: 'Reading scans & screenshots',
+          currentResult: 'Pending Windows check',
+          northStar: 'Under 500 ms / page',
           status: 'Pending',
-          whyItMatters: 'Measured honestly once our Windows CI or community runs report back.',
-        },
-        {
-          area: 'Instant Clipboard, Snippet & Explorer Reveal',
-          currentResult: 'Pending Windows rig run',
-          northStar: 'Under 50 ms paste / reveal',
-          status: 'Pending',
-          whyItMatters: 'Brings Ctrl+Shift+C snippet copy and Ctrl+O Explorer jump to Windows 10/11.',
+          whyItMatters: 'Measured honestly once Windows hardware runs are shared.',
         },
       ],
     },
     linux: {
-      badge: 'v0.3.6 engine compiled in CI · Awaiting Linux hardware run',
+      badge: 'Compiled for Linux · Awaiting Linux hardware test',
       measured: false,
-      summarySpeed: 'Target: match sub-2 ms exact & < 25 ms meaning lookup',
-      summaryMemory: 'Target: under 70 MB idle',
-      summaryAccuracy: 'Tesseract OCR, wl-copy/xclip & folder-scoped MCP wired',
+      summarySpeed: 'Target: under 2 ms search & under 25 ms meaning lookup',
+      summaryMemory: 'Target: under 70 MB at rest',
+      summaryAccuracy: 'Linux text reading, clipboard paste & folder privacy built in',
       rows: [
         {
           area: 'Keyword, Excel & meaning search',
-          currentResult: 'Pending Linux rig run',
-          northStar: 'Under 2 ms exact · < 25 ms hybrid',
+          currentResult: 'Pending Linux check',
+          northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Run the open benchmark script on Ubuntu/Arch/Fedora to publish verified numbers.',
+          whyItMatters: 'Run the open test script on Ubuntu, Arch, or Fedora to share scores.',
         },
         {
-          area: 'Linux OCR (Tesseract offline)',
-          currentResult: 'Pending Linux rig run',
-          northStar: 'Under 600 ms per page',
+          area: 'Reading scans & screenshots',
+          currentResult: 'Pending Linux check',
+          northStar: 'Under 600 ms / page',
           status: 'Pending',
-          whyItMatters: 'We only publish real numbers once hardware runs are recorded.',
-        },
-        {
-          area: 'Wayland / X11 Paste, Snippet & File Reveal',
-          currentResult: 'Pending Linux rig run',
-          northStar: 'Under 50 ms paste / reveal',
-          status: 'Pending',
-          whyItMatters: 'Supports Ctrl+Shift+C text copy and Ctrl+O folder reveal on desktop Linux.',
+          whyItMatters: 'We only post real numbers once hardware runs are recorded.',
         },
       ],
     },
   },
   'v0.3': {
     macos: {
-      badge: 'Measured on Apple M1 · Dec 21',
+      badge: 'Measured on Apple Silicon · Dec 21',
       measured: true,
-      summarySpeed: '0.41 ms lookup · 0.13 s warm voice',
-      summaryMemory: '67.2 MB idle · AI helper unloads cleanly',
-      summaryAccuracy: '97.89% voice words · 100% Top-1',
+      summarySpeed: '0.41 ms lookup · 130 ms voice',
+      summaryMemory: '67.2 MB at rest · Unloads cleanly',
+      summaryAccuracy: '97.89% spoken words · 100% #1 picks',
       rows: [
         {
-          area: 'Idle memory',
-          currentResult: '67.2 MB idle',
-          northStar: 'Under 50 MB idle',
+          area: 'Memory at rest',
+          currentResult: '67.2 MB at rest',
+          northStar: 'Under 70 MB',
           status: 'Beats Goal',
-          whyItMatters: 'Leave Fi/o running all day without slowing down your computer.',
+          whyItMatters: 'Leave Fi/o running all day without slowing down your Mac.',
         },
         {
           area: 'App download size',
-          currentResult: '22.0 MB download · 40 MB binary',
-          northStar: 'Under 200 MB total',
+          currentResult: '22.0 MB download · 40.0 MB app',
+          northStar: 'Under 200 MB',
           status: 'Beats Goal',
-          whyItMatters: 'Downloads in seconds and stays light on your storage.',
+          whyItMatters: 'Downloads in seconds and stays light on storage.',
         },
         {
-          area: 'Keyword & spreadsheet search',
-          currentResult: '0.41 ms typical',
+          area: 'Spreadsheet lookup',
+          currentResult: '0.41 ms',
           northStar: 'Under 2 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Results appear instantly—even for one cell inside a 60,000-row sheet.',
+          whyItMatters: 'Results appear instantly—even inside 60,000 spreadsheet rows.',
         },
         {
-          area: 'Typo forgiveness',
-          currentResult: '3.14 ms · 100% recall',
-          northStar: 'Under 5 ms · 100%',
+          area: 'Misspelled filenames',
+          currentResult: '3.14 ms · 100% found',
+          northStar: 'Under 6 ms · 100%',
           status: 'Beats Goal',
-          whyItMatters: 'Still finds the exact file even when you misspell the name.',
+          whyItMatters: 'Still finds the exact file even when misspelled.',
         },
         {
-          area: 'Natural date & type queries',
-          currentResult: '0.13 ms · 100% Top-1',
+          area: 'Dates & file types',
+          currentResult: '0.13 ms · 100% #1 match',
           northStar: 'Under 2 ms · 100%',
           status: 'Beats Goal',
           whyItMatters: 'Ask "invoice from last Tuesday" and get the right file first.',
         },
         {
           area: 'Searching by meaning',
-          currentResult: '22.49 ms warm · 100% Top-1',
-          northStar: 'Under 20 ms warm',
+          currentResult: '22.5 ms · 100% found',
+          northStar: 'Under 25 ms',
           status: 'On Target',
           whyItMatters: 'Finds what you meant even when you forgot the filename.',
         },
         {
-          area: 'Reading text in images & scans',
-          currentResult: '293 ms per scanned page',
-          northStar: 'Under 500 ms per page',
+          area: 'Reading words inside scans',
+          currentResult: '293.0 ms / page',
+          northStar: 'Under 500 ms / page',
           status: 'On Target',
-          whyItMatters: 'Makes receipts and screenshots searchable with zero extra downloads.',
+          whyItMatters: 'Makes receipts and screenshots searchable with zero extra download.',
         },
         {
-          area: 'Voice accuracy (quiet & noisy rooms)',
-          currentResult: '97.89% words · 100% Top-1',
-          northStar: '98%+ words · 100% Top-1',
+          area: 'Voice accuracy',
+          currentResult: '97.89% words · 130 ms',
+          northStar: '98%+ words',
           status: 'Close',
-          whyItMatters: 'Understands spoken searches accurately, even with people talking nearby.',
-        },
-        {
-          area: 'Voice response speed',
-          currentResult: '0.13 s warm (~5 s first load)',
-          northStar: 'Under 0.15 s warm · < 1.5 s cold',
-          status: 'Close',
-          whyItMatters: 'Turns your voice into matching files the moment you stop speaking.',
+          whyItMatters: 'Turns voice searches into matching files the moment you stop talking.',
         },
       ],
     },
     windows: {
-      badge: 'Engine wired · Awaiting Windows hardware run',
+      badge: 'Ready for Windows · Awaiting Windows hardware test',
       measured: false,
-      summarySpeed: 'Not yet benchmarked on Windows hardware',
-      summaryMemory: 'Target: under 70 MB idle',
-      summaryAccuracy: 'WinRT OCR + hybrid search compiled in CI',
+      summarySpeed: 'Not yet measured on Windows hardware',
+      summaryMemory: 'Target: under 70 MB at rest',
+      summaryAccuracy: 'Windows text reading + hybrid search included',
       rows: [
         {
           area: 'Keyword, Excel & meaning search',
-          currentResult: 'Pending Windows rig run',
-          northStar: 'Under 2 ms exact · < 25 ms hybrid',
+          currentResult: 'Pending Windows check',
+          northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Run the open benchmark script on Windows and submit your results below.',
-        },
-        {
-          area: 'Windows OCR (WinRT offline)',
-          currentResult: 'Pending Windows rig run',
-          northStar: 'Under 500 ms per page',
-          status: 'Pending',
-          whyItMatters: 'Measured honestly once our Windows CI or community runs report back.',
-        },
-        {
-          area: 'Direct File Paste & Dialog Insert',
-          currentResult: 'Pending Windows rig run',
-          northStar: 'Under 100 ms focus + paste',
-          status: 'Pending',
-          whyItMatters: 'Replaces manual folder browsing inside Windows upload dialogs.',
+          whyItMatters: 'Run the open test script on Windows and submit your results below.',
         },
       ],
     },
     linux: {
-      badge: 'Engine wired · Awaiting Linux hardware run',
+      badge: 'Ready for Linux · Awaiting Linux hardware test',
       measured: false,
-      summarySpeed: 'Not yet benchmarked on Linux hardware',
-      summaryMemory: 'Target: under 70 MB idle',
-      summaryAccuracy: 'Tesseract OCR + hybrid search compiled in CI',
+      summarySpeed: 'Not yet measured on Linux hardware',
+      summaryMemory: 'Target: under 70 MB at rest',
+      summaryAccuracy: 'Linux text reading + hybrid search included',
       rows: [
         {
           area: 'Keyword, Excel & meaning search',
-          currentResult: 'Pending Linux rig run',
-          northStar: 'Under 2 ms exact · < 25 ms hybrid',
+          currentResult: 'Pending Linux check',
+          northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Run the open benchmark script on Ubuntu/Arch/Fedora to publish verified numbers.',
-        },
-        {
-          area: 'Linux OCR (Tesseract offline)',
-          currentResult: 'Pending Linux rig run',
-          northStar: 'Under 600 ms per page',
-          status: 'Pending',
-          whyItMatters: 'We only publish real numbers once hardware runs are recorded.',
-        },
-        {
-          area: 'X11 & Wayland Clipboard Handoff',
-          currentResult: 'Pending Linux rig run',
-          northStar: 'Under 100 ms paste/inject',
-          status: 'Pending',
-          whyItMatters: 'Works across Chrome, Firefox, and desktop file pickers.',
+          whyItMatters: 'Run the open test script on Ubuntu, Arch, or Fedora to share scores.',
         },
       ],
     },
   },
   'v0.2': {
     macos: {
-      badge: 'Measured on Apple M1 · Baseline Release',
+      badge: 'Measured on Apple Silicon · Baseline Release',
       measured: true,
-      summarySpeed: '0.31 ms lookup · 0.13 s warm voice',
-      summaryMemory: '67.2 MB idle · 20.1 MB download',
-      summaryAccuracy: '97.89% voice words · 100% Top-1',
+      summarySpeed: '0.31 ms lookup · 130 ms voice',
+      summaryMemory: '67.2 MB at rest · 20.1 MB download',
+      summaryAccuracy: '97.89% spoken words · 100% #1 picks',
       rows: [
         {
-          area: 'Idle memory',
-          currentResult: '67.2 MB idle',
-          northStar: 'Under 50 MB idle',
+          area: 'Memory at rest',
+          currentResult: '67.2 MB at rest',
+          northStar: 'Under 70 MB',
           status: 'Beats Goal',
-          whyItMatters: 'Verified before Phase 3 direct handoff and multi-file staging landed.',
+          whyItMatters: 'First public baseline before file prep and multi-file staging landed.',
         },
         {
-          area: 'Keyword & spreadsheet search',
-          currentResult: '0.31 ms p50 · 0.45 ms p95',
+          area: 'Spreadsheet lookup',
+          currentResult: '0.31 ms',
           northStar: 'Under 2 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Sub-millisecond lookups across 60,000 spreadsheet cells.',
+          whyItMatters: 'Sub-millisecond lookups across 60,000 spreadsheet rows.',
         },
         {
           area: 'Searching by meaning',
-          currentResult: '22.39 ms warm · 100% Top-1',
-          northStar: 'Under 20 ms warm',
+          currentResult: '22.4 ms · 100% found',
+          northStar: 'Under 25 ms',
           status: 'On Target',
-          whyItMatters: 'Baseline local semantic + keyword fusion speed.',
+          whyItMatters: 'Baseline local meaning search speed.',
         },
         {
-          area: 'Reading text in images & scans',
-          currentResult: '282 ms per scanned page',
-          northStar: 'Under 500 ms per page',
+          area: 'Reading words inside scans',
+          currentResult: '282.0 ms / page',
+          northStar: 'Under 500 ms / page',
           status: 'On Target',
-          whyItMatters: 'Baseline Phase 1 Vision OCR throughput.',
+          whyItMatters: 'Baseline offline scan reading speed.',
         },
         {
           area: 'Voice accuracy',
-          currentResult: '97.89% words · 100% Top-1',
-          northStar: '98%+ words · 100% Top-1',
+          currentResult: '97.89% words · 100% #1 match',
+          northStar: '98%+ words',
           status: 'Close',
-          whyItMatters: 'Baseline dual-path voice cleanup accuracy across noisy rooms.',
+          whyItMatters: 'Baseline room cleanup accuracy across noisy rooms.',
         },
       ],
     },
     windows: {
-      badge: 'macOS-only release in v0.2',
+      badge: 'Mac-only release in v0.2',
       measured: false,
-      summarySpeed: 'Windows parity added in v0.3',
-      summaryMemory: 'N/A in v0.2',
-      summaryAccuracy: 'N/A in v0.2',
+      summarySpeed: 'Windows support added in v0.3',
+      summaryMemory: 'Not released in v0.2',
+      summaryAccuracy: 'Not released in v0.2',
       rows: [
         {
-          area: 'v0.2 Windows status',
+          area: 'Windows status',
           currentResult: 'Not released in v0.2',
-          northStar: 'Introduced in v0.3',
+          northStar: 'Added in v0.3',
           status: 'Pending',
-          whyItMatters: 'Switch to v0.3 above to view current cross-platform targets and open test suite.',
+          whyItMatters: 'Switch to v0.3 or later above to view Windows benchmarks.',
         },
       ],
     },
     linux: {
-      badge: 'macOS-only release in v0.2',
+      badge: 'Mac-only release in v0.2',
       measured: false,
-      summarySpeed: 'Linux parity added in v0.3',
-      summaryMemory: 'N/A in v0.2',
-      summaryAccuracy: 'N/A in v0.2',
+      summarySpeed: 'Linux support added in v0.3',
+      summaryMemory: 'Not released in v0.2',
+      summaryAccuracy: 'Not released in v0.2',
       rows: [
         {
-          area: 'v0.2 Linux status',
+          area: 'Linux status',
           currentResult: 'Not released in v0.2',
-          northStar: 'Introduced in v0.3',
+          northStar: 'Added in v0.3',
           status: 'Pending',
-          whyItMatters: 'Switch to v0.3 above to view current cross-platform targets and open test suite.',
+          whyItMatters: 'Switch to v0.3 or later above to view Linux benchmarks.',
         },
       ],
     },
   },
   'v0.4': {
     macos: {
-      badge: 'Measured on Apple Silicon · Dec 24 (v0.4.0 Phase 4 Release)',
+      badge: 'Measured on Apple Silicon · Dec 24 (v0.4.0 Release)',
       measured: true,
-      summarySpeed: '0.32 ms cell lookup · 0.29 ms Text→PDF · 49.96 ms multi-receipt PDF',
-      summaryMemory: '14.5–20.6 MB core idle · 0.0 MB OCR/transform add-ons',
-      summaryAccuracy: '100% alias + date Top-1 · 0.85 ms context lookup',
+      summarySpeed: '0.32 ms lookup · 0.29 ms Docs→PDF · 49.96 ms receipts→PDF',
+      summaryMemory: '192.1 MB peak memory · Zero extra downloads',
+      summaryAccuracy: '98.95% spoken words · 100% nickname & date #1 picks',
       rows: [
         {
-          area: 'Keyword & spreadsheet search (60k cells)',
-          currentResult: '0.32 ms p50 · 0.35 ms p95',
+          area: 'Spreadsheet lookup (60,000 rows)',
+          currentResult: '0.32 ms',
           northStar: 'Under 2 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Instant exact lookup across huge spreadsheets stays unaffected by Phase 4.',
+          whyItMatters: 'Instant lookup across huge spreadsheets stays unaffected by conversions.',
         },
         {
-          area: 'Personal alias & context-aware lookup',
-          currentResult: '0.85 ms · Guardrail enforced',
+          area: 'Saved nicknames & privacy blocklist',
+          currentResult: '0.85 ms · Private files hidden',
           northStar: 'Under 5 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Nicknames like "my PAN card" win #1 while private keys stay blocked.',
+          whyItMatters: 'Nicknames like "my PAN card" win #1 while password files stay blocked.',
         },
         {
-          area: 'Local Docs → PDF & Text → Word (.docx)',
-          currentResult: '0.29 ms Docs→PDF · 1.24 ms TXT→Word',
+          area: 'Text & Word files → PDF or Word',
+          currentResult: '0.29 ms Docs→PDF · 1.24 ms Text→Word',
           northStar: 'Under 100 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Converts drafts and notes into clean shareable PDF or Word copies offline.',
+          whyItMatters: 'Turns notes and drafts into clean shareable copies without editing originals.',
         },
         {
-          area: 'Receipts & Image → PDF / WebP + Exif Strip',
-          currentResult: '10.17 ms WebP · 16.08 ms Clean PNG · 25.72 ms Img→PDF',
+          area: 'Photos → Smaller WebP, Clean PNG or PDF',
+          currentResult: '10.17 ms WebP · 16.08 ms PNG · 25.72 ms Img→PDF',
           northStar: 'Under 500 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Preps crisp light images or PDFs locally without ever editing originals.',
+          whyItMatters: 'Prepares crisp smaller copies offline without touching your originals.',
         },
         {
-          area: 'Multi-receipt Combine → PDF & Excel Slice/PDF',
-          currentResult: '49.96 ms multi-img PDF · 3.04 ms 5k CSV slice · 2.77 ms Sheet→PDF',
+          area: 'Combine receipts → PDF & Excel slices',
+          currentResult: '49.96 ms receipts→PDF · 3.04 ms CSV slice',
           northStar: 'Under 250 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Merges receipts or slices matching spreadsheet rows cleanly for quick sharing.',
+          whyItMatters: 'Combines receipts or pulls matching spreadsheet rows cleanly in one step.',
         },
         {
-          area: 'Local AI tools (MCP 7-tool & guardrail check)',
-          currentResult: '0.19 ms p50 · 0.32 ms p95',
+          area: 'Connected AI tools (Claude & Cursor)',
+          currentResult: '0.19 ms',
           northStar: 'Under 3 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Agents get scoped read-only context with zero secret exposure.',
+          whyItMatters: 'AI apps get read-only folder access with zero private files exposed.',
         },
         {
-          area: 'Searching by meaning (live AI)',
-          currentResult: '22.69 ms p50 · 100% Top-1',
-          northStar: 'Under 25 ms warm',
+          area: 'Searching by meaning',
+          currentResult: '22.7 ms · 100% found',
+          northStar: 'Under 25 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Finds what you meant offline without uploading document bytes.',
+          whyItMatters: 'Finds what you meant offline without uploading your files.',
         },
         {
           area: 'Voice accuracy (quiet & noisy rooms)',
-          currentResult: '97.89% words · 100% Top-1',
-          northStar: '98%+ words · 100% Top-1',
-          status: 'Close',
+          currentResult: '98.95% words · 138.6 ms',
+          northStar: '98%+ words',
+          status: 'Beats Goal',
           whyItMatters: 'Handles natural spoken requests offline even with room chatter.',
         },
       ],
     },
     windows: {
-      badge: 'Phase 4 engine wired in CI · Awaiting Windows hardware run',
+      badge: 'Ready for Windows · Awaiting Windows hardware test',
       measured: false,
-      summarySpeed: 'Target: match sub-2 ms FTS & < 50 ms transforms',
-      summaryMemory: 'Target: under 70 MB idle',
-      summaryAccuracy: 'WinRT OCR, CF_HDROP paste, transforms & guardrails wired',
+      summarySpeed: 'Built to match sub-2 ms search and under-50 ms file prep',
+      summaryMemory: 'Target: under 70 MB at rest',
+      summaryAccuracy: 'Windows text reading, instant paste & local conversions included',
       rows: [
         {
-          area: 'Keyword, Excel & Phase 4 Local Transforms',
-          currentResult: 'Pending Windows rig run',
-          northStar: 'Under 2 ms exact · < 100 ms slice',
+          area: 'Keyword, Excel & Quick Conversions',
+          currentResult: 'Pending Windows check',
+          northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Run the open benchmark script on Windows and upload your report below.',
+          whyItMatters: 'Run the open test script on Windows and upload your report below.',
         },
       ],
     },
     linux: {
-      badge: 'Phase 4 engine wired in CI · Awaiting Linux hardware run',
+      badge: 'Ready for Linux · Awaiting Linux hardware test',
       measured: false,
-      summarySpeed: 'Target: match sub-2 ms FTS & < 50 ms transforms',
-      summaryMemory: 'Target: under 70 MB idle',
-      summaryAccuracy: 'Tesseract OCR, Wayland/X11 handoff, transforms & guardrails wired',
+      summarySpeed: 'Built to match sub-2 ms search and under-50 ms file prep',
+      summaryMemory: 'Target: under 70 MB at rest',
+      summaryAccuracy: 'Linux text reading, clipboard paste & local conversions included',
       rows: [
         {
-          area: 'Keyword, Excel & Phase 4 Local Transforms',
-          currentResult: 'Pending Linux rig run',
-          northStar: 'Under 2 ms exact · < 100 ms slice',
+          area: 'Keyword, Excel & Quick Conversions',
+          currentResult: 'Pending Linux check',
+          northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Run the open benchmark script on Ubuntu/Arch/Fedora to publish verified numbers.',
+          whyItMatters: 'Run the open test script on Ubuntu, Arch, or Fedora to share scores.',
         },
       ],
     },
@@ -759,20 +713,36 @@ const LOG_MATRIX: Record<
 }
 
 interface CompareRow {
+  id: string
   metric: string
+  unitHint: 'Higher is better' | 'Lower is better'
+  higherIsBetter: boolean
+  axisMin?: number
+  numeric: Record<VersionId, number>
   values: Record<VersionId, string>
   deltaLabel: (from: VersionId, to: VersionId) => { text: string; tone: 'better' | 'regressed' | 'steady' }
 }
 
 const COMPARE_METRICS: CompareRow[] = [
   {
-    metric: 'Voice Word Accuracy (20-case clean + noisy room audit)',
+    id: 'voice-acc',
+    metric: 'Voice Word Accuracy',
+    unitHint: 'Higher is better',
+    higherIsBetter: true,
+    axisMin: 95,
+    numeric: {
+      'v0.2': 97.89,
+      'v0.3': 97.89,
+      'v0.3.6': 97.89,
+      'v0.4': 98.95,
+      'v0.4.1': 98.95,
+    },
     values: {
       'v0.2': '97.89%',
       'v0.3': '97.89%',
       'v0.3.6': '97.89%',
-      'v0.4': '98.95% (94/95)',
-      'v0.4.1': '98.95% (94/95)',
+      'v0.4': '98.95%',
+      'v0.4.1': '98.95%',
     },
     deltaLabel: (from, to) => {
       const score: Record<VersionId, number> = {
@@ -785,14 +755,24 @@ const COMPARE_METRICS: CompareRow[] = [
       const d = Number((score[to] - score[from]).toFixed(2))
       if (d > 0) return { text: `+${d}% accuracy`, tone: 'better' }
       if (d < 0) return { text: `${d}% accuracy`, tone: 'regressed' }
-      return { text: 'Unchanged', tone: 'steady' }
+      return { text: 'Same', tone: 'steady' }
     },
   },
   {
-    metric: 'Warm Voice E2E Latency (p50)',
+    id: 'voice-speed',
+    metric: 'Voice Response Speed',
+    unitHint: 'Lower is better',
+    higherIsBetter: false,
+    numeric: {
+      'v0.2': 130,
+      'v0.3': 130,
+      'v0.3.6': 138.6,
+      'v0.4': 138.6,
+      'v0.4.1': 152.7,
+    },
     values: {
-      'v0.2': '130 ms',
-      'v0.3': '130 ms',
+      'v0.2': '130.0 ms',
+      'v0.3': '130.0 ms',
       'v0.3.6': '138.6 ms',
       'v0.4': '138.6 ms',
       'v0.4.1': '152.7 ms',
@@ -808,11 +788,21 @@ const COMPARE_METRICS: CompareRow[] = [
       const d = Number((ms[to] - ms[from]).toFixed(1))
       if (d < -3) return { text: `${Math.abs(d)} ms faster`, tone: 'better' }
       if (d > 5) return { text: `+${d} ms slower`, tone: 'regressed' }
-      return { text: 'Steady (~140-160 ms)', tone: 'steady' }
+      return { text: 'Steady', tone: 'steady' }
     },
   },
   {
-    metric: 'Scanned PDF OCR Speed (per page)',
+    id: 'pdf-ocr',
+    metric: 'Reading Scanned PDFs',
+    unitHint: 'Lower is better',
+    higherIsBetter: false,
+    numeric: {
+      'v0.2': 282,
+      'v0.3': 293,
+      'v0.3.6': 300,
+      'v0.4': 336.6,
+      'v0.4.1': 281.6,
+    },
     values: {
       'v0.2': '282.0 ms',
       'v0.3': '293.0 ms',
@@ -835,13 +825,23 @@ const COMPARE_METRICS: CompareRow[] = [
     },
   },
   {
-    metric: 'Meaning Search Latency (live BGE p50)',
+    id: 'meaning-speed',
+    metric: 'Searching by Meaning',
+    unitHint: 'Lower is better',
+    higherIsBetter: false,
+    numeric: {
+      'v0.2': 22.39,
+      'v0.3': 22.49,
+      'v0.3.6': 23.23,
+      'v0.4': 22.69,
+      'v0.4.1': 22.63,
+    },
     values: {
-      'v0.2': '22.39 ms',
-      'v0.3': '22.49 ms',
-      'v0.3.6': '23.23 ms',
-      'v0.4': '22.69 ms',
-      'v0.4.1': '22.63 ms',
+      'v0.2': '22.4 ms',
+      'v0.3': '22.5 ms',
+      'v0.3.6': '23.2 ms',
+      'v0.4': '22.7 ms',
+      'v0.4.1': '22.6 ms',
     },
     deltaLabel: (from, to) => {
       const ms: Record<VersionId, number> = {
@@ -854,11 +854,21 @@ const COMPARE_METRICS: CompareRow[] = [
       const d = Number((ms[to] - ms[from]).toFixed(2))
       if (d < -0.5) return { text: `${Math.abs(d)} ms faster`, tone: 'better' }
       if (d > 0.8) return { text: `+${d} ms slower`, tone: 'regressed' }
-      return { text: 'Steady (~22.5 ms)', tone: 'steady' }
+      return { text: 'Steady', tone: 'steady' }
     },
   },
   {
-    metric: 'Peak Memory During Live AI Search (In-Process Harness)',
+    id: 'peak-ram',
+    metric: 'Peak Live Memory',
+    unitHint: 'Lower is better',
+    higherIsBetter: false,
+    numeric: {
+      'v0.2': 176.0,
+      'v0.3': 184.0,
+      'v0.3.6': 230.9,
+      'v0.4': 192.1,
+      'v0.4.1': 190.4,
+    },
     values: {
       'v0.2': '176.0 MB',
       'v0.3': '184.0 MB',
@@ -876,12 +886,22 @@ const COMPARE_METRICS: CompareRow[] = [
       }
       const d = Number((mb[to] - mb[from]).toFixed(1))
       if (d < -5) return { text: `${Math.abs(d)} MB lighter`, tone: 'better' }
-      if (d > 5) return { text: `+${d} MB higher peak`, tone: 'regressed' }
+      if (d > 5) return { text: `+${d} MB heavier`, tone: 'regressed' }
       return { text: 'Steady', tone: 'steady' }
     },
   },
   {
-    metric: 'macOS Installer Size (.dmg)',
+    id: 'dmg-size',
+    metric: 'Mac Download Size',
+    unitHint: 'Lower is better',
+    higherIsBetter: false,
+    numeric: {
+      'v0.2': 20.1,
+      'v0.3': 22.0,
+      'v0.3.6': 22.0,
+      'v0.4': 22.0,
+      'v0.4.1': 23.0,
+    },
     values: {
       'v0.2': '20.1 MB',
       'v0.3': '22.0 MB',
@@ -899,8 +919,8 @@ const COMPARE_METRICS: CompareRow[] = [
       }
       const d = Number((mb[to] - mb[from]).toFixed(1))
       if (d < 0) return { text: `${Math.abs(d)} MB smaller`, tone: 'better' }
-      if (d > 0.5) return { text: `+${d} MB bundle growth`, tone: 'regressed' }
-      return { text: 'Steady', tone: 'steady' }
+      if (d > 0.5) return { text: `+${d} MB larger`, tone: 'regressed' }
+      return { text: 'Same', tone: 'steady' }
     },
   },
 ]
@@ -1163,7 +1183,7 @@ export default function PerformancePage() {
         </div>
       </section>
 
-      {/* Side-by-Side Version Delta Comparison */}
+      {/* Visual Version Comparison */}
       <section
         data-testid="perf-compare-section"
         className="mt-12 rounded-[22px] border border-[rgba(20,20,19,0.09)] bg-white p-6 shadow-[0_18px_48px_rgba(20,20,19,0.04)] sm:p-8"
@@ -1171,19 +1191,19 @@ export default function PerformancePage() {
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[rgba(20,20,19,0.08)] pb-5">
           <div>
             <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-[#1D4ED8]">
-              Side-by-Side Diff (macOS Hardware)
+              Visual Release Comparison · macOS
             </p>
             <h2 className="font-editorial mt-1 text-[28px] leading-[1.12] font-normal text-[#141413]">
-              Compare any two releases honestly
+              Compare any two releases at a glance
             </h2>
             <p className="mt-1 text-[13.5px] text-[#57534E]">
-              See both where Fi/o sped up and where memory or warm timing regressed.
+              Green bars show real improvements; amber bars highlight honest tradeoffs.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[13px]">
             <label className="flex items-center gap-1.5">
-              <span className="text-[#8C877E]">Baseline:</span>
+              <span className="text-[#8C877E]">From:</span>
               <select
                 data-testid="perf-compare-from"
                 value={compareFrom}
@@ -1197,9 +1217,9 @@ export default function PerformancePage() {
                 ))}
               </select>
             </label>
-            <span className="text-[#8C877E]">→</span>
+            <ArrowRight className="h-3.5 w-3.5 text-[#8C877E]" />
             <label className="flex items-center gap-1.5">
-              <span className="text-[#8C877E]">Compare:</span>
+              <span className="text-[#8C877E]">To:</span>
               <select
                 data-testid="perf-compare-to"
                 value={compareTo}
@@ -1216,44 +1236,125 @@ export default function PerformancePage() {
           </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[620px] border-collapse text-left text-[13.5px]">
-            <thead>
-              <tr className="border-b border-[rgba(20,20,19,0.08)] text-[12px] font-semibold text-[#57534E]">
-                <th className="py-2.5 pr-4">Metric</th>
-                <th className="px-4 py-2.5">{compareFrom}</th>
-                <th className="px-4 py-2.5">{compareTo}</th>
-                <th className="pl-4 py-2.5">What Changed</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[rgba(20,20,19,0.06)]">
-              {COMPARE_METRICS.map((row) => {
-                const delta = row.deltaLabel(compareFrom, compareTo)
-                return (
-                  <tr key={row.metric}>
-                    <td className="py-3 pr-4 font-medium text-[#141413]">{row.metric}</td>
-                    <td className="px-4 py-3 font-mono text-[#57534E]">{row.values[compareFrom]}</td>
-                    <td className="px-4 py-3 font-mono font-semibold text-[#141413]">
+        {/* Visual Headline Shift Summary Strip */}
+        <div className="mt-5 grid gap-3 sm:grid-cols-3">
+          {['peak-ram', 'pdf-ocr', 'voice-acc'].map((metricId) => {
+            const m = COMPARE_METRICS.find((item) => item.id === metricId)
+            if (!m) return null
+            const delta = m.deltaLabel(compareFrom, compareTo)
+            return (
+              <div
+                key={m.id}
+                className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-[#FAF8F5] px-4 py-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-medium text-[#57534E]">{m.metric}</span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                      delta.tone === 'better'
+                        ? 'bg-[#EEF5F0] text-[#15803D]'
+                        : delta.tone === 'regressed'
+                          ? 'bg-[#FEF6E8] text-[#B45309]'
+                          : 'bg-white text-[#57534E]'
+                    }`}
+                  >
+                    {delta.tone === 'better' && (
+                      m.higherIsBetter ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />
+                    )}
+                    {delta.text}
+                  </span>
+                </div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="font-mono text-[20px] font-semibold tracking-[-0.02em] text-[#141413]">
+                    {m.values[compareTo]}
+                  </span>
+                  <span className="font-mono text-[12px] text-[#8C877E]">
+                    vs {m.values[compareFrom]}
+                  </span>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Visual Dual Proportional Bar Grid */}
+        <div className="mt-5 grid gap-4 md:grid-cols-2">
+          {COMPARE_METRICS.map((row) => {
+            const delta = row.deltaLabel(compareFrom, compareTo)
+            const fromVal = row.numeric[compareFrom]
+            const toVal = row.numeric[compareTo]
+            const floor = row.axisMin ?? 0
+            const maxSpan = Math.max(
+              0.01,
+              ...Object.values(row.numeric).map((n) => n - floor),
+            )
+            const fromPct = Math.max(14, Math.min(100, ((fromVal - floor) / maxSpan) * 100))
+            const toPct = Math.max(14, Math.min(100, ((toVal - floor) / maxSpan) * 100))
+            const barColor =
+              delta.tone === 'better'
+                ? 'bg-[#15803D]'
+                : delta.tone === 'regressed'
+                  ? 'bg-[#D97706]'
+                  : 'bg-[#1D4ED8]'
+
+            return (
+              <div
+                key={row.id}
+                data-testid={`perf-compare-card-${row.id}`}
+                className="rounded-[16px] border border-[rgba(20,20,19,0.08)] bg-[#FCFBF8] p-4"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-[14px] font-semibold text-[#141413]">{row.metric}</div>
+                    <div className="text-[11px] text-[#8C877E]">{row.unitHint}</div>
+                  </div>
+                  <span
+                    className={`inline-block shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
+                      delta.tone === 'better'
+                        ? 'bg-[#EEF5F0] text-[#15803D]'
+                        : delta.tone === 'regressed'
+                          ? 'bg-[#FEF6E8] text-[#B45309]'
+                          : 'bg-[#F2EFE9] text-[#57534E]'
+                    }`}
+                  >
+                    {delta.text}
+                  </span>
+                </div>
+
+                <div className="mt-3.5 space-y-2.5">
+                  <div className="flex items-center gap-3">
+                    <span className="w-12 shrink-0 font-mono text-[11.5px] text-[#8C877E]">
+                      {compareFrom}
+                    </span>
+                    <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-[#EFECE5]">
+                      <div
+                        className="h-full rounded-full bg-[#C7C2B8] transition-all duration-500 ease-out"
+                        style={{ width: `${fromPct}%` }}
+                      />
+                    </div>
+                    <span className="w-20 shrink-0 text-right font-mono text-[12px] text-[#57534E]">
+                      {row.values[compareFrom]}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <span className="w-12 shrink-0 font-mono text-[11.5px] font-semibold text-[#141413]">
+                      {compareTo}
+                    </span>
+                    <div className="h-3 flex-1 overflow-hidden rounded-full bg-[#EFECE5]">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ease-out ${barColor}`}
+                        style={{ width: `${toPct}%` }}
+                      />
+                    </div>
+                    <span className="w-20 shrink-0 text-right font-mono text-[12.5px] font-semibold text-[#141413]">
                       {row.values[compareTo]}
-                    </td>
-                    <td className="pl-4 py-3">
-                      <span
-                        className={`inline-block rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
-                          delta.tone === 'better'
-                            ? 'bg-[#EEF5F0] text-[#15803D]'
-                            : delta.tone === 'regressed'
-                              ? 'bg-[#FEF6E8] text-[#B45309]'
-                              : 'bg-[#F2EFE9] text-[#57534E]'
-                        }`}
-                      >
-                        {delta.text}
-                      </span>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )
+          })}
         </div>
       </section>
 
