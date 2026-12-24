@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { DemoRecorderStage, type DemoSceneId } from './components/DemoRecorderStage'
+import { SpeedInsights } from '@vercel/speed-insights/react'
 
 const recordScene =
   typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('record') : null
@@ -16,5 +17,6 @@ createRoot(document.getElementById('root')!).render(
     ) : (
       <App />
     )}
+    <SpeedInsights />
   </StrictMode>,
 )
