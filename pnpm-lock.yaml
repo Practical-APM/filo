@@ -1922,6 +1922,7 @@ snapshots:
       '@typescript-eslint/types': 8.76.0
       eslint-visitor-keys: 5.0.1
 
+  '@vercel/analytics@2.0.1(react@19.3.1)':
   '@vercel/speed-insights@2.1.1(react@19.3.1)':
     optionalDependencies:
       react: 19.3.1

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowDownToLine } from 'lucide-react'
+import { Analytics } from '@vercel/analytics/react'
 import { FeedbackModal } from './components/FeedbackModal'
 import {
   DMG_DOWNLOAD_PATH,
@@ -220,6 +221,7 @@ export function App() {
         activeRoute={route}
         onClose={() => setFeedbackOpen(false)}
       />
+      <Analytics />
     </div>
   )
 }
