@@ -169,11 +169,15 @@ export default function HelpPage({
                 window appears right away with zero surprise permission popups.
               </p>
               <p className="rounded-[10px] bg-[#FAF8F5] px-3 py-2 text-[12.5px] leading-[1.55] text-[#57534E]">
-                Preview builds use an ad-hoc signature until Apple Notarization is connected: if macOS
-                flags it after downloading from a browser,{' '}
-                <strong>Right-click Fi/o in Applications → Open</strong> (or run{' '}
-                <code className="font-mono text-[11.5px]">xattr -cr /Applications/Filo.app</code> once
-                in Terminal).
+                Preview builds use an ad-hoc signature until Apple Notarization is active: if macOS
+                shows <strong>&ldquo;Apple could not verify Fi/o&rdquo;</strong>, click{' '}
+                <strong>Done</strong> (not Move to Bin), open{' '}
+                <strong>System Settings → Privacy &amp; Security</strong>, and click{' '}
+                <strong>Open Anyway</strong> — or run{' '}
+                <code className="font-mono text-[11.5px]">
+                  xattr -dr com.apple.quarantine /Applications/Filo.app
+                </code>{' '}
+                once in Terminal.
               </p>
 
               <h3 className="pt-2 text-[16px] font-semibold text-[#141413]">

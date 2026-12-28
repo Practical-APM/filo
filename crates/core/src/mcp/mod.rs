@@ -1149,6 +1149,7 @@ impl McpHttpHandle {
                 };
                 let _ = db.configure_read_only();
                 let embedder = EmbeddingEngine::new(&models_dir);
+                let mut idle_ticks: u32 = 0;
                 while !worker_stop.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((stream, _)) => {
@@ -1161,6 +1162,11 @@ impl McpHttpHandle {
                             );
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            idle_ticks = idle_ticks.saturating_add(1);
+                            if idle_ticks >= 375 {
+                                idle_ticks = 0;
+                                embedder.maybe_unload_idle();
+                            }
                             thread::sleep(Duration::from_millis(40));
                         }
                         Err(_) => break,

@@ -1863,9 +1863,29 @@ impl LocalAsrEngine {
         }
 
         if let Some(ref w) = self.worker {
-            return w.transcribe_with_hints(&conditioned, context_hints);
+            return w.transcribe_conditioned_with_hints(&conditioned, context_hints);
         }
 
+        self.transcribe_loaded(&conditioned, context_hints)
+    }
+
+    /// Run inference directly on already-trimmed / already-denoised 16 kHz audio
+    /// (used inside `--ml-worker` so conditioning never runs twice).
+    pub fn transcribe_conditioned_with_hints(
+        &self,
+        conditioned_16k: &[f32],
+        context_hints: &[String],
+    ) -> Result<String> {
+        if conditioned_16k.len() < 1_800 {
+            return Ok(String::new());
+        }
+        if let Some(ref w) = self.worker {
+            return w.transcribe_conditioned_with_hints(conditioned_16k, context_hints);
+        }
+        self.transcribe_loaded(conditioned_16k, context_hints)
+    }
+
+    fn transcribe_loaded(&self, conditioned: &[f32], context_hints: &[String]) -> Result<String> {
         let mut guard = self
             .state
             .lock()
@@ -1876,9 +1896,18 @@ impl LocalAsrEngine {
         let backend = guard.as_mut().expect("just loaded");
         match backend {
             LoadedAsrBackend::Parakeet110m(p) => {
-                Self::transcribe_parakeet_110m(p, &conditioned, context_hints)
+                Self::transcribe_parakeet_110m(p, conditioned, context_hints)
             }
-            LoadedAsrBackend::Moonshine(m) => Self::transcribe_moonshine(m, &conditioned),
+            LoadedAsrBackend::Moonshine(m) => Self::transcribe_moonshine(m, conditioned),
+        }
+    }
+
+    fn clip_15s_start(audio_16k: &[f32]) -> &[f32] {
+        let max_samples = SAMPLE_RATE_16K as usize * 15;
+        if audio_16k.len() > max_samples {
+            &audio_16k[..max_samples]
+        } else {
+            audio_16k
         }
     }
 
@@ -1888,12 +1917,7 @@ impl LocalAsrEngine {
         context_hints: &[String],
     ) -> Result<String> {
         loaded.last_used = Instant::now();
-        let max_samples = SAMPLE_RATE_16K as usize * 15;
-        let raw_slice = if audio_16k.len() > max_samples {
-            &audio_16k[audio_16k.len() - max_samples..]
-        } else {
-            audio_16k
-        };
+        let raw_slice = Self::clip_15s_start(audio_16k);
 
         let (feats, num_frames) =
             compute_nemo_fbank80(raw_slice, &loaded.mel_filters, &loaded.hann_window);
@@ -1939,12 +1963,7 @@ impl LocalAsrEngine {
     fn transcribe_moonshine(loaded: &mut LoadedMoonshine, audio_16k: &[f32]) -> Result<String> {
         loaded.last_used = Instant::now();
 
-        let max_samples = SAMPLE_RATE_16K as usize * 15;
-        let raw_slice = if audio_16k.len() > max_samples {
-            &audio_16k[audio_16k.len() - max_samples..]
-        } else {
-            audio_16k
-        };
+        let raw_slice = Self::clip_15s_start(audio_16k);
         let real_len = raw_slice.len();
         let padded_len = real_len.div_ceil(80) * 80;
         let mut padded_audio = Vec::with_capacity(padded_len);
@@ -3663,6 +3682,19 @@ mod tests {
         assert!(
             rms > 0.008,
             "normalized whisper amplitude should boost cleanly above baseline, got {rms}"
+        );
+    }
+
+    #[test]
+    fn clip_15s_start_preserves_beginning_of_utterance() {
+        let total = SAMPLE_RATE_16K as usize * 18;
+        let samples: Vec<f32> = (0..total).map(|i| i as f32).collect();
+        let clipped = LocalAsrEngine::clip_15s_start(&samples);
+        assert_eq!(clipped.len(), SAMPLE_RATE_16K as usize * 15);
+        assert_eq!(clipped[0], 0.0);
+        assert_eq!(
+            *clipped.last().expect("non-empty"),
+            (SAMPLE_RATE_16K as usize * 15 - 1) as f32
         );
     }
 }

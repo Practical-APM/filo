@@ -31,6 +31,8 @@ enum WorkerRequest {
     Transcribe {
         audio_b64: String,
         hints: Vec<String>,
+        #[serde(default)]
+        already_conditioned: bool,
     },
     Shutdown,
 }
@@ -49,11 +51,17 @@ struct WorkerResponse {
 struct LiveWorkerChild {
     child: Child,
     stdin: BufWriter<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
+    stdout_rx: mpsc::Receiver<std::io::Result<String>>,
     last_used: Instant,
 }
 
 impl LiveWorkerChild {
+    fn kill_and_reap(mut self) {
+        drop(self.stdin);
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
     fn shutdown_and_reap(mut self) {
         let _ = writeln!(self.stdin, r#"{{"op":"shutdown"}}"#);
         let _ = self.stdin.flush();
@@ -80,6 +88,9 @@ pub struct MlWorkerClient {
     exe: PathBuf,
     models_dir: PathBuf,
     ttl: Duration,
+    call_timeout: Duration,
+    #[cfg(test)]
+    test_args: Option<Vec<String>>,
     state: Mutex<Option<LiveWorkerChild>>,
     warming: AtomicBool,
 }
@@ -90,9 +101,24 @@ impl MlWorkerClient {
             exe: exe.as_ref().to_path_buf(),
             models_dir: models_dir.as_ref().to_path_buf(),
             ttl: Duration::from_secs(idle_ttl_secs.max(5)),
+            call_timeout: Duration::from_secs(15),
+            #[cfg(test)]
+            test_args: None,
             state: Mutex::new(None),
             warming: AtomicBool::new(false),
         }
+    }
+
+    #[cfg(test)]
+    fn with_call_timeout(mut self, timeout: Duration) -> Self {
+        self.call_timeout = timeout;
+        self
+    }
+
+    #[cfg(test)]
+    fn with_test_args(mut self, args: Vec<String>) -> Self {
+        self.test_args = Some(args);
+        self
     }
 
     pub fn is_alive(&self) -> bool {
@@ -188,6 +214,25 @@ impl MlWorkerClient {
     }
 
     pub fn transcribe_with_hints(&self, audio_16k: &[f32], hints: &[String]) -> Result<String> {
+        self.transcribe_impl(audio_16k, hints, false)
+    }
+
+    /// Forward already-trimmed / already-denoised 16 kHz audio to the isolated worker so
+    /// `--ml-worker` skips a redundant second pass of trimming and neural denoising.
+    pub fn transcribe_conditioned_with_hints(
+        &self,
+        audio_16k: &[f32],
+        hints: &[String],
+    ) -> Result<String> {
+        self.transcribe_impl(audio_16k, hints, true)
+    }
+
+    fn transcribe_impl(
+        &self,
+        audio_16k: &[f32],
+        hints: &[String],
+        already_conditioned: bool,
+    ) -> Result<String> {
         let mut bytes = Vec::with_capacity(audio_16k.len() * 4);
         for &s in audio_16k {
             bytes.extend_from_slice(&s.to_le_bytes());
@@ -195,16 +240,26 @@ impl MlWorkerClient {
         let resp = self.call(&WorkerRequest::Transcribe {
             audio_b64: B64.encode(&bytes),
             hints: hints.to_vec(),
+            already_conditioned,
         })?;
         Ok(resp.text.unwrap_or_default())
     }
 
     fn spawn_child(&self) -> Result<LiveWorkerChild> {
         let mut cmd = Command::new(&self.exe);
+        #[cfg(test)]
+        if let Some(ref custom) = self.test_args {
+            cmd.args(custom);
+        } else {
+            cmd.arg("--ml-worker")
+                .arg(&self.models_dir)
+                .arg(self.ttl.as_secs().to_string());
+        }
+        #[cfg(not(test))]
         cmd.arg("--ml-worker")
             .arg(&self.models_dir)
-            .arg(self.ttl.as_secs().to_string())
-            .stdin(Stdio::piped())
+            .arg(self.ttl.as_secs().to_string());
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let mut child = cmd
@@ -214,14 +269,38 @@ impl MlWorkerClient {
             .stdin
             .take()
             .ok_or_else(|| FiloError::Model("ml-worker missing stdin pipe".to_string()))?;
-        let stdout = child
+        let stdout: ChildStdout = child
             .stdout
             .take()
             .ok_or_else(|| FiloError::Model("ml-worker missing stdout pipe".to_string()))?;
+        let (tx, rx) = mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("filo-worker-stdout".to_string())
+            .spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                loop {
+                    let mut line = String::new();
+                    match reader.read_line(&mut line) {
+                        Ok(0) => {
+                            let _ = tx.send(Ok(String::new()));
+                            break;
+                        }
+                        Ok(_) => {
+                            if tx.send(Ok(line)).is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Err(e));
+                            break;
+                        }
+                    }
+                }
+            });
         Ok(LiveWorkerChild {
             child,
             stdin: BufWriter::new(stdin),
-            stdout: BufReader::new(stdout),
+            stdout_rx: rx,
             last_used: Instant::now(),
         })
     }
@@ -256,9 +335,8 @@ impl MlWorkerClient {
             let live = guard.as_mut().expect("worker spawned");
             let write_ok = writeln!(live.stdin, "{payload}").is_ok() && live.stdin.flush().is_ok();
             if write_ok {
-                let mut line = String::new();
-                if let Ok(n) = live.stdout.read_line(&mut line) {
-                    if n > 0 {
+                match live.stdout_rx.recv_timeout(self.call_timeout) {
+                    Ok(Ok(line)) if !line.is_empty() => {
                         live.last_used = Instant::now();
                         let resp: WorkerResponse =
                             serde_json::from_str(line.trim()).map_err(|e| {
@@ -272,6 +350,15 @@ impl MlWorkerClient {
                                 .unwrap_or_else(|| "ml-worker returned error".to_string()),
                         ));
                     }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if let Some(broken) = guard.take() {
+                            broken.kill_and_reap();
+                        }
+                        return Err(FiloError::Model(
+                            "ml-worker call timed out and was restarted".to_string(),
+                        ));
+                    }
+                    _ => {}
                 }
             }
             if let Some(broken) = guard.take() {
@@ -388,21 +475,32 @@ pub fn run_ml_worker_stdio(models_dir: &Path, idle_ttl_secs: u64) -> Result<()> 
                     error: Some(e.to_string()),
                 },
             },
-            WorkerRequest::Transcribe { audio_b64, hints } => match decode_pcm_b64(&audio_b64) {
-                Ok(pcm) => match asr.transcribe_with_hints(&pcm, &hints) {
-                    Ok(text) => WorkerResponse {
-                        ok: true,
-                        vec: None,
-                        text: Some(text),
-                        error: None,
-                    },
-                    Err(e) => WorkerResponse {
-                        ok: false,
-                        vec: None,
-                        text: None,
-                        error: Some(e.to_string()),
-                    },
-                },
+            WorkerRequest::Transcribe {
+                audio_b64,
+                hints,
+                already_conditioned,
+            } => match decode_pcm_b64(&audio_b64) {
+                Ok(pcm) => {
+                    let res = if already_conditioned {
+                        asr.transcribe_conditioned_with_hints(&pcm, &hints)
+                    } else {
+                        asr.transcribe_with_hints(&pcm, &hints)
+                    };
+                    match res {
+                        Ok(text) => WorkerResponse {
+                            ok: true,
+                            vec: None,
+                            text: Some(text),
+                            error: None,
+                        },
+                        Err(e) => WorkerResponse {
+                            ok: false,
+                            vec: None,
+                            text: None,
+                            error: Some(e.to_string()),
+                        },
+                    }
+                }
                 Err(e) => WorkerResponse {
                     ok: false,
                     vec: None,
@@ -447,4 +545,64 @@ fn decode_pcm_b64(encoded: &str) -> Result<Vec<f32>> {
         .iter()
         .map(|c| f32::from_le_bytes(*c))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_transcribe_request_preserves_already_conditioned_flag() {
+        let req = WorkerRequest::Transcribe {
+            audio_b64: B64.encode([0_u8; 8]),
+            hints: vec!["invoice".to_string()],
+            already_conditioned: true,
+        };
+        let encoded = serde_json::to_string(&req).expect("serialize request");
+        let decoded: WorkerRequest = serde_json::from_str(&encoded).expect("deserialize request");
+        match decoded {
+            WorkerRequest::Transcribe {
+                already_conditioned,
+                hints,
+                ..
+            } => {
+                assert!(already_conditioned);
+                assert_eq!(hints, vec!["invoice".to_string()]);
+            }
+            other => panic!("unexpected variant: {other:?}"),
+        }
+
+        let legacy = r#"{"op":"transcribe","audio_b64":"","hints":[]}"#;
+        let parsed: WorkerRequest = serde_json::from_str(legacy).expect("legacy defaults false");
+        match parsed {
+            WorkerRequest::Transcribe {
+                already_conditioned,
+                ..
+            } => assert!(!already_conditioned),
+            other => panic!("unexpected variant: {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hung_worker_times_out_cleanly_and_reaps_child() {
+        // `/bin/sleep 5` ignores stdin and never writes to stdout, simulating a hung ONNX child.
+        let client = MlWorkerClient::new("/bin/sleep", "/tmp", 30)
+            .with_test_args(vec!["5".to_string()])
+            .with_call_timeout(Duration::from_millis(80));
+        let start = Instant::now();
+        let err = client
+            .embed("find last invoice")
+            .expect_err("hung child must time out");
+        let elapsed = start.elapsed();
+        assert!(
+            err.to_string().contains("timed out"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "timeout took too long: {elapsed:?}"
+        );
+        assert!(!client.is_alive(), "hung child must be reaped after timeout");
+    }
 }

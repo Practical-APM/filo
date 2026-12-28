@@ -19,6 +19,9 @@ use crate::{FiloError, Result};
 /// Fixed output dimension for `bge-small-en-v1.5`.
 pub const EMBEDDING_DIMS: usize = 384;
 
+/// Official BGE v1.5 asymmetric retrieval prefix applied to search queries only (never passages).
+pub const BGE_QUERY_PREFIX: &str = "Represent this sentence for searching relevant passages: ";
+
 struct LoadedEmbedder {
     session: Session,
     tokenizer: Tokenizer,
@@ -168,6 +171,20 @@ impl EmbeddingEngine {
             tokenizer,
             last_used: Instant::now(),
         })
+    }
+
+    /// Compute a normalized 384-dimensional BGE query vector using the asymmetric search prefix.
+    pub fn embed_query(&self, query: &str) -> Result<Vec<f32>> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Err(FiloError::InvalidArgument(
+                "cannot embed empty query".to_string(),
+            ));
+        }
+        if trimmed.starts_with(BGE_QUERY_PREFIX) {
+            return self.embed(trimmed);
+        }
+        self.embed(&format!("{BGE_QUERY_PREFIX}{trimmed}"))
     }
 
     /// Compute a normalized 384-dimensional embedding vector for a query or chunk.

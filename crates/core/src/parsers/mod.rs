@@ -18,8 +18,14 @@ use crate::{FiloError, Result};
 pub enum SupportedFormat {
     Pdf,
     Docx,
+    Pptx,
+    Odt,
     Spreadsheet,
     Csv,
+    Tsv,
+    Rtf,
+    Email,
+    Markup,
     PlainText,
     Image,
     MetadataOnly,
@@ -53,9 +59,17 @@ pub fn classify_extension(path: &Path) -> SupportedFormat {
     match ext.as_str() {
         "pdf" => SupportedFormat::Pdf,
         "docx" => SupportedFormat::Docx,
-        "xlsx" | "xls" => SupportedFormat::Spreadsheet,
+        "pptx" | "odp" => SupportedFormat::Pptx,
+        "odt" => SupportedFormat::Odt,
+        "xlsx" | "xls" | "ods" => SupportedFormat::Spreadsheet,
         "csv" => SupportedFormat::Csv,
-        "txt" | "md" | "markdown" | "json" | "log" | "yaml" | "yml" | "toml" => {
+        "tsv" => SupportedFormat::Tsv,
+        "rtf" => SupportedFormat::Rtf,
+        "eml" => SupportedFormat::Email,
+        "html" | "htm" | "xml" => SupportedFormat::Markup,
+        "txt" | "md" | "markdown" | "json" | "log" | "yaml" | "yml" | "toml" | "ini" | "cfg"
+        | "conf" | "rs" | "py" | "ts" | "tsx" | "js" | "jsx" | "go" | "java" | "swift" | "c"
+        | "cpp" | "cc" | "h" | "hpp" | "sql" | "sh" | "zsh" | "bash" | "css" | "scss" => {
             SupportedFormat::PlainText
         }
         _ if crate::ocr::is_image_extension(&ext) => SupportedFormat::Image,
@@ -93,8 +107,14 @@ pub fn parse_file_with_options(
     match classify_extension(path) {
         SupportedFormat::Spreadsheet => parse_excel(path),
         SupportedFormat::Csv => parse_csv(path),
+        SupportedFormat::Tsv => parse_tsv(path),
         SupportedFormat::Pdf => parse_pdf(path, pdfium_dir, ocr_enabled),
         SupportedFormat::Docx => parse_docx(path),
+        SupportedFormat::Pptx => parse_pptx_or_odp(path),
+        SupportedFormat::Odt => parse_odt(path),
+        SupportedFormat::Rtf => parse_rtf(path),
+        SupportedFormat::Email => parse_eml(path),
+        SupportedFormat::Markup => parse_markup(path),
         SupportedFormat::PlainText => parse_plain_text(path),
         SupportedFormat::Image => {
             if ocr_enabled {
@@ -303,8 +323,17 @@ fn parse_excel(path: &Path) -> Result<ParsedDocument> {
 }
 
 fn parse_csv(path: &Path) -> Result<ParsedDocument> {
+    parse_delimited(path, b',', "CSV")
+}
+
+fn parse_tsv(path: &Path) -> Result<ParsedDocument> {
+    parse_delimited(path, b'\t', "TSV")
+}
+
+fn parse_delimited(path: &Path, delimiter: u8, kind_label: &str) -> Result<ParsedDocument> {
     let file = File::open(path)?;
     let mut reader = csv::ReaderBuilder::new()
+        .delimiter(delimiter)
         .has_headers(false)
         .flexible(true)
         .from_reader(file);
@@ -314,13 +343,13 @@ fn parse_csv(path: &Path) -> Result<ParsedDocument> {
     let sheet_name = path
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("CSV")
+        .unwrap_or(kind_label)
         .to_string();
 
     for (idx, record) in reader.records().enumerate() {
         if idx >= MAX_SPREADSHEET_ROWS {
             doc.warnings.push(format!(
-                "capped CSV row indexing at {MAX_SPREADSHEET_ROWS} rows"
+                "capped {kind_label} row indexing at {MAX_SPREADSHEET_ROWS} rows"
             ));
             break;
         }
@@ -343,7 +372,7 @@ fn parse_csv(path: &Path) -> Result<ParsedDocument> {
                 .collect();
             if !headers.is_empty() {
                 doc.chunks.push(format!(
-                    "CSV '{sheet_name}' columns: {}",
+                    "{kind_label} '{sheet_name}' columns: {}",
                     headers.join(", ")
                 ));
             }
@@ -435,7 +464,7 @@ pub(crate) fn acquire_pdfium(pdfium_dir: Option<&Path>) -> Option<Pdfium> {
 }
 
 fn parse_pdf(path: &Path, pdfium_dir: Option<&Path>, ocr_enabled: bool) -> Result<ParsedDocument> {
-    use pdfium_render::prelude::{PdfBitmapFormat, PdfRenderConfig};
+    use pdfium_render::prelude::{PdfBitmapFormat, PdfPageObjectType, PdfRenderConfig};
 
     let _ro_guard = File::open(path)?;
 
@@ -457,6 +486,7 @@ fn parse_pdf(path: &Path, pdfium_dir: Option<&Path>, ocr_enabled: bool) -> Resul
 
     let mut doc = ParsedDocument::default();
     let mut ocr_pages = 0usize;
+    let mut capped_ocr_warned = false;
     let render_cfg = PdfRenderConfig::new()
         .set_target_width(PDF_OCR_TARGET_WIDTH)
         .set_maximum_width(PDF_OCR_TARGET_WIDTH)
@@ -467,28 +497,51 @@ fn parse_pdf(path: &Path, pdfium_dir: Option<&Path>, ocr_enabled: bool) -> Resul
         let raw_text = page.text().map(|tp| tp.all()).unwrap_or_default();
         let trimmed = raw_text.trim();
         let alnum_count = trimmed.chars().filter(|c| c.is_alphanumeric()).count();
+        let has_images = ocr_enabled
+            && alnum_count < 120
+            && page
+                .objects()
+                .iter()
+                .any(|obj| obj.object_type() == PdfPageObjectType::Image);
 
-        if alnum_count >= MIN_NATIVE_PDF_ALNUM {
+        let needs_ocr = alnum_count < MIN_NATIVE_PDF_ALNUM || (has_images && alnum_count < 120);
+        if !needs_ocr {
             let prefixed = format!("Page {} · {trimmed}", page_idx + 1);
             doc.chunks.extend(chunk_text(&prefixed, 720, 96));
             continue;
         }
 
-        if ocr_enabled && ocr_pages < MAX_OCR_PDF_PAGES {
-            if let Ok(bitmap) = page.render_with_config(&render_cfg) {
+        if ocr_enabled {
+            if ocr_pages >= MAX_OCR_PDF_PAGES {
+                if !capped_ocr_warned {
+                    doc.warnings.push(format!(
+                        "PDF OCR capped at {MAX_OCR_PDF_PAGES} scanned pages for {}",
+                        path.display()
+                    ));
+                    capped_ocr_warned = true;
+                }
+            } else if let Ok(bitmap) = page.render_with_config(&render_cfg) {
                 let width = bitmap.width().max(0) as u32;
                 let height = bitmap.height().max(0) as u32;
                 let rgba = bitmap.as_rgba_bytes();
                 drop(bitmap);
 
-                if let Ok(ocr_text) = crate::ocr::recognize_rgba_bytes(width, height, &rgba) {
-                    let ocr_trimmed = ocr_text.trim();
-                    if !ocr_trimmed.is_empty() {
-                        let prefixed = format!("Page {} (OCR) · {ocr_trimmed}", page_idx + 1);
-                        doc.chunks.extend(chunk_text(&prefixed, 720, 96));
-                    }
-                }
+                let ocr_text =
+                    crate::ocr::recognize_rgba_bytes(width, height, &rgba).unwrap_or_default();
+                let ocr_trimmed = ocr_text.trim();
                 ocr_pages += 1;
+
+                let merged = match (trimmed.is_empty(), ocr_trimmed.is_empty()) {
+                    (true, true) => String::new(),
+                    (false, true) => format!("Page {} · {trimmed}", page_idx + 1),
+                    (true, false) => format!("Page {} (OCR) · {ocr_trimmed}", page_idx + 1),
+                    (false, false) => {
+                        format!("Page {} (OCR) · {trimmed}\n{ocr_trimmed}", page_idx + 1)
+                    }
+                };
+                if !merged.is_empty() {
+                    doc.chunks.extend(chunk_text(&merged, 720, 96));
+                }
                 continue;
             }
         }
@@ -730,6 +783,435 @@ fn parse_docx(path: &Path) -> Result<ParsedDocument> {
     })
 }
 
+fn extract_odf_xml_text(bytes: &[u8]) -> String {
+    use quick_xml::events::Event;
+    use quick_xml::Reader;
+
+    let mut reader = Reader::from_reader(bytes);
+    reader.config_mut().trim_text(false);
+
+    let mut buf = Vec::new();
+    let mut out = String::new();
+    let mut text_depth = 0usize;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                let name = e.local_name();
+                let local = name.as_ref();
+                if matches!(local, "p" | "h" | "span" | "a" | "list-item") {
+                    if matches!(local, "p" | "h") && !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    text_depth += 1;
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                let name = e.local_name();
+                let local = name.as_ref();
+                if local == "line-break" {
+                    out.push('\n');
+                } else if matches!(local, "tab" | "s") {
+                    out.push(' ');
+                }
+            }
+            Ok(Event::Text(e)) if text_depth > 0 => {
+                let raw: &str = e.as_ref();
+                if let Ok(unescaped) = quick_xml::escape::unescape(raw) {
+                    out.push_str(&unescaped);
+                } else {
+                    out.push_str(raw);
+                }
+            }
+            Ok(Event::End(e)) => {
+                let name = e.local_name();
+                let local = name.as_ref();
+                if matches!(local, "p" | "h" | "span" | "a" | "list-item") && text_depth > 0 {
+                    text_depth -= 1;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+fn pptx_slide_sort_key(name: &str) -> (u8, usize, &str) {
+    let bucket = if name.starts_with("ppt/slides/slide") {
+        0
+    } else if name.starts_with("ppt/notesSlides/notesSlide") {
+        1
+    } else {
+        2
+    };
+    let digits: String = name
+        .rsplit('/')
+        .next()
+        .unwrap_or(name)
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+    let num = digits.parse::<usize>().unwrap_or(usize::MAX);
+    (bucket, num, name)
+}
+
+fn parse_pptx_or_odp(path: &Path) -> Result<ParsedDocument> {
+    let file = File::open(path)?;
+    let Ok(mut archive) = ZipArchive::new(file) else {
+        return Ok(ParsedDocument {
+            warnings: vec![format!("invalid presentation zip container: {}", path.display())],
+            ..Default::default()
+        });
+    };
+
+    let mut is_odp = false;
+    let mut xml_names: Vec<String> = Vec::new();
+    for i in 0..archive.len() {
+        if let Ok(entry) = archive.by_index(i) {
+            let name = entry.name().to_string();
+            if name == "content.xml" {
+                is_odp = true;
+                xml_names.push(name);
+            } else if (name.starts_with("ppt/slides/slide") && name.ends_with(".xml"))
+                || (name.starts_with("ppt/notesSlides/notesSlide") && name.ends_with(".xml"))
+            {
+                xml_names.push(name);
+            }
+        }
+    }
+    xml_names.sort_by(|a, b| pptx_slide_sort_key(a).cmp(&pptx_slide_sort_key(b)));
+
+    let mut full_text = String::new();
+    for name in xml_names {
+        if let Ok(mut entry) = archive.by_name(&name) {
+            let mut bytes = Vec::new();
+            if entry.read_to_end(&mut bytes).is_ok() {
+                let part = if is_odp || name == "content.xml" {
+                    extract_odf_xml_text(&bytes)
+                } else {
+                    extract_word_xml_text(&bytes)
+                };
+                let trimmed = part.trim();
+                if !trimmed.is_empty() {
+                    if !full_text.is_empty() {
+                        full_text.push('\n');
+                    }
+                    full_text.push_str(trimmed);
+                }
+            }
+        }
+    }
+
+    Ok(ParsedDocument {
+        chunks: chunk_text(&full_text, 720, 96),
+        ..Default::default()
+    })
+}
+
+fn parse_odt(path: &Path) -> Result<ParsedDocument> {
+    let file = File::open(path)?;
+    let Ok(mut archive) = ZipArchive::new(file) else {
+        return Ok(ParsedDocument {
+            warnings: vec![format!("invalid odt zip container: {}", path.display())],
+            ..Default::default()
+        });
+    };
+
+    let mut full_text = String::new();
+    if let Ok(mut entry) = archive.by_name("content.xml") {
+        let mut bytes = Vec::new();
+        if entry.read_to_end(&mut bytes).is_ok() {
+            full_text = extract_odf_xml_text(&bytes);
+        }
+    }
+    Ok(ParsedDocument {
+        chunks: chunk_text(&full_text, 720, 96),
+        ..Default::default()
+    })
+}
+
+fn parse_rtf(path: &Path) -> Result<ParsedDocument> {
+    let file = File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PLAINTEXT_PARSE_BYTES)
+        .read_to_end(&mut bytes)?;
+    let raw = String::from_utf8_lossy(&bytes);
+    let text = strip_rtf_text(&raw);
+    Ok(ParsedDocument {
+        chunks: chunk_text(&text, 720, 96),
+        ..Default::default()
+    })
+}
+
+fn strip_rtf_text(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(bytes.len() / 2);
+    let mut i = 0usize;
+    let mut depth = 0usize;
+    let mut skip_depth: Option<usize> = None;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                if skip_depth == Some(depth) {
+                    skip_depth = None;
+                }
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'\\' => {
+                i += 1;
+                if i >= bytes.len() {
+                    break;
+                }
+                let next = bytes[i];
+                if matches!(next, b'\\' | b'{' | b'}') {
+                    if skip_depth.is_none() {
+                        out.push(next as char);
+                    }
+                    i += 1;
+                } else if next == b'*' {
+                    if skip_depth.is_none() {
+                        skip_depth = Some(depth);
+                    }
+                    i += 1;
+                } else if next == b'\'' && i + 2 < bytes.len() {
+                    let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                    if let Ok(ch_byte) = u8::from_str_radix(hex, 16) {
+                        if skip_depth.is_none() {
+                            out.push(ch_byte as char);
+                        }
+                    }
+                    i += 3;
+                } else if next == b'~' {
+                    if skip_depth.is_none() {
+                        out.push(' ');
+                    }
+                    i += 1;
+                } else if next == b'-' || next == b'_' {
+                    i += 1;
+                } else if next.is_ascii_alphabetic() {
+                    let start = i;
+                    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                        i += 1;
+                    }
+                    let word = &bytes[start..i];
+                    if i < bytes.len() && (bytes[i] == b'-' || bytes[i].is_ascii_digit()) {
+                        if bytes[i] == b'-' {
+                            i += 1;
+                        }
+                        while i < bytes.len() && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    }
+                    if i < bytes.len() && bytes[i] == b' ' {
+                        i += 1;
+                    }
+                    if matches!(
+                        word,
+                        b"fonttbl" | b"colortbl" | b"stylesheet" | b"info" | b"pict" | b"object"
+                    ) && skip_depth.is_none()
+                    {
+                        skip_depth = Some(depth);
+                    } else if skip_depth.is_none() {
+                        if matches!(word, b"par" | b"line" | b"row") {
+                            out.push('\n');
+                        } else if matches!(word, b"tab" | b"cell") {
+                            out.push(' ');
+                        }
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            b'\r' | b'\n' => {
+                i += 1;
+            }
+            _ => {
+                if skip_depth.is_none() {
+                    out.push(b as char);
+                }
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn decode_basic_entities(text: &str) -> String {
+    text.replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+}
+
+fn strip_html_or_xml_tags(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut idx = 0usize;
+    let bytes = raw.as_bytes();
+    while idx < bytes.len() {
+        if bytes[idx] == b'<' {
+            let rest_lower = &lower[idx..];
+            if rest_lower.starts_with("<script") {
+                if let Some(end) = rest_lower.find("</script>") {
+                    idx += end + "</script>".len();
+                    continue;
+                }
+            } else if rest_lower.starts_with("<style") {
+                if let Some(end) = rest_lower.find("</style>") {
+                    idx += end + "</style>".len();
+                    continue;
+                }
+            }
+            if let Some(close_rel) = raw[idx..].find('>') {
+                let tag = lower[idx + 1..idx + close_rel].trim();
+                let tag_name = tag.trim_start_matches('/').split_whitespace().next().unwrap_or("");
+                if matches!(
+                    tag_name,
+                    "p" | "div" | "br" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "section" | "article"
+                ) && !cleaned.ends_with('\n')
+                {
+                    cleaned.push('\n');
+                } else if matches!(tag_name, "td" | "th" | "span") && !cleaned.ends_with(' ') {
+                    cleaned.push(' ');
+                }
+                idx += close_rel + 1;
+                continue;
+            }
+        }
+        if let Some(ch) = raw[idx..].chars().next() {
+            cleaned.push(ch);
+            idx += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let decoded = decode_basic_entities(&cleaned);
+    let mut normalized = String::with_capacity(decoded.len());
+    for line in decoded.lines() {
+        let t = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !t.is_empty() {
+            if !normalized.is_empty() {
+                normalized.push('\n');
+            }
+            normalized.push_str(&t);
+        }
+    }
+    normalized
+}
+
+fn parse_markup(path: &Path) -> Result<ParsedDocument> {
+    let file = File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PLAINTEXT_PARSE_BYTES)
+        .read_to_end(&mut bytes)?;
+    let raw = String::from_utf8_lossy(&bytes);
+    let text = strip_html_or_xml_tags(&raw);
+    Ok(ParsedDocument {
+        chunks: chunk_text(&text, 720, 96),
+        ..Default::default()
+    })
+}
+
+fn parse_eml(path: &Path) -> Result<ParsedDocument> {
+    let file = File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PLAINTEXT_PARSE_BYTES)
+        .read_to_end(&mut bytes)?;
+    let raw = String::from_utf8_lossy(&bytes);
+
+    let mut headers_out = Vec::new();
+    let mut body_lines = Vec::new();
+    let mut in_headers = true;
+    let mut current_header_key = String::new();
+    let mut skipping_base64 = false;
+    let mut saw_base64_ct = false;
+
+    for line in raw.lines() {
+        let trimmed_end = line.trim_end_matches('\r');
+        if in_headers {
+            if trimmed_end.is_empty() {
+                in_headers = false;
+                continue;
+            }
+            if (trimmed_end.starts_with(' ') || trimmed_end.starts_with('\t'))
+                && !current_header_key.is_empty()
+            {
+                if let Some(last) = headers_out.last_mut() {
+                    *last = format!("{last} {}", trimmed_end.trim());
+                }
+                continue;
+            }
+            current_header_key.clear();
+            if let Some((k, v)) = trimmed_end.split_once(':') {
+                let kl = k.trim().to_ascii_lowercase();
+                if matches!(kl.as_str(), "subject" | "from" | "to" | "cc" | "date") {
+                    current_header_key = kl;
+                    headers_out.push(format!("{}: {}", k.trim(), v.trim()));
+                }
+            }
+            continue;
+        }
+
+        let lower = trimmed_end.to_ascii_lowercase();
+        if trimmed_end.starts_with("--") && trimmed_end.len() > 6 {
+            skipping_base64 = false;
+            saw_base64_ct = false;
+            continue;
+        }
+        if lower.starts_with("content-transfer-encoding:") && lower.contains("base64") {
+            saw_base64_ct = true;
+            continue;
+        }
+        if trimmed_end.is_empty() && saw_base64_ct {
+            skipping_base64 = true;
+            continue;
+        }
+        if skipping_base64 {
+            continue;
+        }
+        if lower.starts_with("content-type:")
+            || lower.starts_with("content-disposition:")
+            || lower.starts_with("content-transfer-encoding:")
+            || lower.starts_with("mime-version:")
+        {
+            continue;
+        }
+        body_lines.push(trimmed_end);
+    }
+
+    let body_raw = body_lines.join("\n");
+    let body_text = if body_raw.contains('<') && body_raw.contains('>') {
+        strip_html_or_xml_tags(&body_raw)
+    } else {
+        body_raw
+    };
+
+    let mut combined = headers_out.join("\n");
+    if !body_text.trim().is_empty() {
+        if !combined.is_empty() {
+            combined.push('\n');
+        }
+        combined.push_str(body_text.trim());
+    }
+
+    Ok(ParsedDocument {
+        chunks: chunk_text(&combined, 720, 96),
+        ..Default::default()
+    })
+}
+
 /// Bound plain-text extraction at 2 MB so large logs/JSON dumps never stall indexing.
 const MAX_PLAINTEXT_PARSE_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -931,6 +1413,178 @@ startxref
             "expected scanned PDF OCR chunk to include 9912 & (OCR), got {:?}, warnings: {:?}",
             parsed_scan.chunks,
             parsed_scan.warnings
+        );
+    }
+
+    #[test]
+    fn parses_pptx_odp_odt_rtf_eml_html_tsv_and_code() {
+        // 1. PPTX slides + notes ordering
+        let pptx_tmp = NamedTempFile::with_suffix(".pptx").expect("create pptx");
+        {
+            let file = std::fs::File::create(pptx_tmp.path()).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file("ppt/slides/slide10.xml", options).unwrap();
+            zip.write_all(br#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:t>Appendix Slide Ten</a:t></a:p></p:sld>"#).unwrap();
+            zip.start_file("ppt/slides/slide2.xml", options).unwrap();
+            zip.write_all(br#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:t>Q4 Revenue Forecast</a:t></a:p></p:sld>"#).unwrap();
+            zip.start_file("ppt/notesSlides/notesSlide2.xml", options).unwrap();
+            zip.write_all(br#"<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:t>Mention enterprise pipeline</a:t></a:p></p:notes>"#).unwrap();
+            zip.finish().unwrap();
+        }
+        let pptx_parsed = parse_file(pptx_tmp.path(), 4096, None).expect("parse pptx");
+        let joined_pptx = pptx_parsed.chunks.join("\n");
+        let pos_slide2 = joined_pptx.find("Q4 Revenue Forecast").expect("slide 2 text");
+        let pos_slide10 = joined_pptx.find("Appendix Slide Ten").expect("slide 10 text");
+        assert!(pos_slide2 < pos_slide10, "slide 2 should sort before slide 10");
+        assert!(joined_pptx.contains("Mention enterprise pipeline"));
+
+        // 2. ODT & ODP OpenDocument content.xml
+        let odt_tmp = NamedTempFile::with_suffix(".odt").expect("create odt");
+        {
+            let file = std::fs::File::create(odt_tmp.path()).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file("content.xml", options).unwrap();
+            zip.write_all(br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>LibreOffice Contract Clause</text:p></office:text></office:body></office:document-content>"#).unwrap();
+            zip.finish().unwrap();
+        }
+        let odt_parsed = parse_file(odt_tmp.path(), 1024, None).expect("parse odt");
+        assert!(odt_parsed
+            .chunks
+            .iter()
+            .any(|c| c.contains("LibreOffice Contract Clause")));
+
+        // 3. RTF
+        let mut rtf_tmp = NamedTempFile::with_suffix(".rtf").expect("create rtf");
+        write!(
+            rtf_tmp,
+            r#"{{\rtf1\ansi{{\fonttbl\f0 Helvetica;}}\f0 Signed NDA Amendment\par Second paragraph}}"#
+        )
+        .unwrap();
+        let rtf_parsed = parse_file(rtf_tmp.path(), 1024, None).expect("parse rtf");
+        let joined_rtf = rtf_parsed.chunks.join("\n");
+        assert!(joined_rtf.contains("Signed NDA Amendment"));
+        assert!(!joined_rtf.contains("Helvetica"));
+
+        // 4. EML (with skipped base64 blob)
+        let mut eml_tmp = NamedTempFile::with_suffix(".eml").expect("create eml");
+        writeln!(eml_tmp, "From: finance@northwind.example").unwrap();
+        writeln!(eml_tmp, "Subject: Wire Confirmation 7741").unwrap();
+        writeln!(eml_tmp, "Content-Type: multipart/mixed; boundary=\"bnd\"").unwrap();
+        writeln!(eml_tmp).unwrap();
+        writeln!(eml_tmp, "--bnd").unwrap();
+        writeln!(eml_tmp, "Content-Type: text/plain").unwrap();
+        writeln!(eml_tmp).unwrap();
+        writeln!(eml_tmp, "Please find the quarterly settlement attached.").unwrap();
+        writeln!(eml_tmp, "--bnd").unwrap();
+        writeln!(eml_tmp, "Content-Transfer-Encoding: base64").unwrap();
+        writeln!(eml_tmp).unwrap();
+        writeln!(eml_tmp, "BASE64NOISESHOULDBESKIPPED====").unwrap();
+        let eml_parsed = parse_file(eml_tmp.path(), 1024, None).expect("parse eml");
+        let joined_eml = eml_parsed.chunks.join("\n");
+        assert!(joined_eml.contains("Wire Confirmation 7741"));
+        assert!(joined_eml.contains("quarterly settlement"));
+        assert!(!joined_eml.contains("BASE64NOISESHOULDBESKIPPED"));
+
+        // 5. HTML & TSV & Rust source code
+        let mut html_tmp = NamedTempFile::with_suffix(".html").expect("create html");
+        write!(
+            html_tmp,
+            "<html><head><style>.x{{color:red}}</style></head><body><h1>Invoice Summary &amp; Tax</h1><script>var secret=1;</script><p>Paid in full.</p></body></html>"
+        )
+        .unwrap();
+        let html_parsed = parse_file(html_tmp.path(), 1024, None).expect("parse html");
+        let joined_html = html_parsed.chunks.join("\n");
+        assert!(joined_html.contains("Invoice Summary & Tax"));
+        assert!(joined_html.contains("Paid in full."));
+        assert!(!joined_html.contains("var secret"));
+
+        let mut tsv_tmp = NamedTempFile::with_suffix(".tsv").expect("create tsv");
+        writeln!(tsv_tmp, "SKU\tAmount").unwrap();
+        writeln!(tsv_tmp, "A100\t49.50").unwrap();
+        let tsv_parsed = parse_file(tsv_tmp.path(), 128, None).expect("parse tsv");
+        assert!(tsv_parsed
+            .tabular_cells
+            .iter()
+            .any(|c| c.col_header == "SKU" && c.cell_value == "A100"));
+
+        let mut rs_tmp = NamedTempFile::with_suffix(".rs").expect("create rs");
+        writeln!(rs_tmp, "pub fn verify_invoice_total() -> u64 {{ 42 }}").unwrap();
+        let rs_parsed = parse_file(rs_tmp.path(), 128, None).expect("parse rs");
+        assert!(rs_parsed
+            .chunks
+            .iter()
+            .any(|c| c.contains("verify_invoice_total")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn parses_mixed_text_plus_image_pdf_with_ocr() {
+        let pdfium_dir =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../desktop/src-tauri/resources");
+        if !pdfium_dir.join("libpdfium.dylib").exists() {
+            return;
+        }
+        let (width, height, rgba) =
+            crate::ocr::tests::render_text_rgba(&["INVOICE 5502", "ACME LABS"], 8, 48);
+        let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+        let (chunks, _) = rgba.as_chunks::<4>();
+        for px in chunks {
+            rgb.extend_from_slice(&px[..3]);
+        }
+        let img_obj_header = format!(
+            "4 0 obj << /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length {} >> stream\n",
+            rgb.len()
+        );
+        let content_stream =
+            "BT /F1 10 Tf 72 40 Td (Page 1 of 1 Statement Header) Tj ET\nq 612 0 0 300 0 400 cm /Im0 Do Q";
+        let mut pdf = Vec::new();
+        pdf.extend_from_slice(b"%PDF-1.4\n");
+        let off1 = pdf.len();
+        pdf.extend_from_slice(b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n");
+        let off2 = pdf.len();
+        pdf.extend_from_slice(b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n");
+        let off3 = pdf.len();
+        pdf.extend_from_slice(
+            b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 6 0 R >> /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >> endobj\n",
+        );
+        let off4 = pdf.len();
+        pdf.extend_from_slice(img_obj_header.as_bytes());
+        pdf.extend_from_slice(&rgb);
+        pdf.extend_from_slice(b"\nendstream endobj\n");
+        let off5 = pdf.len();
+        pdf.extend_from_slice(
+            format!(
+                "5 0 obj << /Length {} >> stream\n{}\nendstream endobj\n",
+                content_stream.len(),
+                content_stream
+            )
+            .as_bytes(),
+        );
+        let off6 = pdf.len();
+        pdf.extend_from_slice(b"6 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n");
+        let xref_offset = pdf.len();
+        pdf.extend_from_slice(
+            format!(
+                "xref\n0 7\n0000000000 65535 f \n{off1:010} 00000 n \n{off2:010} 00000 n \n{off3:010} 00000 n \n{off4:010} 00000 n \n{off5:010} 00000 n \n{off6:010} 00000 n \ntrailer << /Size 7 /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        let mut mixed_pdf = NamedTempFile::with_suffix(".pdf").expect("create mixed pdf");
+        mixed_pdf.write_all(&pdf).unwrap();
+        mixed_pdf.flush().unwrap();
+
+        let parsed =
+            parse_file(mixed_pdf.path(), pdf.len() as u64, Some(&pdfium_dir)).expect("parse mixed");
+        let joined = parsed.chunks.join("\n");
+        assert!(
+            joined.contains("Statement Header"),
+            "native header missing: {joined}"
+        );
+        assert!(
+            joined.to_ascii_uppercase().contains("5502"),
+            "embedded image OCR missing from mixed PDF: {joined}"
         );
     }
 }

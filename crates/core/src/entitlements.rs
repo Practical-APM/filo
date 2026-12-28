@@ -50,9 +50,15 @@ pub struct LocalReflexStats {
     pub drop_count: u64,
     pub last_search_to_drop_ms: u64,
     #[serde(default)]
+    pub top1_pick_count: u64,
+    #[serde(default)]
     pub top2_pick_count: u64,
     #[serde(default)]
     pub total_pick_count: u64,
+    #[serde(default)]
+    pub paste_attempt_count: u64,
+    #[serde(default)]
+    pub paste_success_count: u64,
     #[serde(default)]
     pub excel_skips_estimate: u64,
     #[serde(default)]
@@ -102,7 +108,10 @@ pub struct ImpactSummary {
     pub weekly_grabs: u64,
     pub excel_skips_estimate: u64,
     pub ocr_hits_count: u64,
+    pub top1_rate_pct: u8,
     pub top2_rate_pct: u8,
+    pub paste_success_rate_pct: u8,
+    pub paste_attempts: u64,
     pub top_app: Option<String>,
     pub avg_wake_ms: u64,
     pub activation_progress: u64,
@@ -358,8 +367,16 @@ pub fn compute_impact_summary(stats: &LocalReflexStats, unix_secs: i64) -> Impac
     } else {
         0
     };
+    let top1_rate_pct = (stats.top1_pick_count * 100)
+        .checked_div(stats.total_pick_count)
+        .unwrap_or(100)
+        .min(100) as u8;
     let top2_rate_pct = (stats.top2_pick_count * 100)
         .checked_div(stats.total_pick_count)
+        .unwrap_or(100)
+        .min(100) as u8;
+    let paste_success_rate_pct = (stats.paste_success_count * 100)
+        .checked_div(stats.paste_attempt_count)
         .unwrap_or(100)
         .min(100) as u8;
     let top_app = stats
@@ -372,7 +389,10 @@ pub fn compute_impact_summary(stats: &LocalReflexStats, unix_secs: i64) -> Impac
         weekly_grabs,
         excel_skips_estimate: stats.excel_skips_estimate,
         ocr_hits_count: stats.ocr_hits_count,
+        top1_rate_pct,
         top2_rate_pct,
+        paste_success_rate_pct,
+        paste_attempts: stats.paste_attempt_count,
         top_app,
         avg_wake_ms: (stats.avg_wake_us / 1000).max(1),
         activation_progress: stats.drop_count.min(REFERRAL_ACTIVATION_TARGET),
@@ -418,5 +438,16 @@ mod tests {
         stats.offline_license_key = Some(key.trim().to_string());
         let quota = compute_quota_status(&stats, mon_next);
         assert_eq!(quota.tier, "pro");
+
+        stats.total_pick_count = 4;
+        stats.top1_pick_count = 3;
+        stats.top2_pick_count = 4;
+        stats.paste_attempt_count = 5;
+        stats.paste_success_count = 4;
+        let impact = compute_impact_summary(&stats, mon_next);
+        assert_eq!(impact.top1_rate_pct, 75);
+        assert_eq!(impact.top2_rate_pct, 100);
+        assert_eq!(impact.paste_success_rate_pct, 80);
+        assert_eq!(impact.paste_attempts, 5);
     }
 }

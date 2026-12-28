@@ -1177,11 +1177,14 @@ export function App() {
             `Window switched to ${switchedApp} — copied safely; press ${pCopy.pasteShortcut} to paste`,
           )
         } else if (res?.needsAccessibility) {
-          setHandoffNotice('Copied — enable Accessibility in Command Center for auto-paste')
+          setHandoffNotice('Copied — allow Accessibility to auto-paste into apps')
+          window.setTimeout(() => {
+            void invokeIpc('dismiss_overlay').catch(() => {})
+          }, 2600)
         }
         setStagedFiles([])
-      } catch {
-        await invokeIpc('dismiss_overlay')
+      } catch (err) {
+        setHandoffNotice(`Could not hand off file cleanly — ${String(err)}`)
       } finally {
         setCopiedId(null)
       }
@@ -2790,9 +2793,25 @@ export function App() {
               </button>
             </>
           ) : handoffNotice ? (
-            <span data-testid="overlay-handoff-notice" className="truncate text-[#1D4ED8]">
-              {handoffNotice}
-            </span>
+            <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+              <span data-testid="overlay-handoff-notice" className="truncate text-[#1D4ED8]">
+                {handoffNotice}
+              </span>
+              {handoffNotice.toLowerCase().includes('accessibility') && (
+                <button
+                  type="button"
+                  data-testid="overlay-allow-accessibility"
+                  onClick={() =>
+                    void invokeIpc('request_accessibility_permission')
+                      .then(() => invokeIpc('open_privacy_settings', { pane: 'accessibility' }))
+                      .catch(() => {})
+                  }
+                  className="shrink-0 rounded-full bg-[#1D4ED8] px-2.5 py-0.5 text-[11px] font-medium text-white shadow-xs hover:bg-[#1E40AF]"
+                >
+                  Allow Auto-Paste
+                </button>
+              )}
+            </div>
           ) : targetContext.isFileDialog ? (
             <span data-testid="overlay-dialog-detected" className="flex items-center gap-1.5 text-[#1D4ED8]">
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#1D4ED8]" />

@@ -4,6 +4,7 @@ import {
   Bold,
   Check,
   ChevronDown,
+  Copy,
   FileCode2,
   FileSpreadsheet,
   FileText,
@@ -20,9 +21,11 @@ import {
   Paperclip,
   Plus,
   RotateCw,
+  ScanText,
   Search,
   Send,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Star,
@@ -40,6 +43,7 @@ interface MockHit {
   ext: 'pdf' | 'xlsx' | 'md' | 'png'
   meta: string
   cellVal?: string
+  rowDetail?: string
 }
 
 const SCENE_RESULTS: Record<'gmail' | 'excel' | 'ocr' | 'dialog', MockHit[]> = {
@@ -48,7 +52,7 @@ const SCENE_RESULTS: Record<'gmail' | 'excel' | 'ocr' | 'dialog', MockHit[]> = {
       id: 'g1',
       filename: 'Signed_Vendor_Agreement_2026.pdf',
       ext: 'pdf',
-      meta: 'Documents/Contracts · 1.4 MB',
+      meta: 'Matched thread: Horizon Renewal · Documents/Contracts · 1.4 MB',
     },
     {
       id: 'g2',
@@ -63,13 +67,14 @@ const SCENE_RESULTS: Record<'gmail' | 'excel' | 'ocr' | 'dialog', MockHit[]> = {
       filename: 'Q4_Vendor_Ledger.xlsx',
       ext: 'xlsx',
       meta: 'Sheet1 · Row 412 · Invoice_ID',
-      cellVal: '8849',
+      cellVal: '#8849 · $14,200',
+      rowDetail: 'Vendor: Northwind Logistics | Net: $14,200 | Tax: $1,136 | Status: Cleared Dec 20',
     },
     {
       id: 'e2',
       filename: 'Accounts_Payable_Dec.xlsx',
       ext: 'xlsx',
-      meta: 'Finance/Ledgers · 2.1 MB',
+      meta: 'Finance/Ledgers · Row 19 · Summary',
     },
   ],
   ocr: [
@@ -77,13 +82,13 @@ const SCENE_RESULTS: Record<'gmail' | 'excel' | 'ocr' | 'dialog', MockHit[]> = {
       id: 'o1',
       filename: 'IMG_4821.png',
       ext: 'png',
-      meta: 'Desktop/Receipts · OCR · STARBUCKS #6194 · $18.40',
+      meta: 'Desktop · OCR · STARBUCKS #6194 · $18.40 · 2.4 MB',
     },
     {
       id: 'o2',
-      filename: 'scan_009.pdf',
-      ext: 'pdf',
-      meta: 'Downloads · Page 1 OCR · VENDOR CONTRACT 7742',
+      filename: 'IMG_4822_taxi.jpg',
+      ext: 'png',
+      meta: 'Desktop · OCR · UBER TRIP SJC · $34.10 · 2.4 MB',
     },
   ],
   dialog: [
@@ -91,7 +96,7 @@ const SCENE_RESULTS: Record<'gmail' | 'excel' | 'ocr' | 'dialog', MockHit[]> = {
       id: 'd1',
       filename: 'Northwind_Tuesday_Bill.pdf',
       ext: 'pdf',
-      meta: 'Documents/Tax · Modified last Tue · #9941',
+      meta: 'Documents/Tax/2026 · Modified last Tue · #9941',
     },
     {
       id: 'd2',
@@ -165,77 +170,56 @@ function MacDockBar({
 
       <span className="mx-[2px] h-[26px] w-[1px] self-center bg-white/25" />
 
-      {/* 1. Chrome (Gmail) */}
+      {/* 1. Chrome (Gmail — Hands-Free) */}
       <button
         type="button"
         onClick={() => onSelectScene?.('gmail')}
-        title="Google Chrome — Gmail"
+        title="Google Chrome — Hands-Free Gmail"
         className={`${appCls} bg-white ${
           scene === 'gmail' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
         }`}
       >
         <svg viewBox="0 0 38 38" className="h-[28px] w-[28px]" aria-hidden="true">
-          <path
-            d="M6.43 10.82 A15 15 0 0 1 32.37 12.2 L19 12.2 A6.8 6.8 0 0 0 13.11 22.4 Z"
-            fill="#EA4335"
-          />
-          <path
-            d="M32.37 12.2 A15 15 0 0 1 18.20 33.98 L24.89 22.4 A6.8 6.8 0 0 0 19 12.2 Z"
-            fill="#FBBC05"
-          />
-          <path
-            d="M18.20 33.98 A15 15 0 0 1 6.43 10.82 L13.11 22.4 A6.8 6.8 0 0 0 24.89 22.4 Z"
-            fill="#34A853"
-          />
+          <path d="M6.43 10.82 A15 15 0 0 1 32.37 12.2 L19 12.2 A6.8 6.8 0 0 0 13.11 22.4 Z" fill="#EA4335" />
+          <path d="M32.37 12.2 A15 15 0 0 1 18.20 33.98 L24.89 22.4 A6.8 6.8 0 0 0 19 12.2 Z" fill="#FBBC05" />
+          <path d="M18.20 33.98 A15 15 0 0 1 6.43 10.82 L13.11 22.4 A6.8 6.8 0 0 0 24.89 22.4 Z" fill="#34A853" />
           <circle cx="19" cy="19" r="6.8" fill="#FFFFFF" />
           <circle cx="19" cy="19" r="5.3" fill="#1A73E8" />
         </svg>
-        <span
-          className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${
-            scene === 'gmail' ? 'bg-white' : 'bg-white/55'
-          }`}
-        />
+        <span className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${scene === 'gmail' ? 'bg-white' : 'bg-white/55'}`} />
       </button>
 
-      {/* 2. Slack (Team Chats) */}
+      {/* 2. Slack (Sheet Row Copy) */}
       <button
         type="button"
         onClick={() => onSelectScene?.('excel')}
-        title="Slack — #finance-ops"
+        title="Slack — Sheet Row Copy (⌘⇧C)"
         className={`${appCls} bg-white ${
           scene === 'excel' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
         }`}
       >
         <svg viewBox="0 0 36 36" className="h-[27px] w-[27px]" aria-hidden="true">
-          {/* Top-left Cyan */}
           <rect x="5.8" y="12.0" width="10.6" height="4.4" rx="2.2" fill="#36C5F0" />
           <circle cx="14.2" cy="7.8" r="2.2" fill="#36C5F0" />
           <rect x="14.2" y="7.8" width="2.2" height="2.2" fill="#36C5F0" />
-          {/* Top-right Green */}
           <rect x="19.6" y="5.8" width="4.4" height="10.6" rx="2.2" fill="#2EB67D" />
           <circle cx="28.2" cy="14.2" r="2.2" fill="#2EB67D" />
           <rect x="26.0" y="14.2" width="2.2" height="2.2" fill="#2EB67D" />
-          {/* Bottom-right Yellow */}
           <rect x="19.6" y="19.6" width="10.6" height="4.4" rx="2.2" fill="#ECB22E" />
           <circle cx="21.8" cy="28.2" r="2.2" fill="#ECB22E" />
           <rect x="19.6" y="26.0" width="2.2" height="2.2" fill="#ECB22E" />
-          {/* Bottom-left Red */}
           <rect x="12.0" y="19.6" width="4.4" height="10.6" rx="2.2" fill="#E01E5A" />
           <circle cx="7.8" cy="21.8" r="2.2" fill="#E01E5A" />
           <rect x="7.8" y="19.6" width="2.2" height="2.2" fill="#E01E5A" />
         </svg>
-        <span
-          className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${
-            scene === 'excel' ? 'bg-white' : 'bg-white/55'
-          }`}
-        />
+        <span className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${scene === 'excel' ? 'bg-white' : 'bg-white/55'}`} />
       </button>
 
-      {/* 3. Expense Upload / Receipts */}
+      {/* 3. Receipts Corner Pill + Convert */}
       <button
         type="button"
         onClick={() => onSelectScene?.('ocr')}
-        title="Expenses Portal — OCR & Multi-File Upload"
+        title="Receipts — Corner Pill & Local Convert"
         className={`${appCls} flex-col overflow-hidden bg-gradient-to-b from-[#FFFDF8] to-[#F3EDE0] ${
           scene === 'ocr' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
         }`}
@@ -246,18 +230,14 @@ function MacDockBar({
           <span className="h-[1px] w-full bg-[#D6D3CD]" />
           <span className="h-[1px] w-3/4 bg-[#D6D3CD]" />
         </span>
-        <span
-          className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${
-            scene === 'ocr' ? 'bg-white' : 'bg-white/55'
-          }`}
-        />
+        <span className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${scene === 'ocr' ? 'bg-white' : 'bg-white/55'}`} />
       </button>
 
-      {/* 4. Notion (File Popup Handoff & Date Search) */}
+      {/* 4. Notion (Backtracking & Open Dialog) */}
       <button
         type="button"
         onClick={() => onSelectScene?.('dialog')}
-        title="Notion — File Popup Injection"
+        title="Notion — Voice Corrections & Open Dialog"
         className={`${appCls} bg-white text-[#141413] ${
           scene === 'dialog' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
         }`}
@@ -266,18 +246,14 @@ function MacDockBar({
           <rect x="6" y="6" width="24" height="24" rx="4" fill="#FFFFFF" stroke="#141413" strokeWidth="2.1" />
           <path d="M12.5 24V12.5h2.2l6.8 8.2V12.5H23.5V24h-2.1l-6.9-8.3V24h-2Z" fill="#141413" />
         </svg>
-        <span
-          className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${
-            scene === 'dialog' ? 'bg-white' : 'bg-white/55'
-          }`}
-        />
+        <span className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${scene === 'dialog' ? 'bg-white' : 'bg-white/55'}`} />
       </button>
 
       {/* 5. Cursor IDE (Local MCP) */}
       <button
         type="button"
         onClick={() => onSelectScene?.('mcp')}
-        title="Cursor — Local MCP Coworker"
+        title="Cursor — Scoped Local MCP"
         className={`${appCls} bg-gradient-to-b from-[#27272B] to-[#111114] ring-1 ring-white/15 ${
           scene === 'mcp' ? '-translate-y-[2px] scale-[1.08]' : 'hover:-translate-y-0.5'
         }`}
@@ -287,11 +263,7 @@ function MacDockBar({
           <polygon points="19,6 30,12.5 19,19 8,12.5" fill="#60A5FA" fillOpacity="0.85" />
           <polygon points="19,19 30,12.5 30,25.5 19,32" fill="#2563EB" fillOpacity="0.9" />
         </svg>
-        <span
-          className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${
-            scene === 'mcp' ? 'bg-white' : 'bg-white/55'
-          }`}
-        />
+        <span className={`absolute -bottom-[6px] h-[3.5px] w-[3.5px] rounded-full ${scene === 'mcp' ? 'bg-white' : 'bg-white/55'}`} />
       </button>
 
       {/* Excel */}
@@ -336,9 +308,13 @@ export function DemoRecorderStage({
   const [query, setQuery] = useState('')
   const [voiceActive, setVoiceActive] = useState(false)
   const [voicePolishing, setVoicePolishing] = useState(false)
+  const [ambientWakePill, setAmbientWakePill] = useState<string | null>(null)
+  const [cornerPillOpen, setCornerPillOpen] = useState(false)
+  const [actionDrawerOpen, setActionDrawerOpen] = useState(false)
+  const [previewConfirmOpen, setPreviewConfirmOpen] = useState(false)
+  const [backtrackStrike, setBacktrackStrike] = useState<string | null>(null)
   const [selectedIdx, setSelectedIdx] = useState(0)
   const [multiStagedCount, setMultiStagedCount] = useState(0)
-  const [draggingFile, setDraggingFile] = useState<MockHit | null>(null)
   const [cursorPos, setCursorPos] = useState({ x: 840, y: 420 })
   const [cursorClicking, setCursorClicking] = useState(false)
   const [dropHover, setDropHover] = useState(false)
@@ -367,13 +343,7 @@ export function DemoRecorderStage({
         setCursorPos({ x, y })
         setCursorClicking(clicking)
       },
-      startDragFile: (idx: number) => {
-        if (scene === 'mcp') return
-        const list = SCENE_RESULTS[scene]
-        if (list[idx]) setDraggingFile(list[idx])
-      },
       endDragAndAttach: (filename: string) => {
-        setDraggingFile(null)
         setOverlayOpen(false)
         setDropHover(false)
         setAttachedFile(filename)
@@ -389,12 +359,17 @@ export function DemoRecorderStage({
     setQuery('')
     setVoiceActive(false)
     setVoicePolishing(false)
+    setAmbientWakePill(null)
+    setCornerPillOpen(false)
+    setActionDrawerOpen(false)
+    setPreviewConfirmOpen(false)
+    setBacktrackStrike(null)
     setSelectedIdx(0)
     setMultiStagedCount(0)
-    setDraggingFile(null)
     setDropHover(false)
     setAttachedFile(null)
     setMcpStep(0)
+    setCursorClicking(false)
 
     if (!autoPlay || paused) return
     const timers: number[] = []
@@ -403,108 +378,119 @@ export function DemoRecorderStage({
     }
 
     if (scene === 'gmail') {
-      setCursorPos({ x: 760, y: 480 })
-      after(450, () => {
-        setHotkeyHud('Say "Hey Fi/o" · or ⌥ Space')
+      // Scene 1: Zero-touch Hands-Free "Hey Fi/o" + Active Screen Context + Verbal Confirm
+      setCursorPos({ x: 890, y: 490 })
+      after(350, () => setAmbientWakePill('Listening · Say “Hey Fi/o”'))
+      after(1050, () => {
+        setAmbientWakePill('Heard “Hey Fi/o”')
         setOverlayOpen(true)
         setVoiceActive(true)
       })
-      after(1050, () => setHotkeyHud(null))
-      const spoken = 'send the latest vendor agreement'
-      for (let i = 1; i <= 3; i += 1) {
-        const end = Math.min(spoken.length, Math.round((spoken.length * i) / 3))
-        after(1100 + i * 320, () => setQuery(spoken.slice(0, end)))
-      }
-      after(2150, () => {
+      after(1650, () => setQuery('send her the latest agreement'))
+      after(2350, () => {
         setVoiceActive(false)
-        setCursorPos({ x: 540, y: 215 })
+        setAmbientWakePill('Waiting: say “paste it”')
+        setPreviewConfirmOpen(true)
       })
-      after(2550, () => {
-        setHotkeyHud('Say "paste it" · or ⌘↵')
+      after(3450, () => {
+        setAmbientWakePill('Confirmed: “paste it” ✓')
+        setHotkeyHud('Hands-Free Verified · Pasting')
         setDropHover(true)
       })
-      after(3350, () => {
+      after(4250, () => {
         setHotkeyHud(null)
+        setAmbientWakePill(null)
+        setPreviewConfirmOpen(false)
         setDropHover(false)
         setOverlayOpen(false)
         setAttachedFile('Signed_Vendor_Agreement_2026.pdf')
       })
-      after(6600, () => setCycle((c) => c + 1))
+      after(7200, () => setCycle((c) => c + 1))
     } else if (scene === 'excel') {
-      setCursorPos({ x: 720, y: 460 })
-      after(500, () => {
-        setHotkeyHud('⌥ ⇧ Space · Voice')
+      // Scene 2: Sub-ms Sheet Cell Search + Copy Formatted Row Only (⌘⇧C)
+      setCursorPos({ x: 740, y: 470 })
+      after(450, () => {
+        setHotkeyHud('⌥ ⇧ Space · Room Noise Cleanup')
         setOverlayOpen(true)
         setVoiceActive(true)
       })
-      after(1100, () => setHotkeyHud(null))
-      after(1550, () => setQuery('last excel'))
-      after(2100, () => setQuery('last excel file I edited · 8849'))
-      after(2450, () => {
+      after(1050, () => {
+        setHotkeyHud(null)
+        setQuery('8849')
+      })
+      after(1850, () => {
         setVoiceActive(false)
         setVoicePolishing(true)
       })
-      after(2850, () => setVoicePolishing(false))
-      after(3200, () => setCursorPos({ x: 520, y: 215 }))
-      after(3500, () => {
+      after(2200, () => {
+        setVoicePolishing(false)
+        setCursorPos({ x: 715, y: 245 })
+      })
+      after(2700, () => {
         setCursorClicking(true)
-        setDraggingFile(SCENE_RESULTS.excel[0])
+        setHotkeyHud('⌘⇧C Copied Sheet1 · Row 412')
+        setDropHover(true)
+      })
+      after(3500, () => {
+        setCursorClicking(false)
+        setHotkeyHud(null)
+        setDropHover(false)
+        setOverlayOpen(false)
+        setAttachedFile('Invoice #8849 · Northwind Logistics · $14,200 (Row 412, Q4_Vendor_Ledger.xlsx)')
+      })
+      after(6900, () => setCycle((c) => c + 1))
+    } else if (scene === 'ocr') {
+      // Scene 3: 3s Just-Landed Corner Pill catches IMG_4821 -> ⌘K Combine Receipts -> Compressed PDF
+      setCursorPos({ x: 960, y: 120 })
+      after(450, () => setCornerPillOpen(true))
+      after(1350, () => {
+        setCursorPos({ x: 945, y: 66 })
+        setCursorClicking(true)
+      })
+      after(1700, () => {
+        setCursorClicking(false)
+        setCornerPillOpen(false)
+        setOverlayOpen(true)
+        setQuery('starbucks uber /pdf')
+        setMultiStagedCount(2)
+        setActionDrawerOpen(true)
+        setHotkeyHud('⌘K Combine 2 Receipts → Smaller PDF')
+      })
+      after(2950, () => {
+        setActionDrawerOpen(false)
+        setHotkeyHud('⌘⇧↵ Created Receipts_Dec_2026.pdf (310 KB)')
+        setDropHover(true)
       })
       after(3950, () => {
-        setCursorPos({ x: 540, y: 560 })
-        setDropHover(true)
-      })
-      after(4450, () => {
-        setCursorClicking(false)
-        setDraggingFile(null)
+        setHotkeyHud(null)
         setDropHover(false)
         setOverlayOpen(false)
-        setAttachedFile('Q4_Vendor_Ledger.xlsx')
+        setAttachedFile('Receipts_Dec_2026.pdf')
       })
       after(7200, () => setCycle((c) => c + 1))
-    } else if (scene === 'ocr') {
-      setCursorPos({ x: 700, y: 470 })
-      after(500, () => {
-        setHotkeyHud('⌥ Space')
-        setOverlayOpen(true)
-      })
-      after(1000, () => setHotkeyHud(null))
-      const word = 'receipt 6194'
-      for (let i = 1; i <= word.length; i += 1) {
-        after(1100 + i * 70, () => setQuery(word.slice(0, i)))
-      }
-      after(2250, () => setMultiStagedCount(2))
-      after(2550, () => setCursorPos({ x: 640, y: 225 }))
-      after(2850, () => {
-        setHotkeyHud('⌘↵ Inject 2 Files')
-        setDropHover(true)
-      })
-      after(3650, () => {
-        setHotkeyHud(null)
-        setCursorClicking(false)
-        setDraggingFile(null)
-        setDropHover(false)
-        setOverlayOpen(false)
-        setAttachedFile('IMG_4821.png + scan_009.pdf')
-      })
-      after(6800, () => setCycle((c) => c + 1))
     } else if (scene === 'dialog') {
+      // Scene 4: Spoken Backtracking ("Q3 deck — wait no, invoice from last Tuesday") + Private Vault Hide + Native Open Sheet Fill
       setCursorPos({ x: 740, y: 455 })
-      after(500, () => {
-        setHotkeyHud('⌥ Space over Open Dialog')
+      after(450, () => {
+        setHotkeyHud('⌥ Space over macOS Open Dialog')
         setOverlayOpen(true)
+        setVoiceActive(true)
       })
-      after(1050, () => setHotkeyHud(null))
-      const phrase = 'invoice from last Tuesday'
-      for (let i = 1; i <= phrase.length; i += 1) {
-        after(1120 + i * 48, () => setQuery(phrase.slice(0, i)))
-      }
-      after(2600, () => setCursorPos({ x: 560, y: 215 }))
-      after(2950, () => {
-        setHotkeyHud('⌘↵ Auto-Fill Popup')
+      after(1000, () => {
+        setHotkeyHud(null)
+        setBacktrackStrike('Q3 budget deck wait no')
+        setQuery('invoice from last Tuesday')
+      })
+      after(2150, () => {
+        setVoiceActive(false)
+        setBacktrackStrike(null)
+        setCursorPos({ x: 560, y: 215 })
+      })
+      after(2650, () => {
+        setHotkeyHud('⌘↵ Jump Open Sheet to Tax/2026')
         setDropHover(true)
       })
-      after(3650, () => {
+      after(3550, () => {
         setHotkeyHud(null)
         setDropHover(false)
         setOverlayOpen(false)
@@ -526,7 +512,7 @@ export function DemoRecorderStage({
   const filteredHits = !query.trim()
     ? []
     : allHits.filter((item) => {
-        if (scene === 'dialog') return query.trim().length >= 5
+        if (scene === 'dialog' || scene === 'gmail') return query.trim().length >= 5
         const hay = `${item.filename} ${item.meta} ${item.cellVal ?? ''}`.toLowerCase()
         const q = query.trim().toLowerCase()
         return q.split(/\s+/).some((tok) => tok.length >= 2 && hay.includes(tok))
@@ -570,6 +556,12 @@ export function DemoRecorderStage({
           <span className="opacity-70">Window</span>
         </div>
         <div className="flex items-center gap-3 text-[11.5px]">
+          {ambientWakePill && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-2.5 py-[1px] text-[10.5px] font-medium text-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
+              {ambientWakePill}
+            </span>
+          )}
           <img
             src="/filo-logo.png"
             alt="Fi/o"
@@ -580,12 +572,11 @@ export function DemoRecorderStage({
         </div>
       </div>
 
-      {/* Edge-to-Edge Active Full-Screen App Canvas (1120 x 654 — ZERO side/bottom gaps) */}
+      {/* Edge-to-Edge Active Full-Screen App Canvas (1120 x 654) */}
       <div key={scene} className="relative h-[654px] w-full overflow-hidden">
-        {/* Scene 1: Real Full-Screen Google Chrome + Gmail */}
+        {/* Scene 1: Real Full-Screen Google Chrome + Gmail (Hands-Free + Screen Context + Voice Confirm) */}
         {scene === 'gmail' && (
           <div className="flex h-full w-full flex-col bg-[#F6F8FC] text-[#1F1F1F]">
-            {/* Chrome Tab Bar */}
             <div className="flex h-[36px] items-end gap-1.5 bg-[#DDE2EB] px-3 pt-1.5">
               <div className="flex items-center gap-1.5 self-center pr-2">
                 <span className="h-3 w-3 rounded-full bg-[#FF5F57]" />
@@ -609,11 +600,8 @@ export function DemoRecorderStage({
               <Plus className="ml-1 mb-1.5 h-3.5 w-3.5 text-[#5F6368]" />
             </div>
 
-            {/* Chrome Address & Bookmark Bar */}
             <div className="flex h-[38px] items-center gap-3 border-b border-[#E1E3E1] bg-white px-3">
-              <div className="flex items-center gap-2 text-[#5F6368]">
-                <RotateCw className="h-3.5 w-3.5" />
-              </div>
+              <RotateCw className="h-3.5 w-3.5 text-[#5F6368]" />
               <div className="flex flex-1 items-center gap-2 rounded-full bg-[#EFF3F8] px-3.5 py-1 text-[12.5px] text-[#1F1F1F]">
                 <Lock className="h-3 w-3 text-[#15803D]" />
                 <span>mail.google.com</span>
@@ -624,15 +612,11 @@ export function DemoRecorderStage({
               </div>
             </div>
 
-            {/* Gmail Top Bar + Sidebar + Inbox */}
             <div className="flex flex-1 overflow-hidden">
-              {/* Gmail Left Nav */}
               <div className="flex w-[216px] flex-col bg-[#F6F8FC] p-3 text-[13px]">
                 <div className="mb-3 flex items-center gap-3 px-2 py-1 text-[#444746]">
                   <Menu className="h-4 w-4" />
-                  <span className="text-[16px] font-semibold tracking-[-0.02em] text-[#1F1F1F]">
-                    Gmail
-                  </span>
+                  <span className="text-[16px] font-semibold tracking-[-0.02em] text-[#1F1F1F]">Gmail</span>
                 </div>
                 <div className="mb-4 inline-flex w-fit items-center gap-2.5 rounded-[16px] bg-[#C2E7FF] px-4 py-3 text-[13.5px] font-medium text-[#001D35] shadow-xs">
                   <span>Compose</span>
@@ -656,7 +640,6 @@ export function DemoRecorderStage({
                 </div>
               </div>
 
-              {/* Gmail Inbox Thread List + Compose Overlay */}
               <div className="relative flex flex-1 flex-col bg-[#F6F8FC] pr-4 pb-4">
                 <div className="my-2 flex h-[38px] max-w-[620px] items-center justify-between rounded-full bg-[#EAF1FB] px-4 text-[13px] text-[#5F6368]">
                   <span className="flex items-center gap-2.5">
@@ -669,8 +652,8 @@ export function DemoRecorderStage({
                   {[
                     {
                       sender: 'Maya Chen',
-                      subject: 'Re: Signed Vendor Agreement 2026',
-                      snippet: ' — Can you attach the countersigned PDF before legal closes at 4?',
+                      subject: 'Re: Horizon Vendor Renewal 2026',
+                      snippet: ' — Can you send over the countersigned agreement when your hands are free?',
                       time: '11:18 AM',
                       unread: true,
                     },
@@ -686,20 +669,6 @@ export function DemoRecorderStage({
                       subject: 'Vendor Security Questionnaire Sign-off',
                       snippet: ' — Uploaded latest workbook copy for partner review',
                       time: '9:15 AM',
-                      unread: false,
-                    },
-                    {
-                      sender: 'GitHub',
-                      subject: '[Practical-APM/filo] Release workflow check passed',
-                      snippet: ' — macOS universal DMG build completed cleanly',
-                      time: 'Yesterday',
-                      unread: false,
-                    },
-                    {
-                      sender: 'Brex Receipts',
-                      subject: 'Monthly corporate card reconciliation',
-                      snippet: ' — 3 missing receipt images from travel folder',
-                      time: 'Dec 19',
                       unread: false,
                     },
                   ].map((row) => (
@@ -719,7 +688,6 @@ export function DemoRecorderStage({
                   ))}
                 </div>
 
-                {/* Gmail Floating Compose Box Bottom-Right */}
                 <div
                   data-testid="gmail-compose-dropzone"
                   className={`absolute right-8 bottom-[72px] w-[540px] overflow-hidden rounded-t-[12px] border bg-white shadow-[0_18px_46px_rgba(20,20,19,0.2)] transition-all duration-150 ${
@@ -730,7 +698,7 @@ export function DemoRecorderStage({
                 >
                   <div className="flex items-center justify-between bg-[#F2F6FC] px-4 py-2 text-[12.5px] font-semibold text-[#1F1F1F]">
                     <span>New Message</span>
-                    <span className="text-[11px] font-normal text-[#5F6368]">Draft saved</span>
+                    <span className="text-[11px] font-normal text-[#15803D]">Zero-touch mode ready</span>
                   </div>
                   <div className="divide-y divide-[#F1F3F4] px-4 text-[12.5px]">
                     <div className="flex items-center gap-2 py-1.5 text-[#5F6368]">
@@ -740,20 +708,18 @@ export function DemoRecorderStage({
                       </span>
                     </div>
                     <div className="py-1.5 font-medium text-[#1F1F1F]">
-                      Q4 Vendor Agreement — Countersigned PDF
+                      Re: Horizon Vendor Renewal 2026
                     </div>
                   </div>
                   <div className="min-h-[126px] px-4 py-3 text-[13px] leading-[1.55] text-[#1F1F1F]">
                     <p>Hi Maya,</p>
-                    <p className="mt-1">
-                      Attached is the countersigned 2026 vendor agreement for legal review.
-                    </p>
+                    <p className="mt-1">Attaching the countersigned 2026 vendor agreement below.</p>
                     <div className="mt-3.5">
                       {attachedFile ? (
                         <div className="inline-flex items-center gap-2.5 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3 py-1.5 text-[12.5px] font-medium text-[#141413]">
                           <FileText className="h-4 w-4 text-[#1D4ED8]" />
                           <span>{attachedFile}</span>
-                          <span className="font-mono text-[11px] text-[#15803D]">Pasted via ⌘↵ ✓</span>
+                          <span className="font-mono text-[11px] text-[#15803D]">Confirmed by voice ✓</span>
                         </div>
                       ) : (
                         <div
@@ -763,10 +729,10 @@ export function DemoRecorderStage({
                               : 'border-[#DADCE0] bg-[#FAFBFD] text-[#8C877E]'
                           }`}
                         >
-                          <Paperclip className="h-3.5 w-3.5" />
+                          <Mic className="h-3.5 w-3.5" />
                           {dropHover
-                            ? 'Release to attach Signed_Vendor_Agreement_2026.pdf'
-                            : 'Drop file from Fi/o here to attach…'}
+                            ? 'Confirming voice command → attaching Signed_Vendor_Agreement_2026.pdf'
+                            : 'Say “Hey Fi/o, send her the latest agreement”…'}
                         </div>
                       )}
                     </div>
@@ -788,10 +754,9 @@ export function DemoRecorderStage({
           </div>
         )}
 
-        {/* Scene 2: Real Full-Screen Slack Desktop */}
+        {/* Scene 2: Real Full-Screen Slack Desktop (Sub-ms Row Text Copy — NO Excel File Sent) */}
         {scene === 'excel' && (
           <div className="flex h-full w-full flex-col bg-[#1A1D21] text-[#D1D2D3]">
-            {/* Slack Top Search Header */}
             <div className="flex h-[38px] items-center justify-between bg-[#350D36] px-3 text-[12px]">
               <div className="flex items-center gap-2">
                 <span className="h-3 w-3 rounded-full bg-[#FF5F57]" />
@@ -810,7 +775,6 @@ export function DemoRecorderStage({
             </div>
 
             <div className="flex flex-1 overflow-hidden">
-              {/* Left Workspace Icon Rail */}
               <div className="flex w-[56px] flex-col items-center gap-3 bg-[#350D36] py-3">
                 <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-white text-[14px] font-bold text-[#350D36] ring-2 ring-white/40">
                   N
@@ -823,14 +787,13 @@ export function DemoRecorderStage({
                 </div>
               </div>
 
-              {/* Slack Channel Sidebar */}
               <div className="w-[224px] border-r border-white/10 bg-[#3F0E40] p-3 text-[#E2D4E4]">
                 <div className="mb-4 flex items-center justify-between px-1.5 text-[15px] font-bold text-white">
                   <span className="flex items-center gap-1">
                     Northwind <ChevronDown className="h-3.5 w-3.5" />
                   </span>
                 </div>
-                <div className="text-[11.5px] font-medium text-white/65 px-2">Channels</div>
+                <div className="px-2 text-[11.5px] font-medium text-white/65">Channels</div>
                 <div className="mt-1.5 space-y-0.5 text-[13.5px]">
                   <div className="flex items-center gap-2 rounded-[6px] px-2.5 py-1 opacity-80">
                     <Hash className="h-3.5 w-3.5" /> general
@@ -845,7 +808,7 @@ export function DemoRecorderStage({
                     <Hash className="h-3.5 w-3.5" /> legal-reviews
                   </div>
                 </div>
-                <div className="mt-5 text-[11.5px] font-medium text-white/65 px-2">Direct messages</div>
+                <div className="mt-5 px-2 text-[11.5px] font-medium text-white/65">Direct messages</div>
                 <div className="mt-1.5 space-y-1 text-[13px]">
                   <div className="flex items-center gap-2 px-2.5 py-1">
                     <span className="h-2 w-2 rounded-full bg-[#2EB67D]" /> Alex Lin
@@ -856,13 +819,12 @@ export function DemoRecorderStage({
                 </div>
               </div>
 
-              {/* Slack Channel Content (Light Crisp Thread Area) */}
               <div className="flex flex-1 flex-col bg-white text-[#1D1C1D]">
                 <div className="flex h-[46px] items-center justify-between border-b border-[#E5E5E5] px-5">
                   <div className="flex items-center gap-1.5 text-[15.5px] font-bold">
                     <Hash className="h-4 w-4 text-[#616061]" /> finance-ops
                   </div>
-                  <span className="text-[12px] text-[#616061]">8 members · Q4 Close</span>
+                  <span className="text-[12px] text-[#616061]">8 members · No Excel needed</span>
                 </div>
 
                 <div className="flex-1 space-y-5 p-6 text-[14.5px]">
@@ -875,11 +837,11 @@ export function DemoRecorderStage({
                         Alex Lin <span className="ml-1.5 text-[11.5px] font-normal text-[#616061]">11:24 AM</span>
                       </div>
                       <p className="mt-1 text-[#1D1C1D]">
-                        Can anyone drop the Excel ledger with invoice{' '}
+                        Quick check before standup — what was the net amount and status on invoice{' '}
                         <code className="rounded bg-[#F8F6F2] px-1.5 py-0.5 font-mono text-[13px] text-[#1D4ED8]">
-                          8849
+                          #8849
                         </code>
-                        ? Auditors are waiting on the row breakdown.
+                        ?
                       </p>
                     </div>
                   </div>
@@ -894,20 +856,21 @@ export function DemoRecorderStage({
                         : 'border-[#C7C7C7] bg-white'
                     }`}
                   >
-                    <div className="text-[14px] text-[#1D1C1D]">
-                      Here is the workbook — invoice 8849 is on Sheet1, Row 412:
+                    <div className="flex items-center justify-between text-[12px] text-[#616061]">
+                      <span>Message #finance-ops</span>
+                      <span className="font-mono text-[11px] text-[#15803D]">
+                        {attachedFile ? 'Copied exact row via ⌘⇧C (0.3 ms)' : 'Zero spreadsheet file sent'}
+                      </span>
                     </div>
-                    <div className="mt-2.5">
+                    <div className="mt-2">
                       {attachedFile ? (
-                        <div className="inline-flex items-center gap-2 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3 py-1.5 text-[13px] font-medium text-[#141413]">
-                          <FileSpreadsheet className="h-4 w-4 text-[#15803D]" />
-                          <span>{attachedFile}</span>
-                          <span className="font-mono text-[11px] text-[#15803D]">Sheet1 · Row 412 ✓</span>
+                        <div className="rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3 py-2 font-mono text-[12.5px] text-[#141413]">
+                          {attachedFile}
                         </div>
                       ) : (
                         <div className="flex h-10 items-center gap-2 rounded-[8px] border border-dashed border-[#D0D0D0] px-3 text-[13px] text-[#8C877E]">
-                          <Paperclip className="h-3.5 w-3.5" />
-                          {dropHover ? 'Drop Q4_Vendor_Ledger.xlsx into #finance-ops' : 'Message #finance-ops or drop spreadsheet…'}
+                          <Copy className="h-3.5 w-3.5" />
+                          Press ⌘⇧C in Fi/o to paste just the matched invoice row…
                         </div>
                       )}
                     </div>
@@ -918,10 +881,9 @@ export function DemoRecorderStage({
           </div>
         )}
 
-        {/* Scene 3: Real Full-Screen Chrome Expense Upload Portal (OCR + Multi-File Batch) */}
+        {/* Scene 3: Real Full-Screen Chrome Expense Portal + 3s Top-Right Corner Pill + Local Combine */}
         {scene === 'ocr' && (
-          <div className="flex h-full w-full flex-col bg-[#F7F8FA] text-[#141413]">
-            {/* Chrome Strip */}
+          <div className="relative flex h-full w-full flex-col bg-[#F7F8FA] text-[#141413]">
             <div className="flex h-[36px] items-end gap-1.5 bg-[#DDE2EB] px-3 pt-1.5">
               <div className="flex items-center gap-1.5 self-center pr-2">
                 <span className="h-3 w-3 rounded-full bg-[#FF5F57]" />
@@ -944,7 +906,30 @@ export function DemoRecorderStage({
               </div>
             </div>
 
-            {/* Expense Portal Layout */}
+            {/* 3-Second Corner Drop Pill floating at top-right */}
+            {cornerPillOpen && (
+              <div className="absolute top-[52px] right-5 z-40 flex items-center gap-2.5 rounded-full border border-[#D9D5CE] bg-[#FCFBF8]/96 px-3 py-1.5 shadow-[0_14px_34px_rgba(20,20,19,0.2)] backdrop-blur-md">
+                <span className="h-2 w-2 rounded-full bg-[#15803D]" />
+                {/* Miniature visual receipt thumbnail */}
+                <span className="flex h-7 w-6 flex-col justify-between rounded-[4px] border border-black/15 bg-white p-0.5 text-[5px] font-mono leading-none text-[#141413]">
+                  <span className="font-bold">SBUX</span>
+                  <span>$18.40</span>
+                </span>
+                <div className="pr-1">
+                  <div className="text-[12px] font-semibold leading-tight text-[#141413]">
+                    IMG_4821.png
+                  </div>
+                  <div className="text-[10px] text-[#57534E]">OCR: STARBUCKS #6194 · $18.40</div>
+                </div>
+                <span className="rounded-full border border-[#D9D5CE] bg-white px-2.5 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+                  Combine PDF
+                </span>
+                <span className="rounded-full bg-[#141413] px-2.5 py-0.5 text-[10.5px] font-medium text-white">
+                  Grab
+                </span>
+              </div>
+            )}
+
             <div className="flex flex-1 overflow-hidden">
               <div className="w-[220px] border-r border-[#E6E8EC] bg-white p-4 text-[13px]">
                 <div className="mb-5 font-semibold text-[#141413]">Northwind Finance</div>
@@ -962,14 +947,14 @@ export function DemoRecorderStage({
                   <div className="flex items-center justify-between">
                     <div>
                       <div className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[#1D4ED8]">
-                        Claim #NW-2041
+                        Claim #NW-2041 · Single PDF Required
                       </div>
                       <h3 className="mt-1 text-[22px] font-semibold tracking-[-0.015em]">
-                        Attach receipt photo &amp; signed backup scan
+                        Combine receipt photos into one compressed PDF
                       </h3>
                     </div>
-                    <span className="rounded-full bg-[#EEF5F0] px-3 py-1 text-[12px] font-medium text-[#15803D]">
-                      $18.40 · Starbucks #6194
+                    <span className="shrink-0 whitespace-nowrap rounded-full bg-[#EEF5F0] px-3 py-1 text-[12px] font-medium text-[#15803D]">
+                      4.8 MB → 310 KB
                     </span>
                   </div>
 
@@ -982,26 +967,26 @@ export function DemoRecorderStage({
                     }`}
                   >
                     {attachedFile ? (
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <div className="inline-flex items-center gap-2 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3 py-2 text-[13px] font-medium text-[#141413]">
-                          <ImageIcon className="h-4 w-4 text-[#B45309]" />
-                          <span>IMG_4821.png</span>
-                          <span className="font-mono text-[11px] text-[#15803D]">OCR · Attached</span>
-                        </div>
-                        <div className="inline-flex items-center gap-2 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3 py-2 text-[13px] font-medium text-[#141413]">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="inline-flex items-center gap-2 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3.5 py-2 text-[13px] font-medium text-[#141413]">
                           <FileText className="h-4 w-4 text-[#1D4ED8]" />
-                          <span>scan_009.pdf</span>
-                          <span className="font-mono text-[11px] text-[#15803D]">Attached ✓</span>
+                          <span>{attachedFile}</span>
+                          <span className="font-mono text-[11px] text-[#15803D]">
+                            2 receipts · 310 KB ✓
+                          </span>
                         </div>
+                        <span className="text-[11.5px] text-[#57534E]">
+                          Original IMG_4821 &amp; IMG_4822 untouched
+                        </span>
                       </div>
                     ) : (
                       <div className="flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3 text-[13.5px] text-[#57534E]">
-                          <UploadCloud className="h-5 w-5 text-[#1D4ED8]" />
+                          <ScanText className="h-5 w-5 text-[#1D4ED8]" />
                           <span>
                             {dropHover
-                              ? 'Release 2 files (IMG_4821.png + scan_009.pdf)'
-                              : 'Drop receipt screenshots or scanned PDFs from Fi/o…'}
+                              ? 'Combining 2 OCR-matched photos into Receipts_Dec_2026.pdf…'
+                              : 'Fresh receipt caught in Corner Pill → convert locally with ⌘K…'}
                           </span>
                         </div>
                         <span className="rounded-full border border-[#D0D5DD] bg-white px-3.5 py-1.5 text-[12px] font-medium text-[#141413]">
@@ -1016,10 +1001,9 @@ export function DemoRecorderStage({
           </div>
         )}
 
-        {/* Scene 4: Real Full-Screen Notion Desktop + OS Open File Dialog Injection */}
+        {/* Scene 4: Real Full-Screen Notion + Voice Backtracking + OS Open File Sheet */}
         {scene === 'dialog' && (
           <div className="relative flex h-full w-full flex-col bg-white text-[#1F1F1D]">
-            {/* Notion Sidebar + Workspace */}
             <div className="flex flex-1 overflow-hidden">
               <div className="w-[228px] border-r border-[#EAE9E4] bg-[#F7F6F3] p-3.5 text-[13px] text-[#5F5E5B]">
                 <div className="mb-4 flex items-center gap-2 font-semibold text-[#1F1F1D]">
@@ -1046,7 +1030,7 @@ export function DemoRecorderStage({
                     Q4 Vendor &amp; Tax Packet
                   </h3>
                   <p className="mt-2 text-[14px] text-[#5F5E5B]">
-                    Drop or choose last Tuesday&apos;s vendor tax invoice inside the open file chooser below.
+                    Skip clicking through 4 nested folders in macOS Open dialogs—say the date naturally or change your mind mid-sentence.
                   </p>
 
                   <div
@@ -1062,10 +1046,10 @@ export function DemoRecorderStage({
                           <FileText className="h-4 w-4 text-[#1D4ED8]" />
                           <span>{attachedFile}</span>
                           <span className="font-mono text-[11px] text-[#15803D]">
-                            Injected straight into Open dialog ✓
+                            Targeted Open dialog in 0.14 ms ✓
                           </span>
                         </div>
-                        <span className="text-[11.5px] text-[#8C877E]">Read-only link</span>
+                        <span className="text-[11.5px] text-[#8C877E]">Vault files shielded</span>
                       </div>
                     ) : (
                       <div className="flex items-center justify-between text-[13px] text-[#5F5E5B]">
@@ -1080,7 +1064,6 @@ export function DemoRecorderStage({
               </div>
             </div>
 
-            {/* Simulated Native macOS Open File Picker Sheet */}
             {!attachedFile && (
               <div
                 data-testid="notion-open-dialog"
@@ -1091,7 +1074,7 @@ export function DemoRecorderStage({
                 <div className="flex items-center justify-between border-b border-[#E5E7EB] bg-white px-3.5 py-2 text-[12px]">
                   <span className="font-semibold text-[#141413]">Open — Notion</span>
                   <span className="font-mono text-[11px] text-[#8C877E]">
-                    {dropHover ? 'Documents/Tax' : 'Desktop/Unsorted'}
+                    {dropHover ? 'Documents/Tax/2026' : 'Desktop/Unsorted'}
                   </span>
                 </div>
                 <div className="space-y-1.5 bg-white p-3 text-[12px]">
@@ -1100,7 +1083,7 @@ export function DemoRecorderStage({
                       <span className="flex items-center gap-2">
                         <FileText className="h-3.5 w-3.5" /> Northwind_Tuesday_Bill.pdf
                       </span>
-                      <span className="font-mono text-[10.5px]">Selected</span>
+                      <span className="font-mono text-[10.5px]">⌘↵ Open</span>
                     </div>
                   ) : (
                     <div className="rounded-[7px] border border-dashed border-[#D1D5DB] px-3 py-3 text-center text-[#8C877E]">
@@ -1124,7 +1107,6 @@ export function DemoRecorderStage({
         {/* Scene 5: Real Full-Screen Cursor IDE + AI Coworker MCP (Folder-Scoped) */}
         {scene === 'mcp' && (
           <div className="flex h-full w-full flex-col bg-[#18181B] text-[#E4E4E7]">
-            {/* IDE Title Bar */}
             <div className="flex h-[34px] items-center justify-between border-b border-white/10 bg-[#141416] px-3 text-[12px]">
               <div className="flex items-center gap-2">
                 <span className="h-3 w-3 rounded-full bg-[#FF5F57]" />
@@ -1143,7 +1125,6 @@ export function DemoRecorderStage({
             </div>
 
             <div className="flex flex-1 overflow-hidden">
-              {/* Explorer */}
               <div className="w-[210px] border-r border-white/10 bg-[#18181B] p-3 font-mono text-[12px]">
                 <div className="mb-2 flex items-center gap-1.5 text-[11px] uppercase tracking-[0.06em] text-[#71717A]">
                   <FolderOpen className="h-3.5 w-3.5" /> Workspace
@@ -1161,7 +1142,6 @@ export function DemoRecorderStage({
                 </div>
               </div>
 
-              {/* Code Pane */}
               <div className="flex-1 border-r border-white/10 bg-[#1E1E22] p-5 font-mono text-[12.5px] leading-[1.65] text-[#D4D4D8]">
                 <div className="text-[#6B7280]">{'// Connects any custom agent to approved local folders only'}</div>
                 <div>
@@ -1189,7 +1169,6 @@ export function DemoRecorderStage({
                 </div>
               </div>
 
-              {/* Right Side Coworker Agent Chat */}
               <div className="flex w-[420px] flex-col justify-between bg-[#161618] p-4 pb-[76px]">
                 <div className="space-y-3">
                   <div className="flex items-center gap-2 text-[12px] font-semibold text-[#A1A1AA]">
@@ -1241,20 +1220,25 @@ export function DemoRecorderStage({
       {overlayOpen && (
         <div
           data-testid="demo-filo-overlay"
-          className="absolute top-[110px] left-1/2 z-40 w-[610px] -translate-x-1/2 overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5]/[0.98] backdrop-blur-2xl shadow-[0_26px_70px_rgba(0,0,0,0.42)] transition-all duration-150"
+          className="absolute top-[98px] left-1/2 z-40 w-[628px] -translate-x-1/2 overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5]/[0.98] backdrop-blur-2xl shadow-[0_26px_70px_rgba(0,0,0,0.42)] transition-all duration-150"
         >
           {scene === 'gmail' && (
-            <div className="flex items-center justify-between border-b border-[rgba(20,20,19,0.07)] bg-[#EFF6FF]/65 px-5 py-1.5 text-[11px] text-[#1E40AF]">
-              <span className="font-medium">Reading Emails · Re: Horizon Vendor Renewal</span>
-              <span className="font-mono text-[10px] text-[#57534E]">Screen context · Temporary</span>
+            <div className="flex items-center justify-between border-b border-[rgba(20,20,19,0.07)] bg-[#EFF6FF]/75 px-5 py-1.5 text-[11px] text-[#1E40AF]">
+              <span className="font-medium">Reading Mail · Re: Horizon Vendor Renewal 2026</span>
+              <span className="font-mono text-[10px] text-[#57534E]">Screen context (Beta) · RAM only</span>
             </div>
           )}
 
           <div className="flex h-[66px] items-center gap-3.5 px-5">
             <Wordmark size="md" />
-            <div className="flex-1 text-[17px] text-[#141413]">
+            <div className="flex min-w-0 flex-1 items-center gap-2 text-[16.5px] text-[#141413]">
+              {backtrackStrike && (
+                <span className="shrink-0 text-[13.5px] text-[#8C877E] line-through">
+                  {backtrackStrike}
+                </span>
+              )}
               {query ? (
-                <span>
+                <span className="truncate">
                   {query}
                   <span className="ml-[1px] inline-block h-4 w-[1.5px] animate-pulse bg-[#1D4ED8] align-middle" />
                 </span>
@@ -1265,7 +1249,7 @@ export function DemoRecorderStage({
               )}
             </div>
             <div
-              className={`flex h-8 items-center gap-1.5 rounded-full border px-3 ${
+              className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 ${
                 voiceActive
                   ? 'border-[#1D4ED8]/45 bg-[#1D4ED8]/12 text-[#1D4ED8]'
                   : voicePolishing
@@ -1298,15 +1282,12 @@ export function DemoRecorderStage({
             <div className="space-y-1 border-t border-[rgba(20,20,19,0.08)] p-2">
               {visibleHits.map((hit, idx) => {
                 const selected = idx === selectedIdx
-                const isDragging = draggingFile?.id === hit.id
                 const isStaged = multiStagedCount > 0
                 return (
                   <div
                     key={hit.id}
                     data-testid={`demo-overlay-row-${idx}`}
-                    className={`flex h-[56px] items-center justify-between gap-3 rounded-[10px] border px-3 transition ${
-                      isDragging ? 'scale-[0.98] opacity-55' : ''
-                    } ${
+                    className={`rounded-[10px] border px-3 py-2 transition ${
                       isStaged
                         ? 'border-[#1D4ED8]/35 bg-[#EFF6FF]/60'
                         : selected
@@ -1314,53 +1295,109 @@ export function DemoRecorderStage({
                           : 'border-transparent'
                     }`}
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] ${
-                          isStaged ? 'bg-[#1D4ED8] text-white' : hitPalette(hit.ext)
-                        }`}
-                      >
-                        {isStaged ? <Check className="h-4 w-4" /> : <HitIcon ext={hit.ext} />}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <div
+                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] ${
+                            isStaged ? 'bg-[#1D4ED8] text-white' : hitPalette(hit.ext)
+                          }`}
+                        >
+                          {isStaged ? <Check className="h-4 w-4" /> : <HitIcon ext={hit.ext} />}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[14px] font-medium text-[#141413]">
+                            {hit.filename}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[12px]">
+                            <span className="truncate text-[#8C877E]">{hit.meta}</span>
+                            {hit.cellVal && (
+                              <span className="shrink-0 rounded-[5px] bg-[#E8F0FE] px-1.5 py-[1px] font-mono text-[11px] font-medium text-[#1E40AF]">
+                                {hit.cellVal}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[14px] font-medium text-[#141413]">
-                          {hit.filename}
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[12px]">
-                          <span className="truncate text-[#8C877E]">{hit.meta}</span>
-                          {hit.cellVal && (
-                            <span className="shrink-0 rounded-[5px] bg-[#E8F0FE] px-1.5 py-[1px] font-mono text-[11px] font-medium text-[#1E40AF]">
-                              {hit.cellVal}
-                            </span>
-                          )}
-                        </div>
+                      <div className="flex items-center gap-2">
+                        {selected && (
+                          <div className="flex items-center gap-1.5">
+                            {scene === 'excel' ? (
+                              <span className="rounded-[6px] bg-[#1D4ED8] px-2.5 py-0.5 font-mono text-[11px] font-medium text-white">
+                                ⌘⇧C Copy Row
+                              </span>
+                            ) : (
+                              <>
+                                <span className="rounded-[6px] border border-[rgba(20,20,19,0.1)] bg-[#FAF8F5] px-2 py-0.5 font-mono text-[10.5px] text-[#57534E]">
+                                  ⌘K Prep
+                                </span>
+                                <span className="rounded-[6px] bg-[#F2EFE9] px-2 py-0.5 font-mono text-[11px] text-[#141413]">
+                                  ⌘↵ Paste
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        )}
+                        <GripVertical className="h-4 w-4 text-[#8C877E]" />
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      {selected && (
-                        <div className="flex items-center gap-1.5">
-                          <span className="rounded-[6px] border border-[rgba(20,20,19,0.1)] bg-[#FAF8F5] px-2 py-0.5 font-mono text-[10.5px] text-[#57534E]">
-                            ⌘K Convert
-                          </span>
-                          <span className="rounded-[6px] bg-[#F2EFE9] px-2 py-0.5 font-mono text-[11px] text-[#141413]">
-                            ⌘↵ Paste
-                          </span>
-                        </div>
-                      )}
-                      <GripVertical className="h-4 w-4 text-[#8C877E]" />
-                    </div>
+                    {selected && hit.rowDetail && (
+                      <div className="mt-2 rounded-[7px] border border-[#15803D]/20 bg-[#EEF5F0]/70 px-2.5 py-1.5 font-mono text-[11px] text-[#141413]">
+                        {hit.rowDetail}
+                      </div>
+                    )}
                   </div>
                 )
               })}
             </div>
           )}
 
+          {/* Scene 1 Preview Guardrail strip before voice confirm */}
+          {scene === 'gmail' && previewConfirmOpen && (
+            <div className="flex items-center justify-between border-t border-[rgba(20,20,19,0.08)] bg-[#EFF6FF]/60 px-4 py-2 text-[12px]">
+              <span className="flex items-center gap-2 font-medium text-[#1E40AF]">
+                <Mic className="h-3.5 w-3.5 animate-pulse" />
+                Waiting for your say-so: say “paste it” or press ⌘↵
+              </span>
+              <span className="font-mono text-[11px] text-[#57534E]">1.4 MB · 14 pages</span>
+            </div>
+          )}
+
+          {/* Scene 3 Interactive ⌘K Action Matrix */}
+          {scene === 'ocr' && actionDrawerOpen && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[rgba(20,20,19,0.08)] bg-[#FAF8F5] px-4 py-2.5 text-[11.5px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded-full bg-[#1D4ED8] px-2.5 py-0.5 font-medium text-white">
+                  ✓ /pdf Combine 2 receipts → 1 PDF
+                </span>
+                <span className="rounded-full border border-black/10 bg-white px-2.5 py-0.5 text-[#57534E]">
+                  Shrink PDF
+                </span>
+                <span className="rounded-full border border-black/10 bg-white px-2.5 py-0.5 text-[#57534E]">
+                  Remove BG
+                </span>
+              </div>
+              <span className="font-mono text-[10.5px] text-[#15803D]">Originals untouched</span>
+            </div>
+          )}
+
+          {/* Scene 4 Private Shield Footer */}
+          {scene === 'dialog' && (
+            <div className="flex items-center justify-between border-t border-[rgba(20,20,19,0.08)] bg-[#FAF8F5] px-4 py-1.5 text-[11px] text-[#57534E]">
+              <span className="inline-flex items-center gap-1.5 text-[#15803D]">
+                <ShieldCheck className="h-3.5 w-3.5" /> Vault Shield active: passwords &amp; .ssh keys hidden
+              </span>
+              <span className="font-mono text-[10.5px]">⌘↵ Open Dialog Inject</span>
+            </div>
+          )}
+
           {multiStagedCount > 0 && (
             <div className="flex h-[34px] items-center justify-between border-t border-[rgba(20,20,19,0.08)] bg-[#FAF8F5] px-4 text-[12px]">
-              <span className="font-medium text-[#1D4ED8]">{multiStagedCount} files selected across folders</span>
+              <span className="font-medium text-[#1D4ED8]">
+                {multiStagedCount} OCR receipts selected cleanly
+              </span>
               <div className="flex items-center gap-2">
                 <span className="rounded-full border border-[rgba(20,20,19,0.12)] bg-white px-2.5 py-0.5 font-mono text-[10.5px] text-[#57534E]">
-                  /pdf Combine · ⌘⇧↵
+                  ⌘⇧↵ Run &amp; Stage
                 </span>
                 <span className="rounded-full bg-[#1D4ED8] px-2.5 py-0.5 font-medium text-white">
                   ⌘↵ Paste {multiStagedCount}
@@ -1375,27 +1412,6 @@ export function DemoRecorderStage({
       {hotkeyHud && (
         <div className="absolute bottom-20 left-1/2 z-40 -translate-x-1/2 rounded-full border border-white/15 bg-[#141413]/92 px-5 py-2 font-mono text-[13px] font-medium text-[#FAF8F5] shadow-2xl backdrop-blur-md">
           {hotkeyHud}
-        </div>
-      )}
-
-      {/* Dragging File Preview Ghost + Animated Cursor */}
-      {draggingFile && (
-        <div
-          className="pointer-events-none absolute z-50 flex items-center gap-2 rounded-[10px] border border-[rgba(20,20,19,0.16)] bg-white/95 px-3 py-1.5 text-[12.5px] font-medium text-[#141413] shadow-xl backdrop-blur-md transition-all duration-300 ease-out"
-          style={{ left: cursorPos.x + 14, top: cursorPos.y + 12 }}
-        >
-          <span
-            className={
-              draggingFile.ext === 'xlsx'
-                ? 'text-[#15803D]'
-                : draggingFile.ext === 'png'
-                  ? 'text-[#B45309]'
-                  : 'text-[#1D4ED8]'
-            }
-          >
-            <HitIcon ext={draggingFile.ext} small />
-          </span>
-          <span>{multiStagedCount > 1 ? `${multiStagedCount} files ready` : draggingFile.filename}</span>
         </div>
       )}
 

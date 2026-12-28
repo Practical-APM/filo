@@ -233,11 +233,13 @@ impl QueryIntent {
         let ext_match =
             !self.extensions.is_empty() && self.extensions.iter().any(|e| *e == ext_lower);
         let folder_match = self.folder_hint.as_ref().is_some_and(|hint| {
-            let parent = std::path::Path::new(uri)
-                .parent()
-                .map(|p| p.to_string_lossy().to_ascii_lowercase())
-                .unwrap_or_default();
-            parent.contains(hint)
+            let norm_uri = uri.replace('\\', "/").to_ascii_lowercase();
+            let parent = norm_uri
+                .rsplit_once('/')
+                .map_or("", |(dir, _)| dir);
+            parent == hint
+                || parent.ends_with(&format!("/{hint}"))
+                || parent.contains(&format!("/{hint}/"))
         });
         (date_match, ext_match, folder_match)
     }
@@ -307,9 +309,64 @@ fn local_calendar(now_unix: i64) -> LocalCalendar {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn local_calendar(now_unix: i64) -> LocalCalendar {
+    use std::ffi::c_int;
+
+    #[repr(C)]
+    struct WinTm {
+        tm_sec: c_int,
+        tm_min: c_int,
+        tm_hour: c_int,
+        tm_mday: c_int,
+        tm_mon: c_int,
+        tm_year: c_int,
+        tm_wday: c_int,
+        tm_yday: c_int,
+        tm_isdst: c_int,
+    }
+
+    extern "C" {
+        fn _localtime64_s(tm: *mut WinTm, time: *const i64) -> c_int;
+    }
+
+    let mut tm = WinTm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 1,
+        tm_mon: 0,
+        tm_year: 70,
+        tm_wday: 4,
+        tm_yday: 0,
+        tm_isdst: 0,
+    };
+    if now_unix >= 0 && unsafe { _localtime64_s(&mut tm, &now_unix) } == 0 {
+        let secs_into_day =
+            i64::from(tm.tm_hour) * 3600 + i64::from(tm.tm_min) * 60 + i64::from(tm.tm_sec);
+        LocalCalendar {
+            today_start: now_unix - secs_into_day,
+            wday: i64::from(tm.tm_wday).rem_euclid(7),
+            mday: i64::from(tm.tm_mday).max(1),
+        }
+    } else {
+        utc_fallback_calendar(now_unix)
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn local_calendar(now_unix: i64) -> LocalCalendar {
     utc_fallback_calendar(now_unix)
+}
+
+fn civil_mday_from_days(days_since_epoch: i64) -> i64 {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    doy - (153 * mp + 2) / 5 + 1
 }
 
 fn utc_fallback_calendar(now_unix: i64) -> LocalCalendar {
@@ -320,7 +377,7 @@ fn utc_fallback_calendar(now_unix: i64) -> LocalCalendar {
     LocalCalendar {
         today_start: now_unix - secs_into_day,
         wday,
-        mday: 15,
+        mday: civil_mday_from_days(days_since_epoch).clamp(1, 31),
     }
 }
 
@@ -341,16 +398,63 @@ fn type_extensions(word: &str) -> Option<&'static [&'static str]> {
     match word {
         "pdf" | "pdfs" => Some(&["pdf"]),
         "excel" | "exl" | "exel" | "excell" | "xcel" | "spreadsheet" | "spreadsheets" | "sheet"
-        | "sheets" | "workbook" | "workbooks" | "xlsx" => Some(&["xlsx", "xls", "csv"]),
-        "csv" => Some(&["csv"]),
+        | "sheets" | "workbook" | "workbooks" | "xlsx" | "ods" => {
+            Some(&["xlsx", "xls", "ods", "csv", "tsv"])
+        }
+        "csv" => Some(&["csv", "tsv"]),
+        "tsv" => Some(&["tsv"]),
+        "powerpoint" | "pptx" | "odp" => Some(&["pptx", "odp"]),
         "screenshot" | "screenshots" | "photo" | "photos" | "image" | "images" | "picture"
         | "pictures" => Some(&[
             "png", "jpg", "jpeg", "webp", "heic", "heif", "tiff", "tif", "bmp", "gif",
         ]),
-        "docx" => Some(&["docx", "doc"]),
+        "docx" | "odt" => Some(&["docx", "doc", "odt", "rtf"]),
+        "rtf" => Some(&["rtf"]),
         "markdown" => Some(&["md", "markdown"]),
         _ => None,
     }
+}
+
+fn is_standalone_type_token(words: &[String], idx: usize) -> bool {
+    let w = words[idx].as_str();
+    if !matches!(w, "sheet" | "sheets") || idx == 0 {
+        return true;
+    }
+    // Keep noun phrases like "balance sheet", "term sheet", "fact sheet", "cheat sheet"
+    // intact as topic keywords instead of hard-filtering out Balance_Sheet.pdf.
+    let prev = words[idx - 1].as_str();
+    matches!(
+        prev,
+        "excel"
+            | "exl"
+            | "exel"
+            | "excell"
+            | "xcel"
+            | "google"
+            | "last"
+            | "latest"
+            | "newest"
+            | "recent"
+            | "my"
+            | "a"
+            | "an"
+            | "the"
+            | "that"
+            | "this"
+            | "these"
+            | "those"
+            | "new"
+            | "open"
+            | "find"
+            | "pull"
+            | "get"
+            | "grab"
+            | "in"
+            | "from"
+            | "on"
+            | "today"
+            | "yesterday"
+    )
 }
 
 fn is_conversational_filler(word: &str) -> bool {
@@ -747,15 +851,17 @@ pub fn parse_query_intent(normalized_query: &str, now_unix: i64) -> QueryIntent 
         }
 
         // 3. Explicit file-type / format category words (`pdf`, `excel`, `screenshot`)
-        if let Some(exts) = type_extensions(w) {
-            for ext in exts {
-                if !extensions.contains(ext) {
-                    extensions.push(ext);
+        if is_standalone_type_token(&lower_words, i) {
+            if let Some(exts) = type_extensions(w) {
+                for ext in exts {
+                    if !extensions.contains(ext) {
+                        extensions.push(ext);
+                    }
                 }
+                consumed[i] = true;
+                i += 1;
+                continue;
             }
-            consumed[i] = true;
-            i += 1;
-            continue;
         }
 
         // 3b. Recency intent (`"last excel file"`, `"latest contract"`, `"most recent"`)
@@ -922,5 +1028,24 @@ mod tests {
         let (matched_split, rest_split) = strip_wake_prefix("Hey fee low");
         assert!(matched_split);
         assert_eq!(rest_split, "");
+    }
+
+    #[test]
+    fn avoids_compound_sheet_overfilter_and_supports_windows_paths() {
+        let now = 1_797_595_200;
+        let bal = parse_query_intent("balance sheet", now);
+        assert!(bal.extensions.is_empty());
+        assert_eq!(bal.topic_query, "balance sheet");
+
+        let last_sheet = parse_query_intent("last excel sheet in downloads", now);
+        assert!(last_sheet.extensions.contains(&"xlsx"));
+        assert_eq!(last_sheet.folder_hint.as_deref(), Some("downloads"));
+        assert!(last_sheet
+            .evaluate("xlsx", r"C:\Users\Alice\Downloads\FY26_Budget.xlsx", now - 60)
+            .2);
+
+        // Verify civil_mday_from_days computes Dec 18 for 2026-12-18 (days = 20805)
+        let utc = utc_fallback_calendar(1_797_595_200);
+        assert_eq!(utc.mday, 18);
     }
 }

@@ -13,35 +13,35 @@ export interface WorkflowCaseSpec {
 const WORKFLOW_CASES: WorkflowCaseSpec[] = [
   {
     id: 'gmail',
-    contextLabel: 'Emails',
-    headline: 'Attach any file without leaving your draft.',
+    contextLabel: 'Hands-Free & Screen Context',
+    headline: 'Say “Hey Fi/o” without touching your keyboard.',
     followUp:
-      'Fi/o notices the email thread on your screen, finds the right file whether you type or ask aloud, and drops it in only when you say “paste it” or press ⌘↵.',
-    shortcutNote: 'Option + Space or “Hey Fi/o” · Say “paste it” or press ⌘↵',
+      'Fi/o spots the email thread you have open, surfaces the matching contract while keeping your hands off the keys, and only attaches when you say “paste it.”',
+    shortcutNote: 'Say “Hey Fi/o” (Beta) · Confirms out loud before pasting',
   },
   {
     id: 'excel',
-    contextLabel: 'Team Chats',
-    headline: 'Pull one invoice out of a giant spreadsheet.',
+    contextLabel: 'Instant Sheet Answers',
+    headline: 'Copy one spreadsheet row without opening Excel.',
     followUp:
-      'Say “the last Excel file I edited” or speak an invoice number out loud. Even with noise in the room, Fi/o pulls the sheet up so you can drop it straight into Slack.',
-    shortcutNote: 'Press ⌥⇧ Space · Understands speech cleanly offline',
+      'Speak an invoice number even in a noisy room. Fi/o searches inside 60,000+ spreadsheet cells offline in 0.3 ms and lets you copy the exact row with ⌘⇧C.',
+    shortcutNote: 'Press ⌘⇧C to copy matched row · 100% offline noise cleanup',
   },
   {
     id: 'ocr',
-    contextLabel: 'Receipts & Forms',
-    headline: 'Find text inside receipts and fill forms in one go.',
+    contextLabel: 'Receipts, Corner Pill & Convert',
+    headline: 'Catch fresh captures and prep files in one click.',
     followUp:
-      'Snap a photo or scan a PDF without naming it carefully. Fi/o reads the words inside the page so you can grab everything you need and drop it into an upload box together.',
-    shortcutNote: 'Works on receipts & scans · Drop multiple files together',
+      'A quiet 3-second corner pill catches new screenshots, reads text inside unlabeled photos, and combines receipts into one smaller PDF without touching originals.',
+    shortcutNote: 'Corner Drop Pill + ⌘K Convert · Originals stay untouched',
   },
   {
     id: 'dialog',
-    contextLabel: 'File Popups',
-    headline: 'Skip browsing folders when a file popup opens.',
+    contextLabel: 'Smart Voice & File Popups',
+    headline: 'Correct yourself mid-sentence and skip folder trees.',
     followUp:
-      'When an app opens that tiny “Choose file” window, ask Fi/o naturally for “last Tuesday’s invoice” and send the exact file straight into it.',
-    shortcutNote: 'Understands natural dates · Fills open file popups',
+      'Say “Q3 deck, wait no, invoice from last Tuesday.” Fi/o catches the correction, keeps private folders blocked automatically, and fills open file popups with ⌘↵.',
+    shortcutNote: 'Understands dates & corrections · Private files hidden',
   },
   {
     id: 'mcp',

@@ -59,6 +59,16 @@ jobs:
           hdiutil create -volname "Filo" -srcfolder "$STAGE" -ov -format UDZO "$DMG_OUT"
           if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
             codesign --force --sign - --timestamp=none "$DMG_OUT"
+          else
+            codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp "$DMG_OUT"
+            if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+              xcrun notarytool submit "$DMG_OUT" \
+                --apple-id "$APPLE_ID" \
+                --password "$APPLE_PASSWORD" \
+                --team-id "$APPLE_TEAM_ID" \
+                --wait
+              xcrun stapler staple "$DMG_OUT"
+            fi
           fi
           rm -rf "$STAGE"
       - uses: softprops/action-gh-release@v2

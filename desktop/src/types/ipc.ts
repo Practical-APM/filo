@@ -224,7 +224,10 @@ export interface ImpactSummary {
   weeklyGrabs: number
   excelSkipsEstimate: number
   ocrHitsCount: number
+  top1RatePct: number
   top2RatePct: number
+  pasteSuccessRatePct: number
+  pasteAttempts: number
   topApp?: string | null
   avgWakeMs: number
   activationProgress: number
@@ -320,6 +323,11 @@ export interface LocalReflexStats {
   avgWakeUs: number
   dropCount: number
   lastSearchToDropMs: number
+  top1PickCount?: number
+  top2PickCount?: number
+  totalPickCount?: number
+  pasteAttemptCount?: number
+  pasteSuccessCount?: number
 }
 
 export interface ReflexMetrics {

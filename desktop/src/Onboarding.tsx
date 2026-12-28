@@ -711,6 +711,54 @@ export function Onboarding() {
               )}
             </div>
 
+            <div className="flex items-center justify-between gap-4 rounded-[12px] border border-[rgba(20,20,19,0.08)] bg-white px-4 py-2.5 text-[12.5px]">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 font-medium text-[#141413]">
+                  <span>Auto-Paste into Active Apps</span>
+                  {settings?.directHandoffEnabled && perms?.accessibilityGranted ? (
+                    <span
+                      data-testid="onboarding-autopaste-ready"
+                      className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]"
+                    >
+                      Ready
+                    </span>
+                  ) : settings?.directHandoffEnabled ? (
+                    <button
+                      type="button"
+                      data-testid="onboarding-open-ax"
+                      onClick={() => void invokeIpc('open_privacy_settings', { pane: 'accessibility' })}
+                      className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8] hover:underline"
+                    >
+                      Allow Accessibility
+                    </button>
+                  ) : null}
+                </div>
+                <div className="text-[11.5px] text-[#8C877E]">
+                  Let {pCopy.os === 'macos' ? '⌘↵' : 'Ctrl+↵'} paste files or fill upload popups without dragging.
+                </div>
+              </div>
+              <SliderToggle
+                testId="onboarding-toggle-direct-handoff"
+                ariaLabel="Auto-Paste into Active Apps"
+                accent="green"
+                disabled={permBusy}
+                checked={Boolean(settings?.directHandoffEnabled)}
+                onChange={(enabled) => {
+                  if (!enabled) {
+                    void updateToggle({ directHandoffEnabled: false })
+                  } else {
+                    setPermBusy(true)
+                    void updateToggle({ directHandoffEnabled: true })
+                      .then(() => invokeIpc<PermissionStatus>('request_accessibility_permission'))
+                      .then((updated) => {
+                        if (updated) setPerms(updated)
+                      })
+                      .finally(() => setPermBusy(false))
+                  }
+                }}
+              />
+            </div>
+
             <div className="flex items-center justify-between rounded-[12px] bg-[#F2EFE9]/75 px-4 py-2.5 text-[12.5px] text-[#57534E]">
               <span className="flex items-center gap-2">
                 <SlidersHorizontal className="h-3.5 w-3.5 text-[#57534E]" />

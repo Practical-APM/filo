@@ -62,10 +62,10 @@ test.describe('Fi/o Landing Page', () => {
     await expect(page.getByTestId('macos-dock-bar').first()).toBeVisible()
 
     const cases = [
-      { id: 'gmail', headline: 'Attach any file without leaving your draft.' },
-      { id: 'excel', headline: 'Pull one invoice out of a giant spreadsheet.' },
-      { id: 'ocr', headline: 'Find text inside receipts and fill forms in one go.' },
-      { id: 'dialog', headline: 'Skip browsing folders when a file popup opens.' },
+      { id: 'gmail', headline: 'Say “Hey Fi/o” without touching your keyboard.' },
+      { id: 'excel', headline: 'Copy one spreadsheet row without opening Excel.' },
+      { id: 'ocr', headline: 'Catch fresh captures and prep files in one click.' },
+      { id: 'dialog', headline: 'Correct yourself mid-sentence and skip folder trees.' },
       { id: 'mcp', headline: 'Let your AI assistant read only the files you pick.' },
     ]
     for (const item of cases) {

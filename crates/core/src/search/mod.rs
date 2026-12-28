@@ -427,9 +427,23 @@ fn is_known_extension(ext: &str) -> bool {
             | "yaml"
             | "yml"
             | "html"
+            | "htm"
+            | "xml"
             | "css"
-            | "sql"
-            | "sh"
+            | "scss"
+            | "odp"
+            | "odt"
+            | "ods"
+            | "tsv"
+            | "rtf"
+            | "eml"
+            | "go"
+            | "java"
+            | "swift"
+            | "c"
+            | "cpp"
+            | "h"
+            | "hpp"
             | "db"
     )
 }
@@ -898,7 +912,7 @@ fn collect_constrained_fts_candidates(
         args.push(Value::Text(format!("%/{escaped}")));
         let p_end = args.len();
         clauses.push(format!(
-            "(LOWER(f.uri) LIKE ?{p_sub} ESCAPE '\\' OR LOWER(f.uri) LIKE ?{p_end} ESCAPE '\\')"
+            "(REPLACE(LOWER(f.uri), CHAR(92), '/') LIKE ?{p_sub} ESCAPE '\\' OR REPLACE(LOWER(f.uri), CHAR(92), '/') LIKE ?{p_end} ESCAPE '\\')"
         ));
     }
 
@@ -1062,7 +1076,7 @@ fn collect_metadata_candidates(
         args.push(Value::Text(format!("%/{escaped}")));
         let p_end = args.len();
         clauses.push(format!(
-            "(LOWER(uri) LIKE ?{p_sub} ESCAPE '\\' OR LOWER(uri) LIKE ?{p_end} ESCAPE '\\')"
+            "(REPLACE(LOWER(uri), CHAR(92), '/') LIKE ?{p_sub} ESCAPE '\\' OR REPLACE(LOWER(uri), CHAR(92), '/') LIKE ?{p_end} ESCAPE '\\')"
         ));
     }
 
@@ -1099,14 +1113,14 @@ fn collect_metadata_candidates(
         .map_err(Into::into)
 }
 
-fn apply_recency_and_sort(results: &mut [SearchResult], prefer_recent: bool) {
-    if prefer_recent && results.len() > 1 {
-        let min_mod = results.iter().map(|r| r.modified_at).min().unwrap_or(0);
-        let max_mod = results.iter().map(|r| r.modified_at).max().unwrap_or(0);
-        if max_mod > min_mod {
-            let span = (max_mod - min_mod) as f64;
-            for r in results.iter_mut() {
-                r.score += 0.035 * ((r.modified_at - min_mod) as f64 / span);
+fn apply_recency_and_sort(results: &mut [SearchResult], prefer_recent: bool, now_unix: i64) {
+    if results.len() > 1 {
+        for r in results.iter_mut() {
+            let age_days = ((now_unix - r.modified_at).max(0) as f64) / 86_400.0;
+            // Mild exponential freshness tie-breaker across all queries + outlier-safe boost when user asks for "last"/"latest".
+            r.score += 0.006 * (-age_days / 90.0).exp();
+            if prefer_recent {
+                r.score += 0.045 * (-age_days / 14.0).exp();
             }
         }
     }
@@ -1115,6 +1129,30 @@ fn apply_recency_and_sort(results: &mut [SearchResult], prefer_recent: bool) {
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| b.modified_at.cmp(&a.modified_at))
+    });
+}
+
+fn dedupe_results_by_content_hash(conn: &Connection, results: &mut Vec<SearchResult>) {
+    if results.len() <= 1 {
+        return;
+    }
+    let mut stmt = match conn.prepare_cached("SELECT content_hash FROM files WHERE id = ?1") {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let mut seen_hashes = std::collections::HashSet::with_capacity(results.len());
+    results.retain(|res| {
+        let hash_opt: Option<String> = stmt
+            .query_row(params![&res.file_id], |row| row.get::<_, Option<String>>(0))
+            .ok()
+            .flatten();
+        if let Some(h) = hash_opt {
+            let trimmed = h.trim();
+            if !trimmed.is_empty() && trimmed != "cloud-stub" {
+                return seen_hashes.insert(trimmed.to_string());
+            }
+        }
+        true
     });
 }
 
@@ -1322,6 +1360,7 @@ pub fn search_fts_with_options_at(
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| b.modified_at.cmp(&a.modified_at))
         });
+        dedupe_results_by_content_hash(conn, &mut meta_hits);
         meta_hits.truncate(max_results);
         return Ok(meta_hits);
     }
@@ -1375,7 +1414,8 @@ pub fn search_fts_with_options_at(
         filter_sensitive_results(&mut results, &options.custom_blocked_terms);
     }
     apply_context_and_frecency(conn, &mut results, options, now_unix);
-    apply_recency_and_sort(&mut results, intent.prefer_recent);
+    apply_recency_and_sort(&mut results, intent.prefer_recent, now_unix);
+    dedupe_results_by_content_hash(conn, &mut results);
     results.truncate(max_results);
     Ok(results)
 }
@@ -1595,7 +1635,7 @@ fn collect_fts_candidates(
             });
     }
 
-    // 3. Fast sub-millisecond Jaro-Winkler, compound-split, and phonetic filename recovery
+    // 3. Fast sub-millisecond Jaro-Winkler, compound-split, ancestor-folder, and phonetic recovery
     // when exact/FTS hits lack a direct filename or cell hit.
     let has_direct_hit = best_by_file
         .values()
@@ -1612,6 +1652,11 @@ fn collect_fts_candidates(
             .split(|c: char| !c.is_alphanumeric())
             .filter(|t| t.chars().count() >= 3 && t.chars().any(|c| c.is_ascii_alphabetic()))
             .collect();
+        let path_tokens: Vec<&str> = lowered_query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|t| t.chars().count() >= 2)
+            .collect();
+        let check_path_multi = (2..=5).contains(&path_tokens.len());
         let q_joined_raw: String = fuzzy_base
             .chars()
             .filter(|c| c.is_ascii_alphanumeric())
@@ -1625,15 +1670,16 @@ fn collect_fts_candidates(
             String::new()
         };
 
-        if !q_tokens.is_empty() {
+        if !q_tokens.is_empty() || check_path_multi {
             let mut fuzzy_stmt = conn.prepare_cached(
-                "SELECT id, filename
+                "SELECT id, filename, uri
                  FROM files
                  ORDER BY modified_at DESC
                  LIMIT 6000",
             )?;
             let mut rows = fuzzy_stmt.query([])?;
             let mut scratch = String::with_capacity(96);
+            let mut uri_scratch = String::with_capacity(160);
             let mut candidate_ids: Vec<(f64, String, bool)> = Vec::new();
             let mut phonetic_ids: Vec<(f64, String, bool)> = Vec::new();
             while let Some(row) = rows.next()? {
@@ -1642,15 +1688,31 @@ fn collect_fts_candidates(
                     continue;
                 }
                 let fname_ref = row.get_ref(1)?.as_str().unwrap_or("");
-                let sim = best_fuzzy_filename_similarity(
-                    &q_tokens,
-                    &q_joined_raw,
-                    fname_ref,
-                    &mut scratch,
-                );
+                let sim = if !q_tokens.is_empty() {
+                    best_fuzzy_filename_similarity(
+                        &q_tokens,
+                        &q_joined_raw,
+                        fname_ref,
+                        &mut scratch,
+                    )
+                } else {
+                    0.0
+                };
                 if sim >= 0.84 {
                     candidate_ids.push((sim, id_ref.to_string(), false));
-                } else if allow_phonetic && candidate_ids.is_empty() && q_phonetic.len() >= 2 {
+                    continue;
+                }
+                if check_path_multi {
+                    let uri_ref = row.get_ref(2)?.as_str().unwrap_or("");
+                    uri_scratch.clear();
+                    uri_scratch.push_str(uri_ref);
+                    uri_scratch.make_ascii_lowercase();
+                    if path_tokens.iter().all(|tok| uri_scratch.contains(tok)) {
+                        candidate_ids.push((0.95, id_ref.to_string(), false));
+                        continue;
+                    }
+                }
+                if allow_phonetic && candidate_ids.is_empty() && q_phonetic.len() >= 2 {
                     let f_joined: String = scratch
                         .chars()
                         .filter(|c| c.is_ascii_alphanumeric())
@@ -1716,6 +1778,101 @@ fn collect_fts_candidates(
                             phonetic_rescue: is_phonetic,
                         },
                     );
+                }
+            }
+        }
+    }
+
+    // 4. Cross-chunk multi-word rescue (runs only when exact FTS + fuzzy filename/folder hits are empty
+    // so multi-page queries match across different pages via native SQLite INTERSECT in sub-0.2ms).
+    let cross_tokens: Vec<&str> = lowered_query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| {
+            t.chars().count() >= 3
+                && !matches!(
+                    *t,
+                    "the" | "and" | "for" | "with" | "from" | "that" | "this" | "who" | "what"
+                        | "when" | "where" | "how" | "our" | "was" | "are" | "have" | "has"
+                )
+        })
+        .take(4)
+        .collect();
+    if (2..=4).contains(&cross_tokens.len()) && best_by_file.is_empty() {
+        let intersect_sql = (1..=cross_tokens.len())
+            .map(|i| format!("SELECT DISTINCT file_id FROM fts_index WHERE fts_index MATCH ?{i}"))
+            .collect::<Vec<_>>()
+            .join(" INTERSECT ");
+        let bounded_sql = format!("{intersect_sql} LIMIT 12");
+        let fts_terms: Vec<Value> = cross_tokens
+            .iter()
+            .map(|t| Value::Text(format!("\"{}\"*", t.replace('"', "\"\""))))
+            .collect();
+        if let Ok(mut stmt_cross) = conn.prepare(&bounded_sql) {
+            if let Ok(fid_rows) = stmt_cross.query_map(rusqlite::params_from_iter(fts_terms), |row| {
+                row.get::<_, String>(0)
+            }) {
+                let matched_fids: Vec<String> = fid_rows.flatten().collect();
+                if !matched_fids.is_empty() {
+                    if let Ok(mut hyd) = conn.prepare_cached(
+                        "SELECT f.source_type, f.uri, f.filename, f.extension, f.modified_at,
+                                (SELECT searchable_text FROM fts_index WHERE file_id = f.id AND entity_type = 'chunk' LIMIT 1)
+                         FROM files f
+                         WHERE f.id = ?1",
+                    ) {
+                        for (rank_idx, fid) in matched_fids.into_iter().enumerate() {
+                            if let Ok((st, uri, fname, ext, mtime, sample_chunk)) =
+                                hyd.query_row(params![&fid], |row| {
+                                    let s: String = row.get(0)?;
+                                    Ok((
+                                        parse_source_type(&s),
+                                        row.get::<_, String>(1)?,
+                                        row.get::<_, String>(2)?,
+                                        row.get::<_, String>(3)?,
+                                        row.get::<_, i64>(4)?,
+                                        row.get::<_, Option<String>>(5)?,
+                                    ))
+                                })
+                            {
+                                let parent = short_parent_hint(&uri);
+                                let snippet = sample_chunk
+                                    .as_deref()
+                                    .map(|c| extract_centered_snippet(c, &cross_tokens, 118))
+                                    .filter(|s| !s.is_empty())
+                                    .map_or_else(
+                                        || parent.clone(),
+                                        |c| format!("{parent} · {c}"),
+                                    );
+                                let mt = if sample_chunk.is_some() {
+                                    MatchType::Chunk
+                                } else {
+                                    MatchType::Filename
+                                };
+                                best_by_file.insert(
+                                    fid.clone(),
+                                    RankedCandidate {
+                                        result: SearchResult {
+                                            file_id: fid,
+                                            filename: fname,
+                                            extension: ext,
+                                            uri,
+                                            source_type: st,
+                                            match_type: mt,
+                                            snippet,
+                                            modified_at: mtime,
+                                            score: 0.0,
+                                            matched_alias: None,
+                                        },
+                                        fts_rank: Some(4 + rank_idx),
+                                        vec_rank: None,
+                                        vec_cos: None,
+                                        filename_match: false,
+                                        exact_cell_match: false,
+                                        phonetic_rescue: false,
+                                    },
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1947,7 +2104,7 @@ pub fn search_hybrid_with_options_at(
     let topic_tokens: Vec<&str> = lowered.split_whitespace().collect();
     if !looks_like_exact_filename || merged.is_empty() {
         if let Some(engine) = embedder.filter(|e| e.is_available()) {
-            if let Ok(query_vec) = engine.embed(effective_query) {
+            if let Ok(query_vec) = engine.embed_query(effective_query) {
                 if let Ok(vec_hits) = search_vec_with_tokens(conn, &query_vec, &topic_tokens, 25) {
                     for (idx, hit) in vec_hits.into_iter().enumerate() {
                         let cos_score = hit.score;
@@ -2035,7 +2192,8 @@ pub fn search_hybrid_with_options_at(
         filter_sensitive_results(&mut results, &options.custom_blocked_terms);
     }
     apply_context_and_frecency(conn, &mut results, options, now_unix);
-    apply_recency_and_sort(&mut results, intent.prefer_recent);
+    apply_recency_and_sort(&mut results, intent.prefer_recent, now_unix);
+    dedupe_results_by_content_hash(conn, &mut results);
     results.truncate(max_results);
     Ok(results)
 }
@@ -3097,5 +3255,154 @@ mod tests {
         let ranked_after_skips =
             search_fts_with_options_at(db.conn(), "q4 ops deck", 5, now, &opts).unwrap();
         assert_eq!(ranked_after_skips[0].file_id, fresh_id);
+    }
+
+    #[test]
+    fn phase_b_dedupes_hash_handles_cross_chunk_folder_balance_sheet_and_windows() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("phase_b_search.db");
+        let mut db = crate::db::Database::open(&db_path).expect("open db");
+        let now = 1_797_595_200_i64;
+        let opts = SearchOptions::default();
+
+        // 1. Two identical copies sharing SHA-256 content_hash -> deduped to latest copy
+        let dup_old = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Archive/Signed_MSA_copy.pdf".to_string(),
+            filename: "Signed_MSA_copy.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 2048,
+            modified_at: now - 40_000,
+            content_hash: Some("sha256_same_msa".to_string()),
+            local_cache_path: None,
+        };
+        let dup_new = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Documents/Signed_MSA_final.pdf".to_string(),
+            filename: "Signed_MSA_final.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 2048,
+            modified_at: now - 10,
+            content_hash: Some("sha256_same_msa".to_string()),
+            local_cache_path: None,
+        };
+        db.upsert_indexed_file(&dup_old, &ParsedDocument::default())
+            .unwrap();
+        db.upsert_indexed_file(&dup_new, &ParsedDocument::default())
+            .unwrap();
+        let dedup_hits = search_fts_with_options_at(db.conn(), "Signed_MSA", 5, now, &opts).unwrap();
+        assert_eq!(dedup_hits.len(), 1);
+        assert_eq!(dedup_hits[0].filename, "Signed_MSA_final.pdf");
+
+        // 2. Compound noun "balance sheet" still surfaces Balance_Sheet_FY26.pdf
+        let bal_pdf = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Finance/Balance_Sheet_FY26.pdf".to_string(),
+            filename: "Balance_Sheet_FY26.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 4096,
+            modified_at: now - 200,
+            content_hash: Some("sha256_bal".to_string()),
+            local_cache_path: None,
+        };
+        db.upsert_indexed_file(&bal_pdf, &ParsedDocument::default())
+            .unwrap();
+        let bal_hits =
+            search_fts_with_options_at(db.conn(), "balance sheet", 5, now, &opts).unwrap();
+        assert!(bal_hits
+            .iter()
+            .any(|r| r.filename == "Balance_Sheet_FY26.pdf"));
+
+        // 3. Cross-chunk multi-word query ("zenith" in chunk 0, "escrow" in chunk 1)
+        let multi_chunk_doc = ParsedDocument {
+            chunks: vec![
+                "Zenith Aerospace manufacturing services proposal section one".to_string(),
+                "Confidential escrow release schedule payable on completion".to_string(),
+            ],
+            ..Default::default()
+        };
+        let multi_meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Legal/Master_Vendor_2026.pdf".to_string(),
+            filename: "Master_Vendor_2026.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 8192,
+            modified_at: now - 300,
+            content_hash: Some("sha256_cross".to_string()),
+            local_cache_path: None,
+        };
+        db.upsert_indexed_file(&multi_meta, &multi_chunk_doc).unwrap();
+        let cross_hits =
+            search_fts_with_options_at(db.conn(), "zenith escrow", 5, now, &opts).unwrap();
+        assert!(cross_hits
+            .iter()
+            .any(|r| r.filename == "Master_Vendor_2026.pdf"));
+
+        // 4. Ancestor folder + filename multi-word ("northstar tax") + Windows backslash Downloads filter
+        let win_meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: r"C:\Users\Alice\Clients\Northstar\2026\Downloads\tax_filing.pdf".to_string(),
+            filename: "tax_filing.pdf".to_string(),
+            extension: "pdf".to_string(),
+            size_bytes: 1024,
+            modified_at: now - 100,
+            content_hash: Some("sha256_win".to_string()),
+            local_cache_path: None,
+        };
+        db.upsert_indexed_file(&win_meta, &ParsedDocument::default())
+            .unwrap();
+        let folder_hits =
+            search_fts_with_options_at(db.conn(), "northstar tax", 5, now, &opts).unwrap();
+        assert!(folder_hits.iter().any(|r| r.filename == "tax_filing.pdf"));
+
+        let win_dl_hits =
+            search_fts_with_options_at(db.conn(), "pdf in downloads", 5, now, &opts).unwrap();
+        assert!(win_dl_hits.iter().any(|r| r.filename == "tax_filing.pdf"));
+
+        // 5. Outlier-safe prefer_recent ("last proposal") ignores a 1970 timestamp outlier
+        let epoch_old = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Docs/proposal_1970.txt".to_string(),
+            filename: "proposal_1970.txt".to_string(),
+            extension: "txt".to_string(),
+            size_bytes: 100,
+            modified_at: 0,
+            content_hash: Some("sha256_p0".to_string()),
+            local_cache_path: None,
+        };
+        let year_old = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Docs/proposal_2025.txt".to_string(),
+            filename: "proposal_2025.txt".to_string(),
+            extension: "txt".to_string(),
+            size_bytes: 100,
+            modified_at: now - 300 * 86_400,
+            content_hash: Some("sha256_p1".to_string()),
+            local_cache_path: None,
+        };
+        let week_new = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Docs/proposal_fresh.txt".to_string(),
+            filename: "proposal_fresh.txt".to_string(),
+            extension: "txt".to_string(),
+            size_bytes: 100,
+            modified_at: now - 86_400,
+            content_hash: Some("sha256_p2".to_string()),
+            local_cache_path: None,
+        };
+        for m in [&epoch_old, &year_old, &week_new] {
+            db.upsert_indexed_file(m, &ParsedDocument::default()).unwrap();
+        }
+        let recent_hits =
+            search_fts_with_options_at(db.conn(), "last proposal", 5, now, &opts).unwrap();
+        assert_eq!(recent_hits[0].filename, "proposal_fresh.txt");
     }
 }

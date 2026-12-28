@@ -411,7 +411,7 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
         if semantic_on {
             state.embedder.warm_async();
         }
-        if voice_on && (!use_system_dictation || mode == "voice") {
+        if voice_on && mode == "voice" && !use_system_dictation {
             state.asr.warm_async();
         }
         if let Ok(mut w) = state.wake_started.lock() {
@@ -633,6 +633,15 @@ fn build_search_options(state: &DesktopState) -> SearchOptions {
 }
 
 fn record_drop_metric_with_action(state: &DesktopState, exit_action: &str, staged_count: usize) {
+    record_drop_metric_detailed(state, exit_action, staged_count, None);
+}
+
+fn record_drop_metric_detailed(
+    state: &DesktopState,
+    exit_action: &str,
+    staged_count: usize,
+    direct_paste_succeeded: Option<bool>,
+) {
     let (telemetry_on, mic_pref, noise_mode) = state
         .settings
         .lock()
@@ -684,8 +693,17 @@ fn record_drop_metric_with_action(state: &DesktopState, exit_action: &str, stage
         stats.weekly_grabs_count = stats.weekly_grabs_count.saturating_add(grab_n);
         stats.last_search_to_drop_ms = elapsed_ms;
         stats.total_pick_count = stats.total_pick_count.saturating_add(1);
+        if let Some(succeeded) = direct_paste_succeeded {
+            stats.paste_attempt_count = stats.paste_attempt_count.saturating_add(1);
+            if succeeded {
+                stats.paste_success_count = stats.paste_success_count.saturating_add(1);
+            }
+        }
         if let Some((rank_idx, match_kind, ext)) = meta_hit {
             selected_rank = rank_idx + 1;
+            if rank_idx == 0 {
+                stats.top1_pick_count = stats.top1_pick_count.saturating_add(1);
+            }
             if rank_idx <= 1 {
                 stats.top2_pick_count = stats.top2_pick_count.saturating_add(1);
             }
@@ -1390,6 +1408,7 @@ fn start_voice_capture(
 
     let auto_app = app.clone();
     let asr = Arc::clone(&state.asr);
+    asr.warm_async();
     let screen_entities: Vec<String> = state
         .screen_context
         .lock()
@@ -1871,7 +1890,7 @@ fn handoff_files(
         None
     };
     if let Some(ref switched_app) = target_switched {
-        record_drop_metric_with_action(&state, "copy", paths.len());
+        record_drop_metric_detailed(&state, "copy", paths.len(), Some(false));
         return Ok(HandoffOutcome {
             action: format!("target_changed:{switched_app}"),
             count: paths.len(),
@@ -1881,6 +1900,7 @@ fn handoff_files(
             needs_accessibility: false,
         });
     }
+    let needs_ax = requested_mode != "copy" && !has_ax;
     let will_inject = requested_mode != "copy" && allow_direct && has_ax;
     let predicted_action = if !will_inject {
         "copied"
@@ -1895,7 +1915,14 @@ fn handoff_files(
         "pasted" => "auto_paste",
         _ => "copy",
     };
-    record_drop_metric_with_action(&state, handoff_action_name, paths.len());
+    let paste_outcome = if will_inject {
+        Some(true)
+    } else if requested_mode != "copy" && allow_direct && !has_ax {
+        Some(false)
+    } else {
+        None
+    };
+    record_drop_metric_detailed(&state, handoff_action_name, paths.len(), paste_outcome);
     emit_onboarding_drop_if_testing(&app, &state, handoff_action_name);
     if let Ok(listener_guard) = state.mcp_listener.lock() {
         if let Some(ref handle) = *listener_guard {
@@ -1942,8 +1969,10 @@ fn handoff_files(
             });
         }
     }
-    if let Some(window) = app.get_webview_window("overlay") {
-        macos_native::hide_overlay(&app, &window);
+    if !needs_ax {
+        if let Some(window) = app.get_webview_window("overlay") {
+            macos_native::hide_overlay(&app, &window);
+        }
     }
 
     let target_app_name = target.as_ref().and_then(|t| t.app_name.clone());
@@ -1969,7 +1998,7 @@ fn handoff_files(
         target_app: target_app_name,
         is_file_dialog: is_dialog,
         staged_dir,
-        needs_accessibility: requested_mode != "copy" && !has_ax,
+        needs_accessibility: needs_ax,
     })
 }
 
@@ -3676,7 +3705,16 @@ fn copy_ide_at_path(
         .lock()
         .map(|s| s.direct_handoff_enabled)
         .unwrap_or(false);
-    record_drop_metric_with_action(&state, "ide_at_path", 1);
+    record_drop_metric_detailed(
+        &state,
+        "ide_at_path",
+        1,
+        if direct_handoff_on {
+            Some(handoff::has_accessibility_permission())
+        } else {
+            None
+        },
+    );
     if let Some(window) = app.get_webview_window("overlay") {
         macos_native::hide_overlay(&app, &window);
     }

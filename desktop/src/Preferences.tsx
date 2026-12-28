@@ -2497,7 +2497,7 @@ export function Preferences() {
                         {impactSummary.weeklyGrabs} grabs this week
                       </span>
                     </div>
-                    <div className="grid grid-cols-4 gap-2.5 rounded-[10px] bg-[#FAF8F5] p-3 text-[12px]">
+                    <div className="grid grid-cols-5 gap-2.5 rounded-[10px] bg-[#FAF8F5] p-3 text-[12px]">
                       <div>
                         <div className="text-[#8C877E]">Total Grabs</div>
                         <div className="mt-0.5 font-mono font-semibold text-[#141413]">
@@ -2505,9 +2505,17 @@ export function Preferences() {
                         </div>
                       </div>
                       <div>
-                        <div className="text-[#8C877E]">Top-2 Accuracy</div>
+                        <div className="text-[#8C877E]">Top-1 · Top-2</div>
                         <div className="mt-0.5 font-mono font-semibold text-[#15803D]">
-                          {impactSummary.top2RatePct}%
+                          {impactSummary.top1RatePct ?? impactSummary.top2RatePct}% · {impactSummary.top2RatePct}%
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[#8C877E]">Auto-Paste</div>
+                        <div className="mt-0.5 font-mono font-semibold text-[#141413]">
+                          {impactSummary.pasteAttempts > 0
+                            ? `${impactSummary.pasteSuccessRatePct}%`
+                            : 'Ready'}
                         </div>
                       </div>
                       <div>

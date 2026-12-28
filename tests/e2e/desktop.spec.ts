@@ -740,7 +740,10 @@ async function installFiloBridge(page: Page) {
               weeklyGrabs: 9,
               excelSkipsEstimate: 6,
               ocrHitsCount: 5,
+              top1RatePct: 83,
               top2RatePct: 92,
+              pasteSuccessRatePct: 96,
+              pasteAttempts: 12,
               topApp: 'ide',
               avgWakeMs: 9,
               activationProgress: 10,
@@ -951,6 +954,8 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await expect(testMic).toBeVisible()
     await testMic.click()
     await expect(testMic).toContainText('Stop')
+    await page.getByTestId('onboarding-toggle-direct-handoff').check()
+    await expect(page.getByTestId('onboarding-autopaste-ready')).toBeVisible()
     await page.getByTestId('onboarding-finish').click()
 
     const called = await page.evaluate(() =>
@@ -960,6 +965,7 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     )
     expect(called).toContain('request_full_disk_access')
     expect(called).toContain('request_microphone_permission')
+    expect(called).toContain('request_accessibility_permission')
     expect(called).toContain('complete_onboarding')
   })
 
