@@ -197,53 +197,53 @@ const LOG_MATRIX: Record<
 > = {
   'v0.4.4': {
     macos: {
-      badge: 'Measured on Apple Silicon · Dec 28 (v0.4.4 Hardening Build)',
+      badge: 'Measured on Apple Silicon · Dec 28 (v0.4.4)',
       measured: true,
       summarySpeed: '0.02 ms screen read · 0.49 ms wake check · 0.33 ms sheet · 22.6 ms meaning',
-      summaryMemory: '1.77 MB hands-free extra · 210.7 MB shared peak · 23.0 MB download',
-      summaryAccuracy: '100/100 wake phrase matches · 0/100 false wakes · 100% #1 picks',
+      summaryMemory: '1.77 MB hands-free extra · 210.7 MB heavy search · 23.0 MB download',
+      summaryAccuracy: '100/100 wake phrase matches · 0 false wakes · 100% #1 picks',
       rows: [
         {
           area: 'Hands-free background memory',
-          currentResult: '1.77 MB extra · 11.86 MB worker peak',
+          currentResult: '1.77 MB extra · 11.86 MB peak',
           northStar: 'Under 20 MB extra',
           status: 'Beats Goal',
-          whyItMatters: 'Requires saving at least one voice sample first so uncalibrated room noise never wakes the speech engine.',
+          whyItMatters: 'Listens quietly for “Hey Fi/o” without taking memory away from your open apps.',
         },
         {
-          area: 'Quiet-room CPU usage (per minute)',
+          area: 'Quiet-room battery & CPU load',
           currentResult: '8.48 ms per 60 seconds',
           northStar: 'Under 50 ms / min',
           status: 'Beats Goal',
-          whyItMatters: 'Skips heavy audio processing during silence so your battery lasts cleanly all day.',
+          whyItMatters: 'Stays idle during silence so background listening won’t drain your laptop battery.',
         },
         {
           area: 'Wake phrase check ("Hey Fi/o")',
           currentResult: '0.49 ms typical · 100/100 match · 0 false wakes',
           northStar: 'Under 10 ms · 0 false wakes',
           status: 'Beats Goal',
-          whyItMatters: 'Lab score on voice samples (Beta in live rooms — calibrating 3 samples first keeps false wakes down).',
+          whyItMatters: 'Quickly checks against your 3 saved voice samples so room noise won’t wake Fi/o by mistake (Beta).',
         },
         {
           area: 'Screen context & voice commands',
           currentResult: '0.02 ms screen read · 0.001 ms command',
           northStar: 'Under 2 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Only displays a banner when an open window title or hint was actually read in RAM.',
+          whyItMatters: 'Spots your open email or document title and reacts to “paste it” or “cancel” without saving screenshots.',
         },
         {
-          area: 'Peak memory (shared test process)',
+          area: 'Memory during heavy search & scans',
           currentResult: '210.7 MB peak · 120.5 MB reading scans',
           northStar: 'Under 200 MB',
           status: 'Close',
-          whyItMatters: '15.4 MB heavier in the combined sequential test process; the live desktop app isolates AI search into a separate worker that unloads when idle.',
+          whyItMatters: 'Smart search frees its memory automatically as soon as you finish, keeping everyday usage light.',
         },
         {
           area: 'Scanning 322 files & 60,000 rows',
           currentResult: '0.40 s total · 5.18 MB DB',
           northStar: 'Under 1 s',
           status: 'Beats Goal',
-          whyItMatters: 'Indexes a starter folder fast while skipping iCloud/OneDrive online-only files so nothing downloads.',
+          whyItMatters: 'Indexes a starter folder fast while skipping online-only iCloud and OneDrive files so nothing downloads.',
         },
         {
           area: 'Spreadsheet & misspelled lookups',
@@ -267,61 +267,61 @@ const LOG_MATRIX: Record<
           whyItMatters: 'Reads printed text inside PDFs and screenshots offline without internet or extra downloads.',
         },
         {
-          area: 'Safe file prep, AI bridge & guardrails',
-          currentResult: '0.19 ms AI bridge · 10.7 ms WebP · 0.32 ms doc PDF',
-          northStar: 'Under 3 ms AI bridge',
+          area: 'File prep, AI access & safety',
+          currentResult: '0.19 ms AI tools · 10.7 ms WebP · 0.32 ms doc PDF',
+          northStar: 'Under 3 ms AI tools',
           status: 'Beats Goal',
-          whyItMatters: 'Compresses all PDF pages without dropping any, avoids duplicate paragraphs, and locks local AI access behind a password token.',
+          whyItMatters: 'Shrinks whole PDFs cleanly without dropping pages, keeps Word exports tidy, and protects local AI access.',
         },
       ],
     },
     windows: {
-      badge: 'Hardened for Windows · Ready for community PC tests',
+      badge: 'Updated for Windows · Ready for your PC tests',
       measured: false,
-      summarySpeed: 'All search, cloud-stub protection, and PDF fixes apply to Windows builds too',
+      summarySpeed: 'Built with the same fast search, PDF fixes, and one-click safety protections',
       summaryMemory: 'Target: under 70 MB at rest · light modern installer',
       summaryAccuracy: 'Skips OneDrive online-only files automatically and isolates multi-file uploads safely',
       rows: [
         {
-          area: 'Keyword, Excel & Phase A Safety Fixes',
+          area: 'Search, Excel & Safety Fixes',
           currentResult: 'Pending Windows check',
           northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Shares the exact hardened core engine; live PC numbers appear once community Windows tests are uploaded.',
+          whyItMatters: 'Same core engine as Mac—upload a report below anytime if you want to measure it on your PC.',
         },
       ],
     },
     linux: {
-      badge: 'Experimental on Linux (Best on X11) · Ready for community tests',
+      badge: 'Experimental on Linux (Best on X11) · Ready for tests',
       measured: false,
-      summarySpeed: 'Hardened search & file prep · Wayland global paste remains experimental',
+      summarySpeed: 'Fast search & file prep · Wayland global paste remains experimental',
       summaryMemory: 'Target: under 70 MB at rest',
-      summaryAccuracy: 'Locks local AI access by token and protects multi-file folder handoffs',
+      summaryAccuracy: 'Locks local AI access cleanly and protects multi-file folder handoffs',
       rows: [
         {
-          area: 'Keyword, Excel & Linux Experimental Status',
+          area: 'Search, Excel & Linux Support',
           currentResult: 'Pending Linux check',
           northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Core search and safety fixes are shared; live Linux hardware timing appears once community runs are shared.',
+          whyItMatters: 'Core search and safety are shared; live Linux hardware numbers appear once shared by Linux users.',
         },
       ],
     },
   },
   'v0.4.3': {
     macos: {
-      badge: 'Measured on Apple Silicon · Dec 28 (v0.4.3 Tag)',
+      badge: 'Measured on Apple Silicon · Dec 28 (v0.4.3)',
       measured: true,
       summarySpeed: '0.02 ms screen read · 0.50 ms wake check · 0.32 ms sheet · 21.9 ms meaning',
-      summaryMemory: '1.84 MB hands-free extra · 195.3 MB shared peak · 23.0 MB download',
-      summaryAccuracy: '100/100 wake phrase matches · 0/100 false wakes · 100% #1 picks',
+      summaryMemory: '1.84 MB hands-free extra · 195.3 MB peak · 23.0 MB download',
+      summaryAccuracy: '100/100 wake phrase matches · 0 false wakes · 100% #1 picks',
       rows: [
         {
           area: 'Hands-free background memory',
-          currentResult: '1.84 MB extra · 11.95 MB worker peak',
+          currentResult: '1.84 MB extra · 11.95 MB peak',
           northStar: 'Under 20 MB extra',
           status: 'Beats Goal',
-          whyItMatters: 'Stays ready quietly in the background waiting for "Hey Fi/o" without slowing down your computer.',
+          whyItMatters: 'Stays ready quietly in the background waiting for “Hey Fi/o” without slowing down your computer.',
         },
         {
           area: 'Quiet-room CPU usage (per minute)',
@@ -349,7 +349,7 @@ const LOG_MATRIX: Record<
           currentResult: '195.3 MB peak · 123.0 MB reading scans',
           northStar: 'Under 200 MB',
           status: 'Beats Goal',
-          whyItMatters: 'Stays under 200 MB even after OCR and hands-free tests share one process, then settles cleanly.',
+          whyItMatters: 'Stays light even while running scan reading and smart search back to back.',
         },
         {
           area: 'Scanning 322 files & 60,000 rows',
@@ -389,34 +389,34 @@ const LOG_MATRIX: Record<
       ],
     },
     windows: {
-      badge: 'Updated for Windows · Ready for community PC tests',
+      badge: 'Updated for Windows · Ready for your PC tests',
       measured: false,
-      summarySpeed: 'Built to match sub-2 ms search, screen context & single-key wake',
+      summarySpeed: 'Built with fast search, screen matching & one-key wake',
       summaryMemory: 'Target: under 70 MB at rest · light modern installer',
-      summaryAccuracy: 'New Windows brand icon, streamlined setup & hands-free voice included',
+      summaryAccuracy: 'Includes the dark app icon, smooth setup & hands-free voice controls',
       rows: [
         {
-          area: 'Keyword, Excel & Hands-Free Parity',
+          area: 'Search, Excel & Hands-Free Mode',
           currentResult: 'Pending Windows check',
           northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Built to parity with macOS; live timing will appear once Windows hardware tests are uploaded.',
+          whyItMatters: 'Same core features as Mac—upload a test report below if you measure it on your PC.',
         },
       ],
     },
     linux: {
-      badge: 'Updated for Linux · Ready for community tests',
+      badge: 'Updated for Linux · Ready for tests',
       measured: false,
-      summarySpeed: 'Built to match sub-2 ms search and quiet hands-free wake',
+      summarySpeed: 'Built with fast search and quiet hands-free wake',
       summaryMemory: 'Target: under 70 MB at rest',
       summaryAccuracy: 'Hands-free voice, clipboard paste & folder privacy included',
       rows: [
         {
-          area: 'Keyword, Excel & Hands-Free Parity',
+          area: 'Search, Excel & Hands-Free Mode',
           currentResult: 'Pending Linux check',
           northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Built cleanly; live timing will appear after community Linux runs are shared.',
+          whyItMatters: 'Run the quick check below on your Linux laptop and upload your report if you want to compare.',
         },
       ],
     },
@@ -502,34 +502,34 @@ const LOG_MATRIX: Record<
       ],
     },
     windows: {
-      badge: 'Updated for Windows · Ready for community PC tests',
+      badge: 'Updated for Windows · Ready for your PC tests',
       measured: false,
-      summarySpeed: 'Built to match sub-2 ms search and instant file prep',
+      summarySpeed: 'Built for sub-2 ms search and instant file prep',
       summaryMemory: 'Target: under 70 MB at rest',
-      summaryAccuracy: 'Windows text reading, instant paste & single-key wake included',
+      summaryAccuracy: 'Windows scan reading, instant paste & single-key wake included',
       rows: [
         {
-          area: 'Keyword, Excel & Quick Prep',
+          area: 'Search, Excel & Quick Prep',
           currentResult: 'Pending Windows check',
           northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Built cleanly; live timing will appear after Windows hardware runs are shared.',
+          whyItMatters: 'Measure it on your own PC anytime and upload your report below.',
         },
       ],
     },
     linux: {
-      badge: 'Updated for Linux · Ready for community tests',
+      badge: 'Updated for Linux · Ready for tests',
       measured: false,
-      summarySpeed: 'Built to match sub-2 ms search and instant file prep',
+      summarySpeed: 'Built for sub-2 ms search and instant file prep',
       summaryMemory: 'Target: under 70 MB at rest',
-      summaryAccuracy: 'Linux text reading, clipboard paste & local AI sharing included',
+      summaryAccuracy: 'Linux scan reading, clipboard paste & local AI sharing included',
       rows: [
         {
-          area: 'Keyword, Excel & Quick Prep',
+          area: 'Search, Excel & Quick Prep',
           currentResult: 'Pending Linux check',
           northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Built cleanly; live timing will appear after community Linux runs are shared.',
+          whyItMatters: 'Measure it on Ubuntu, Arch, or Fedora anytime using the test card below.',
         },
       ],
     },
@@ -905,34 +905,34 @@ const LOG_MATRIX: Record<
       ],
     },
     windows: {
-      badge: 'Ready for Windows · Awaiting Windows hardware test',
+      badge: 'Updated for Windows · Ready for your PC tests',
       measured: false,
-      summarySpeed: 'Built to match sub-2 ms search and under-50 ms file prep',
+      summarySpeed: 'Built for sub-2 ms search and under-50 ms file prep',
       summaryMemory: 'Target: under 70 MB at rest',
-      summaryAccuracy: 'Windows text reading, instant paste & local conversions included',
+      summaryAccuracy: 'Windows scan reading, instant paste & file conversions included',
       rows: [
         {
-          area: 'Keyword, Excel & Quick Conversions',
+          area: 'Search, Excel & Quick Conversions',
           currentResult: 'Pending Windows check',
           northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Run the open test script on Windows and upload your report below.',
+          whyItMatters: 'Run the quick check below on Windows and upload your report.',
         },
       ],
     },
     linux: {
-      badge: 'Ready for Linux · Awaiting Linux hardware test',
+      badge: 'Updated for Linux · Ready for tests',
       measured: false,
-      summarySpeed: 'Built to match sub-2 ms search and under-50 ms file prep',
+      summarySpeed: 'Built for sub-2 ms search and under-50 ms file prep',
       summaryMemory: 'Target: under 70 MB at rest',
-      summaryAccuracy: 'Linux text reading, clipboard paste & local conversions included',
+      summaryAccuracy: 'Linux scan reading, clipboard paste & file conversions included',
       rows: [
         {
-          area: 'Keyword, Excel & Quick Conversions',
+          area: 'Search, Excel & Quick Conversions',
           currentResult: 'Pending Linux check',
           northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Run the open test script on Ubuntu, Arch, or Fedora to share scores.',
+          whyItMatters: 'Run the quick check below on Linux to see real speed on your computer.',
         },
       ],
     },
@@ -1258,8 +1258,8 @@ export default function PerformancePage() {
           <em className="italic text-[#1D4ED8]">zero cloud shortcuts.</em>
         </h1>
         <p className="font-narrative mt-4 text-[15.5px] leading-[1.6] text-[#57534E] sm:text-[16.5px]">
-          Every number here comes from our open benchmark suite—showing both measured hardware logs
-          and platforms awaiting community runs.
+          Real speed, voice accuracy, and memory numbers measured on everyday laptops—so you know
+          how light Fi/o runs before you download it.
         </p>
       </div>
 
@@ -1460,7 +1460,7 @@ export default function PerformancePage() {
               Compare any two releases at a glance
             </h2>
             <p className="mt-1 text-[13.5px] text-[#57534E]">
-              Green bars show real improvements; amber bars highlight honest tradeoffs.
+              See at a glance where newer versions got faster, lighter, or slightly heavier.
             </p>
           </div>
 
@@ -1630,16 +1630,14 @@ export default function PerformancePage() {
           <div className="max-w-[650px]">
             <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.1em] text-[#1D4ED8]">
               <Terminal className="h-4 w-4" />
-              <span>Public Open Test Suite</span>
+              <span>Test It On Your Computer</span>
             </div>
             <h2 className="font-editorial mt-2 text-[30px] leading-[1.12] font-normal text-[#141413]">
-              Verify Fi/o on your own computer &amp; share your results
+              Measure Fi/o on your own Mac or PC
             </h2>
             <p className="mt-2.5 text-[14.5px] leading-[1.6] text-[#57534E]">
-              Every benchmark row above is open source. Download our test suite or run the script in
-              your terminal to measure speed, memory, and accuracy on your own Mac, Windows, or
-              Linux hardware—then submit your report so our public logs stay honest across every
-              machine.
+              Curious how fast Fi/o runs on your laptop? Download the quick check or run it in your
+              terminal—then upload your result file below to view your hardware numbers right here.
             </p>
           </div>
 

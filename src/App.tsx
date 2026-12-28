@@ -28,21 +28,21 @@ function resolveVisitorDownload(): {
       return {
         href: WIN_DOWNLOAD_PATH,
         filename: 'Filo_0.4.4_x64-setup.exe',
-        caption: 'Windows 10/11 · Single & multi-file drop · Folder access by your choice',
+        caption: 'Windows 10 & 11 · Pick which folders Fi/o sees',
       }
     }
     if (sig.includes('linux') && !sig.includes('android')) {
       return {
         href: LINUX_DOWNLOAD_PATH,
         filename: 'Filo_0.4.4_amd64.AppImage',
-        caption: 'Linux x64 (.AppImage) · Single & multi-file drop · Folder access by your choice',
+        caption: 'Linux (.AppImage) · Pick which folders Fi/o sees',
       }
     }
   }
   return {
     href: DMG_DOWNLOAD_PATH,
     filename: 'Filo_0.4.4_aarch64.dmg',
-    caption: 'Apple Silicon · Single & multi-file drop · Folder access by your choice',
+    caption: 'Apple Silicon · Pick which folders Fi/o sees',
   }
 }
 
@@ -136,7 +136,7 @@ export function App() {
               Download
             </a>
             <span className="max-w-[460px] text-[12px] leading-[1.5] text-[#8C877E] sm:max-w-none sm:text-[12.5px]">
-              {primaryDownload.caption} · Unlimited search free forever · Early Access Pro preview ($12/mo · ₹320/mo)
+              {primaryDownload.caption} · Free search forever · Optional Pro tools from $12/mo (₹320/mo)
             </span>
           </div>
 
@@ -150,7 +150,7 @@ export function App() {
         <div className="flex flex-col items-start justify-between gap-5 border-t border-[rgba(20,20,19,0.08)] pt-7 text-[13px] text-[#57534E] sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
           <div className="flex items-center gap-3">
             <Wordmark size="sm" />
-            <span>100% local &amp; read-only file reflex.</span>
+            <span>Private, offline file search that never touches your originals.</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 sm:gap-6">

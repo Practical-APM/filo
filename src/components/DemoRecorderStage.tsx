@@ -1049,7 +1049,7 @@ export function DemoRecorderStage({
                             Targeted Open dialog in 0.14 ms ✓
                           </span>
                         </div>
-                        <span className="text-[11.5px] text-[#8C877E]">Vault files shielded</span>
+                        <span className="text-[11.5px] text-[#8C877E]">Private files hidden</span>
                       </div>
                     ) : (
                       <div className="flex items-center justify-between text-[13px] text-[#5F5E5B]">
@@ -1116,7 +1116,7 @@ export function DemoRecorderStage({
               </div>
               <div className="flex items-center gap-2">
                 <span className="rounded-full border border-[#60A5FA]/35 bg-[#60A5FA]/12 px-2.5 py-0.5 font-mono text-[10.5px] text-[#93C5FD]">
-                  Scope: ~/Finance · Vault &amp; ~/.ssh blocked ✓
+                  Allowed: ~/Finance · Passwords &amp; private keys blocked ✓
                 </span>
                 <span className="rounded-full border border-[#15803D]/35 bg-[#15803D]/15 px-2.5 py-0.5 font-mono text-[11px] text-[#86EFAC]">
                   ● filo --mcp (7 tools)
@@ -1225,7 +1225,7 @@ export function DemoRecorderStage({
           {scene === 'gmail' && (
             <div className="flex items-center justify-between border-b border-[rgba(20,20,19,0.07)] bg-[#EFF6FF]/75 px-5 py-1.5 text-[11px] text-[#1E40AF]">
               <span className="font-medium">Reading Mail · Re: Horizon Vendor Renewal 2026</span>
-              <span className="font-mono text-[10px] text-[#57534E]">Screen context (Beta) · RAM only</span>
+              <span className="font-mono text-[10px] text-[#57534E]">Matches open email (Beta) · Not saved</span>
             </div>
           )}
 
@@ -1384,7 +1384,7 @@ export function DemoRecorderStage({
           {scene === 'dialog' && (
             <div className="flex items-center justify-between border-t border-[rgba(20,20,19,0.08)] bg-[#FAF8F5] px-4 py-1.5 text-[11px] text-[#57534E]">
               <span className="inline-flex items-center gap-1.5 text-[#15803D]">
-                <ShieldCheck className="h-3.5 w-3.5" /> Vault Shield active: passwords &amp; .ssh keys hidden
+                <ShieldCheck className="h-3.5 w-3.5" /> Private filter active: passwords &amp; keys hidden
               </span>
               <span className="font-mono text-[10.5px]">⌘↵ Open Dialog Inject</span>
             </div>

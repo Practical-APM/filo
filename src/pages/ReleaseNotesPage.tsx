@@ -24,34 +24,34 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.4.4',
     version: 'v0.4.4',
     kind: 'Major Update',
-    date: 'Privacy Lock, Safe File Prep & Honest Fixes',
-    headline: 'Locks down local privacy, fixes PDF compression & Word exports, skips cloud-only files, and protects your clipboard.',
+    date: 'Safer Multi-File Uploads & Cleaner PDFs',
+    headline: 'Shares only the files you pick, compresses whole PDFs without dropping pages, and skips cloud-only files.',
     pmStory:
-      'Before chasing new features, we audited every corner of Fi/o for rough edges and safety gaps. Version 0.4.4 closes critical privacy holes, ensures long PDFs never lose pages when compressed, cleans up Word and accented PDF exports, stops indexing from downloading cloud files, and keeps every label honest across Mac, Windows, and Linux.',
+      'Version 0.4.4 makes everyday file handling smoother and safer. Long PDFs keep every page when shrunk, Word and text exports stay tidy, online-only iCloud and OneDrive files stay untouched until you open them, and clipboard screenshot saving stays completely up to you.',
     highlights: [
       {
         badge: 'Fixed',
-        title: 'Safe multi-file uploads, locked local AI access & stricter license checks',
+        title: 'Safe multi-file uploads, private AI lock & reliable Pro activation',
         detail:
-          'Selecting 2+ files in the same folder now stages only the files you picked before opening an upload window—never surrounding files in Downloads. Your local AI connection requires a secret key on every request, blocks random websites from reading files, and fixes a bug where valid Pro license keys broke right after activation.',
+          'Picking two or more files shares only what you selected—never nearby files sitting in Downloads. Connected AI tools verify a private local key before reading anything, and Pro license keys activate cleanly right away.',
       },
       {
         badge: 'Fixed',
-        title: 'Compresses long PDFs cleanly, removes duplicate text & keeps photos upright',
+        title: 'Smaller PDFs with zero missing pages, tidy Word exports & upright photos',
         detail:
-          'Compressing a PDF now keeps every single page (instead of stopping at 20) and keeps the smaller original if a file is already compact. PDF-to-Word and clean-text exports no longer repeat lines between paragraphs, accented letters stay readable in exported PDFs, portrait phone photos stay upright, and broken format buttons are hidden.',
+          'Compressing a long PDF now includes every single page and keeps your original if it is already smaller. Word and text exports no longer duplicate lines, accented letters stay sharp, and portrait phone photos stay upright.',
       },
       {
         badge: 'Fixed',
-        title: 'Zero accidental cloud downloads & opt-in clipboard screenshot saving',
+        title: 'Zero surprise cloud downloads & opt-in screenshot capture',
         detail:
-          'Indexing now skips online-only iCloud and OneDrive placeholders so your computer never downloads cloud files behind your back. Saving copied screenshots from your clipboard is now opt-in, auto-deletes temporary captures after 24 hours, and automatically ignores password managers and private browser windows.',
+          'Online-only iCloud and OneDrive files stay safely in the cloud unless you open them yourself. Saving copied screenshots is opt-in, temporary captures clean up after 24 hours, and password apps or private browser tabs are always ignored.',
       },
       {
         badge: 'Fixed',
-        title: 'Honest Beta labels, accurate screen hints & reliable recent-tray actions',
+        title: 'Clear Beta badges & smoother recent-tray actions',
         detail:
-          'Hands-Free Wake (now requiring at least 1 saved voice sample first) and Screen Context are clearly marked Beta, Fi/o no longer says it is reading an app when only the app name is visible, Actions now work cleanly on Just-Landed tray items, and Linux clearly notes its experimental status.',
+          'Hands-Free mode and open-window suggestions carry clear Beta labels, quick actions work smoothly on newly saved screenshots, and Linux upfront notes its experimental status.',
       },
     ],
   },
@@ -59,34 +59,34 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.4.3',
     version: 'v0.4.3',
     kind: 'Major Update',
-    date: 'Hands-Free Voice, Screen Context & Windows Polish',
-    headline: 'Ask "Hey Fi/o" hands-free, pull files that match what is on your screen, and confirm out loud before pasting.',
+    date: 'Hands-Free Voice & Screen Matching',
+    headline: 'Say “Hey Fi/o” hands-free, see files that fit what is on your screen, and confirm out loud before attaching.',
     pmStory:
-      'Sometimes both hands are busy—or you are replying to a thread without wanting to hunt for keywords. Version 0.4.3 adds optional offline "Hey Fi/o" hands-free listening trained to your own voice, understands which email or document you have open right now, requires a quick spoken confirmation before pasting, and upgrades the Windows icon and installer.',
+      'When your hands are busy—or you are replying to a message without wanting to stop and type—just say “Hey Fi/o.” It listens offline for your voice, notices the email or doc you are working in, and waits for a quick “paste it” before attaching.',
     highlights: [
       {
         badge: 'New',
-        title: 'Optional "Hey Fi/o" hands-free mode (Beta)',
+        title: 'Optional “Hey Fi/o” hands-free mode (Beta)',
         detail:
-          'Turn on Hands-Free Mode (Beta) in Command Center after recording three quick samples of "Hey Fi/o." Filo listens silently using under 2 MB of extra memory and lets you speak a quick request.',
+          'Record three quick voice samples in Command Center to turn on Hands-Free Mode. Fi/o listens quietly offline using tiny memory so your computer stays fast.',
       },
       {
         badge: 'New',
-        title: 'Screen Context hints for your active window (Beta)',
+        title: 'Matches the email or doc on your screen (Beta)',
         detail:
-          'When Fi/o wakes up, it checks only your active window title in RAM (plus deeper text when Accessibility is granted) and clears it when Fi/o closes. Saying "send the latest contract" boosts files matching that subject—and you can dismiss or pause any app in one click.',
+          'When Fi/o wakes up, it checks your active window title for a split second—never saving screenshots or browsing history—to bring matching contracts or briefs straight to the top.',
       },
       {
         badge: 'New',
-        title: 'Say "paste it" to attach safely—plus automatic call & battery protection',
+        title: 'Say “paste it” to confirm—plus automatic call & battery smarts',
         detail:
-          'In hands-free mode, nothing gets pasted until you say "paste it" or "second one." If you click into another app mid-sentence, Fi/o stops safely before attaching. It also pauses listening automatically during Zoom/Meet calls, low battery, or password windows, and avoids triggering tinny Bluetooth headset mode.',
+          'In hands-free mode, nothing attaches until you say “paste it” or “second one,” and switching windows pauses cleanly. Listening steps back automatically on Zoom/Meet calls, low battery, or password prompts.',
       },
       {
         badge: 'Fixed',
-        title: 'Upgraded Windows brand icon, modern installer & full feature parity',
+        title: 'Crisp dark Windows icon & streamlined Windows setup',
         detail:
-          'Windows now ships with the crisp dark Fi/o emblem, a fast borderless setup flow that opens smoothly like Mac, and full parity with screen context, voice cleanup, file prep shortcuts, and hands-free controls.',
+          'Windows gets the dark Fi/o icon, a smooth borderless setup flow just like Mac, and the same voice cleanup, file prep shortcuts, and hands-free controls.',
       },
     ],
   },
@@ -94,16 +94,16 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.4.1',
     version: 'v0.4.1',
     kind: 'Major Update',
-    date: 'Everyday Habits, Quick Previews & Team Sharing',
-    headline: 'Open Fi/o with one tap, grab screenshots from your screen corner, and teach Fi/o what you mean.',
+    date: 'One-Key Wake & Corner Quick-Grab',
+    headline: 'Open Fi/o with one key, grab fresh screenshots from the corner, and teach Fi/o your favorites.',
     pmStory:
-      'Great tools disappear into your day. Version 0.4.1 lets you tap or hold a single key to search or speak, grab fresh screenshots or downloads off a small corner pop-up with live previews, and teaches Fi/o to bring up your favorite files automatically when you pick them more than once.',
+      'Good tools stay out of your way until you need them. Tap or hold a single key to search or speak, drag new screenshots straight out of the corner of your screen, and let Fi/o remember your go-to files automatically.',
     highlights: [
       {
         badge: 'New',
-        title: 'Open with one key & grab fresh screenshots from your corner',
+        title: 'One-key wake & 3-second corner screenshot grab',
         detail:
-          'Tap Right Option (Mac) or Right Alt (Windows) to type, or hold it down while speaking—without getting in the way of Alt+Tab or clicks. When a screenshot or download arrives, a quiet 3-second corner pill pops up with a preview so you can Shrink, save as PDF, or Grab it in one click.',
+          'Tap Right Option (Mac) or Right Alt (Windows) to type, or hold it to speak without clashing with Alt+Tab or clicks. Fresh screenshots and downloads pop up gently in the corner for 3 seconds with instant Shrink, PDF, and Grab buttons.',
       },
       {
         badge: 'New',
@@ -183,15 +183,15 @@ const RELEASES: ReleaseEntry[] = [
       },
       {
         badge: 'Faster',
-        title: 'Zero-delay Enter copy & cleanly signed macOS installer',
+        title: 'Zero-delay Enter copy & cleanly signed Mac download',
         detail:
-          'Removed the artificial pause after pressing Enter so copying and dismissing feels instant, and rebuilt the macOS download with clean inside-out bundle signatures.',
+          'Pressing Enter copies and closes Fi/o with zero hesitation, and the macOS app ships cleanly signed for smooth installation.',
       },
       {
         badge: 'Fixed',
-        title: 'Calmer Voice & AI controls + clearer everyday site guides',
+        title: 'Simpler Voice settings & clearer guides',
         detail:
-          'Command Center now keeps daily voice settings clean up front while tucking advanced search toggles neatly out of the way, and the homepage walks through all 5 daily workflows in plain English.',
+          'Everyday voice options stay clear upfront while advanced search tuning tucks neatly away out of sight.',
       },
     ],
   },
@@ -202,13 +202,13 @@ const RELEASES: ReleaseEntry[] = [
     date: 'Clarity & Control Update',
     headline: '15-second issue reporting, per-folder AI scope, and cross-platform polish.',
     pmStory:
-      'We smoothed out everyday rough edges across Mac, Windows, and Linux and made it effortless for anyone—technical or not—to tell us when something feels off, while keeping your files strictly private.',
+      'Sharing when something feels off should take seconds—not a long form. Version 0.3.2 adds plain-language feedback cards that never include personal files, plus simple folder switches for connected AI apps.',
     highlights: [
       {
         badge: 'New',
-        title: '15-second Fix-It Card inside Fi/o & on the website',
+        title: '15-second feedback card',
         detail:
-          'Tap what happened in plain English (like "Voice cut off" or "Missed a file"), preview the zero-files technical receipt, and send it in one click—no GitHub account required.',
+          'Pick what happened in plain English (like “Voice cut off” or “Missed a file”), check the summary to see zero filenames are included, and send in one click.',
       },
       {
         badge: 'New',
@@ -228,10 +228,10 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.3.1',
     version: 'v0.3.1',
     kind: 'Feature Update',
-    date: 'Latest · Quality & Proof Update',
-    headline: 'Smoother mic checks, reliable shortcuts, and open speed proof you can upload.',
+    date: 'Quality, Mobile & Speed Proof',
+    headline: 'Smoother setup mic checks, reliable shortcuts, and mobile-friendly guides.',
     pmStory:
-      'We put every screen of Fi/o through a careful hands-on test pass. This update fixes subtle glitches in onboarding mic tests, custom shortcuts, and browser uploads—while making every page comfortable on phones and letting you inspect your own speed results right on our Performance page.',
+      'A careful polish release fixing setup microphone checks, custom shortcut conflicts, browser uploads on open tabs, and mobile readability across every guide.',
     highlights: [
       {
         badge: 'New',
@@ -263,10 +263,10 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.3.0',
     version: 'v0.3.0',
     kind: 'Major Update',
-    date: 'Phase 3 Complete',
-    headline: 'Skip upload popups. Drop files straight into what you are doing.',
+    date: 'Instant Paste & Windows / Linux Launch',
+    headline: 'Skip “Choose File” windows. Drop files straight into what you are doing.',
     pmStory:
-      'Searching for a file was only half the chore—clicking through endless “Choose File” windows still broke your focus. This release teaches Fi/o to paste, inject, and hand files straight into open emails, web forms, and AI tools across Mac, Windows, and Linux.',
+      'Finding a file fast only saves half the trip if clicking through “Choose File” popups still slows you down. Version 0.3.0 lets you paste and hand files straight into open emails, web forms, and AI tools across Mac, Windows, and Linux.',
     highlights: [
       {
         badge: 'New',
@@ -288,9 +288,9 @@ const RELEASES: ReleaseEntry[] = [
       },
       {
         badge: 'Faster',
-        title: 'Public Open Benchmark Suite & smarter AI memory',
+        title: 'Smarter folder sharing for AI tools',
         detail:
-          'AI assistants can now compare multiple files at once, inspect document outlines before reading, and anyone can run our speed tests locally.',
+          'AI assistants can now compare several files at once and check document outlines before reading full pages.',
       },
     ],
   },
@@ -298,10 +298,10 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.2.5',
     version: 'v0.2.5',
     kind: 'Feature Update',
-    date: 'User Feedback & Onboarding Release',
-    headline: 'Pick files across multiple folders at once—without surprise popups.',
+    date: 'Multi-File Bundles & Guided Setup',
+    headline: 'Pick files across multiple folders at once—with calm, step-by-step permissions.',
     pmStory:
-      'Real tasks rarely live inside one folder. Users needed to attach a contract from Documents alongside a spreadsheet from Downloads—and they told us getting hit by OS permission popups on launch felt jarring. We fixed both from the ground up.',
+      'Real tasks rarely live in a single folder. Now you can pull a contract from Documents alongside a spreadsheet from Downloads, and choose your exact folders calmly during setup with zero surprise permission popups.',
     highlights: [
       {
         badge: 'New',
@@ -333,10 +333,10 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.2.0',
     version: 'v0.2.0',
     kind: 'Major Update',
-    date: 'Phase 2 · Voice & Meaning Release',
+    date: 'Voice & Search by Meaning',
     headline: 'Speak naturally to find files—even when people are talking nearby.',
     pmStory:
-      'Half the time you don’t remember a filename—you only remember “the last Excel file I edited” or “vendor contract from Tuesday”. Version 0.2.0 gave Fi/o accurate offline speech and meaning search that keeps working reliably in noisy rooms.',
+      'Half the time you don’t remember a filename—only “the last Excel file I edited” or “vendor contract from Tuesday.” Version 0.2.0 adds private offline voice search and search by meaning, even in noisy rooms.',
     highlights: [
       {
         badge: 'Faster',
@@ -368,10 +368,10 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.1.5',
     version: 'v0.1.5',
     kind: 'Feature Update',
-    date: 'Phase 1 · Offline Reading Release',
+    date: 'Screenshot & Scan Reading',
     headline: 'Every screenshot, receipt photo, and scanned PDF becomes searchable.',
     pmStory:
-      'Desktop clutter is full of screenshots called IMG_4821.png and scanned contracts called scan_009.pdf. We added built-in offline reading so words printed inside images and scans are just as quick to find as regular text files.',
+      'Folders fill up fast with screenshots named IMG_4821.png and scans called scan_009.pdf. Version 0.1.5 reads words inside images and scans offline so they show up right alongside regular documents.',
     highlights: [
       {
         badge: 'New',
@@ -391,10 +391,10 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.1.0',
     version: 'v0.1.0',
     kind: 'Core Launch',
-    date: 'Phase 0–1 · Initial Launch',
+    date: 'First Release',
     headline: 'Instant search bar with sub-millisecond Excel lookup & first-click drag.',
     pmStory:
-      'The first release of Fi/o proved a simple idea: you shouldn’t have to leave Chrome, Mail, or Slack and click through five Finder folders just to attach one file or verify a single row inside a spreadsheet.',
+      'Fi/o started with one goal: you shouldn’t have to leave Chrome, Mail, or Slack and click through five folders just to attach one file or look up one line in a spreadsheet.',
     highlights: [
       {
         badge: 'New',
@@ -446,8 +446,8 @@ export default function ReleaseNotesPage({
           <em className="italic text-[#1D4ED8]">explained simply.</em>
         </h1>
         <p className="font-narrative mt-4 text-[15.5px] leading-[1.6] text-[#57534E] sm:text-[16.5px]">
-          Follow along as Fi/o gets faster and easier to use. Each update includes plain-English
-          highlights and an interactive prototype showing what changed in practice.
+          See what is new in every version of Fi/o—written in plain language with interactive previews
+          you can click through.
         </p>
 
         {/* Version Filter Pills */}
@@ -567,10 +567,10 @@ export default function ReleaseNotesPage({
             <span>Up next in v0.5</span>
           </div>
           <h3 className="font-editorial mt-1.5 text-[24px] leading-[1.15] font-normal text-[#141413] sm:text-[28px]">
-            Visual screenshot thumbnails, Windows/Linux single-key &amp; live Apple Speech AGC
+            Visual file previews, one-key voice on Windows &amp; Linux, and clearer quiet speech
           </h3>
           <p className="mt-1.5 text-[14px] leading-[1.6] text-[#57534E]">
-            Want to see what we are building next or verify our speed on your own computer?
+            Curious what is coming next, or want to test Fi/o’s speed on your own computer?
           </p>
         </div>
 

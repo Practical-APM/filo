@@ -45,155 +45,155 @@ const DEMO_TABS: Record<ReleaseDemoId, ReleaseSceneTab[]> = {
   'v0.4.4': [
     {
       label: 'Isolated Batch',
-      caption: 'Staging 2 files from Downloads creates an isolated mini-folder—surrounding files and cloud-only stubs stay untouched.',
+      caption: 'Uploading two files shares only what you picked—surrounding downloads and cloud-only files stay untouched.',
     },
     {
-      label: '25p PDF & Word',
-      caption: 'PDF compression preserves every page past page 20, keeps accents readable, and stops repeated paragraphs.',
+      label: 'Full-PDF Shrink',
+      caption: 'Compressing a long PDF keeps every single page, cleans up Word exports, and preserves special characters.',
     },
     {
-      label: 'Vault & Clipboard',
-      caption: 'Password managers stay skipped automatically, local AI connections lock with a secret key, and screenshots auto-clean.',
+      label: 'Privacy & Auto-Clean',
+      caption: 'Password apps stay skipped automatically, local AI access asks for a key, and temporary clips clean up.',
     },
   ],
   'v0.4.3': [
     {
       label: 'Hey Fi/o + Mail',
-      caption: 'Say “Hey Fi/o” hands-free while reading an email—Fi/o sees the active subject without any typing.',
+      caption: 'Say “Hey Fi/o” hands-free while reading an email—Fi/o spots the subject you have open without any typing.',
     },
     {
       label: 'Say “paste it”',
-      caption: 'A preview waits for your verbal confirmation before attaching, and pauses if you switch windows mid-sentence.',
+      caption: 'Fi/o shows the file first and waits for you to say “paste it”—and pauses safely if you switch apps.',
     },
     {
-      label: 'Call & Battery Shield',
-      caption: 'Automatically steps back during Zoom calls, low battery, or tinny Bluetooth headsets—with Windows icon & setup parity.',
+      label: 'Call & Battery Smart',
+      caption: 'Steps back quietly during video calls, low battery, or headset calls—with the new dark icon & setup on Windows.',
     },
   ],
   'v0.4.1': [
     {
-      label: '3s Corner Pill',
-      caption: 'Fresh screenshots slide into a quiet 3-second corner pill with Shrink, PDF, and Grab buttons ready.',
+      label: 'Corner Quick-Grab',
+      caption: 'Fresh screenshots slide into a quiet 3-second corner preview so you can shrink, convert to PDF, or grab fast.',
     },
     {
-      label: 'Fix & ⌥1/2/3',
-      caption: 'Change your mind mid-sentence (“resume wait no cover letter”) and trigger per-file prep shortcuts with Option+1/2/3.',
+      label: 'Corrections & ⌥1/2/3',
+      caption: 'Change your mind mid-sentence (“resume wait no cover letter”) or run quick prep shortcuts with Option+1/2/3.',
     },
     {
-      label: 'Cursor @path',
-      caption: 'Inside Cursor or Terminal, pressing Enter drops clean project-relative @paths while ⌘↵ still copies the file.',
+      label: 'Editor @path',
+      caption: 'Inside Cursor or Terminal, pressing Enter pastes the clean project @path while ⌘↵ still copies the real file.',
     },
   ],
   'v0.4.0': [
     {
       label: '⌘K Actions Menu',
-      caption: 'Convert PDFs to Word, strip photo backgrounds, or merge receipts into one PDF right inside Fi/o.',
+      caption: 'Turn PDFs into Word docs, clear photo backgrounds, or bundle receipts into one PDF right inside Fi/o.',
     },
     {
       label: 'Voice Nicknames',
-      caption: 'Pin everyday names like “my PAN card” so saying it once always jumps that file straight to #1.',
+      caption: 'Save everyday names like “my PAN card” so asking for it once always brings that exact file up first.',
     },
     {
-      label: 'Sensitive Guardrail',
-      caption: 'Passwords, private keys, and custom blocked words stay hidden across search and AI tools automatically.',
+      label: 'Private Filter',
+      caption: 'Password files, private keys, and words you block stay hidden across search and connected AI tools.',
     },
   ],
   'v0.3.6': [
     {
       label: '⌘⇧C Copy Row',
-      caption: 'Pull a single invoice line straight from a workbook into chat without dragging the whole spreadsheet.',
+      caption: 'Copy a single invoice line straight out of a spreadsheet without opening or dragging the whole file.',
     },
     {
-      label: '⌘O Show in Folder',
-      caption: 'Jump straight to any file inside Finder or Explorer on a single keystroke while staying read-only.',
+      label: '⌘O Open Folder',
+      caption: 'Jump right to where a file lives in Finder or Explorer in one keystroke—without ever editing the file.',
     },
     {
-      label: 'Calm Controls',
-      caption: 'Everyday voice toggles sit cleanly at top while advanced tuning stays neatly collapsed below.',
+      label: 'Simpler Controls',
+      caption: 'Everyday microphone options stay clean up front while advanced search toggles tuck neatly out of sight.',
     },
   ],
   'v0.3.2': [
     {
-      label: '15s Fix-It Card',
-      caption: 'Pick a plain-English symptom card instead of filing technical bug reports.',
+      label: '1-Click Feedback',
+      caption: 'Pick what went wrong in plain language and send a quick report in seconds—zero technical setup needed.',
     },
     {
       label: 'Zero-File Receipt',
-      caption: 'Inspect every sent line beforehand: zero filenames, paths, queries, or audio ever leave.',
+      caption: 'Review the exact summary before sending: zero filenames, searches, or recordings ever leave your device.',
     },
     {
-      label: 'Scoped AI Folders',
-      caption: 'Check exactly which folders Claude or Cursor can browse in Command Center → MCP.',
+      label: 'Pick AI Folders',
+      caption: 'Choose the exact folders Claude or Cursor are allowed to open—nothing outside your list is visible.',
     },
   ],
   'v0.3.1': [
     {
-      label: 'Stay-Active Mic',
-      caption: 'Onboarding Test Mic listens cleanly until you stop, and Esc cancels listening immediately.',
+      label: 'Smooth Mic Check',
+      caption: 'Testing your mic during setup keeps listening cleanly until you finish, and Esc cancels right away.',
     },
     {
-      label: 'Open Tab Upload',
-      caption: 'Chrome & Edge extension injects staged files directly into already-open web upload boxes.',
+      label: 'Browser Upload',
+      caption: 'The Chrome and Edge helper drops your picked files straight into already-open web upload boxes.',
     },
     {
-      label: 'Open Rig Proof',
-      caption: 'Run the local suite to export .json/.csv/.md speed reports and drop them onto /performance.',
+      label: 'Test Your Speed',
+      caption: 'Measure Fi/o on your own laptop and drag your saved report onto the Performance page to see it live.',
     },
   ],
   'v0.3.0': [
     {
-      label: 'Multi-Folder Stage',
-      caption: 'Checkmark PDFs and spreadsheets from different folders into one drag-or-paste tray.',
+      label: 'Multi-Folder Picks',
+      caption: 'Select files across different folders in one go and drag or paste the whole bundle together.',
     },
     {
-      label: 'Direct Upload Drop',
-      caption: 'Press ⌘↵ to hand off your staged files straight into open upload zones.',
+      label: 'Skip File Popups',
+      caption: 'Press ⌘↵ to hand your picked files straight into open upload dialogs without digging through folders.',
     },
     {
-      label: 'Claude/Cursor Bridge',
-      caption: 'Local AI tools read exact spreadsheet rows offline in sub-millisecond time.',
+      label: 'AI Assistant Ready',
+      caption: 'Let Claude or Cursor answer questions straight from local spreadsheets and PDFs in milliseconds.',
     },
   ],
   'v0.2.5': [
     {
-      label: 'Folder Choice',
-      caption: 'Start with specific folders or Full Access—Apple Music and Photos are never touched.',
+      label: 'Pick Your Folders',
+      caption: 'Start with specific folders or full search—personal Music and Photos libraries are never touched.',
     },
     {
-      label: 'Cross-Folder Picks',
-      caption: 'Keep checkmarks alive across separate queries to build a multi-file batch.',
+      label: 'Cross-Folder Batch',
+      caption: 'Keep files selected across multiple searches to build a multi-file attachment batch.',
     },
     {
-      label: 'Honest Empty State',
-      caption: 'Shows an explicit empty state when nothing matches instead of guessing.',
+      label: 'Clear Empty State',
+      caption: 'Shows an honest “No results found” message when nothing matches instead of guessing.',
     },
   ],
   'v0.2.0': [
     {
-      label: 'Wide-Band Mic',
-      caption: 'Skips muffled Bluetooth headsets automatically and isolates your voice from café chatter.',
+      label: 'Clear Mic Choice',
+      caption: 'Skips tinny Bluetooth headset mics automatically and separates your voice from room noise.',
     },
     {
       label: 'Offline Speech',
-      caption: 'Converts natural voice queries cleanly on-device—even with Apple Dictation turned off.',
+      caption: 'Understands spoken searches privately on your computer—no internet connection required.',
     },
     {
-      label: '0.13s Meaning Rank',
-      caption: 'Understands phrases like “last Excel file I edited” while staying under 70 MB idle.',
+      label: 'Meaning Search',
+      caption: 'Understands phrases like “last Excel file I edited” immediately while sipping minimal memory.',
     },
   ],
   'v0.1.5': [
     {
-      label: 'Camera Filenames',
-      caption: 'Unhelpful names like IMG_4821.png give zero clue what receipt is inside.',
+      label: 'Messy Filenames',
+      caption: 'Generic names like IMG_4821.png give zero clue what receipt or photo is actually inside.',
     },
     {
-      label: 'Built-In OCR Scan',
-      caption: 'On-device Vision OCR indexes store names, amounts, and invoice codes quietly.',
+      label: 'Built-In Text Read',
+      caption: 'Reads store names, invoice numbers, and totals printed inside your images offline.',
     },
     {
       label: 'Find Any Scan',
-      caption: 'Search printed words inside receipts or scanned contracts like plain text.',
+      caption: 'Search words printed inside receipts or scanned contracts just as easily as regular documents.',
     },
   ],
   'v0.1.0': [
@@ -446,7 +446,7 @@ function DemoV043({ step }: { step: number }) {
         </div>
         <div className="mt-3 rounded-[10px] border border-[#1D4ED8]/25 bg-[#FAF8F5] p-2.5">
           <div className="text-[10.5px] font-medium text-[#1D4ED8]">
-            Screen Context (Beta): Matched subject “Horizon Vendor Renewal”
+            Matches open email (Beta): “Horizon Vendor Renewal”
           </div>
           <div className="mt-1.5 flex items-center justify-between rounded-lg bg-white px-3 py-2 shadow-xs">
             <span className="text-[12px] font-semibold">Signed_Vendor_Agreement_2026.pdf</span>
@@ -615,7 +615,7 @@ function DemoV040({ step }: { step: number }) {
   return (
     <div className="rounded-[12px] border border-black/10 bg-white p-3.5 shadow-md text-[11.5px]">
       <div className="flex items-center gap-2 font-semibold text-[#15803D]">
-        <ShieldCheck className="h-4 w-4" /> Automatic Vault &amp; Private Key Guardrail
+        <ShieldCheck className="h-4 w-4" /> Passwords &amp; Private Keys Stay Hidden
       </div>
       <div className="mt-3 space-y-1.5 font-mono text-[11px]">
         <div className="flex items-center justify-between rounded-md bg-[#FEF2F2] px-2.5 py-1.5 text-[#B91C1C]">
@@ -914,7 +914,7 @@ function DemoV020({ step }: { step: number }) {
           <FileSpreadsheet className="h-4 w-4 text-[#15803D]" /> Q4_Vendor_Ledger.xlsx
         </span>
         <span className="rounded-full bg-[#EEF5F0] px-2.5 py-0.5 font-mono text-[10.5px] text-[#15803D]">
-          0.13 s · 67 MB RAM
+          0.13 s · Light Memory
         </span>
       </div>
     </div>
