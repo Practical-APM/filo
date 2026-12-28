@@ -13,43 +13,43 @@ export interface WorkflowCaseSpec {
 const WORKFLOW_CASES: WorkflowCaseSpec[] = [
   {
     id: 'gmail',
-    contextLabel: 'Hands-Free Email',
+    contextLabel: 'Hands-Free',
     headline: 'Say “Hey Fi/o” without touching your keyboard.',
     followUp:
-      'Replying to an email? Fi/o notices the conversation open on your screen, surfaces the matching contract right away, and waits for you to say “paste it” before attaching anything.',
-    shortcutNote: 'Say “Hey Fi/o” (Beta) · Always confirms before attaching',
+      'Replying to an email? Fi/o spots the conversation on your screen, finds the contract, and attaches it only when you say “paste it.”',
+    shortcutNote: 'Just speak · Waits for “paste it” before attaching',
   },
   {
     id: 'excel',
-    contextLabel: 'Instant Sheet Answers',
+    contextLabel: 'Spreadsheets',
     headline: 'Copy one spreadsheet row without opening Excel.',
     followUp:
-      'Ask out loud for an invoice number—even in a busy room. Fi/o finds the exact row in milliseconds so you can copy it straight into chat.',
-    shortcutNote: 'Press ⌘⇧C to copy matched row · Works offline in noisy rooms',
+      'Ask out loud for an invoice number—even in a noisy room—and copy that single line straight into chat.',
+    shortcutNote: 'Press ⌘⇧C to copy just that line',
   },
   {
     id: 'ocr',
-    contextLabel: 'Screenshots & File Prep',
-    headline: 'Catch fresh captures and prep files in one click.',
+    contextLabel: 'Screenshots & PDFs',
+    headline: 'Grab fresh screenshots and tidy files in one click.',
     followUp:
-      'Just snapped a receipt or took a screenshot? Grab it straight from the corner of your screen, find words printed inside photos, or bundle receipts into one smaller PDF without changing originals.',
-    shortcutNote: 'Corner Quick-Grab + ⌘K Convert · Originals stay untouched',
+      'Took a screenshot or receipt photo? Grab it from your corner, search words printed inside it, or combine photos into one small PDF.',
+    shortcutNote: 'Your original files never change',
   },
   {
     id: 'dialog',
-    contextLabel: 'Smart Voice & Privacy',
-    headline: 'Correct yourself mid-sentence and skip folder trees.',
+    contextLabel: 'Smart Voice',
+    headline: 'Change your mind mid-sentence and skip folder hunting.',
     followUp:
-      'Change your mind mid-request—“Q3 deck, wait no, invoice from last Tuesday”—and Fi/o still lands on the right file, drops it into open upload popups, and keeps passwords hidden automatically.',
-    shortcutNote: 'Follows spoken dates & corrections · Private files stay hidden',
+      'Say “Q3 deck, wait no, Tuesday’s invoice”—Fi/o gets the right file, keeps passwords hidden, and fills upload popups for you.',
+    shortcutNote: 'No more digging through nested folders',
   },
   {
     id: 'mcp',
     contextLabel: 'AI Assistants',
-    headline: 'Let your AI assistant read only the files you pick.',
+    headline: 'Let AI assistants read only the folders you pick.',
     followUp:
-      'Give Claude or Cursor read-only access to the exact folder you choose—never your whole computer—so they find answers fast without uploading a single file.',
-    shortcutNote: 'Only the folders you approve · Nothing leaves your computer',
+      'Let Claude or Cursor look inside one approved folder—never your whole computer—without uploading a single file.',
+    shortcutNote: 'Everything stays private on your computer',
   },
 ]
 

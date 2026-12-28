@@ -24,34 +24,34 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.4.4',
     version: 'v0.4.4',
     kind: 'Major Update',
-    date: 'Safer Multi-File Uploads & Cleaner PDFs',
-    headline: 'Shares only the files you pick, compresses whole PDFs without dropping pages, and skips cloud-only files.',
+    date: 'Safer Sharing & Full PDFs',
+    headline: 'Shares only what you pick, shrinks full PDFs cleanly, and leaves cloud files alone.',
     pmStory:
-      'Version 0.4.4 makes everyday file handling smoother and safer. Long PDFs keep every page when shrunk, Word and text exports stay tidy, online-only iCloud and OneDrive files stay untouched until you open them, and clipboard screenshot saving stays completely up to you.',
+      'Every small hiccup slows you down when you are busy. This update keeps multi-file sharing, PDF compression, and privacy completely effortless.',
     highlights: [
       {
         badge: 'Fixed',
-        title: 'Safe multi-file uploads, private AI lock & reliable Pro activation',
+        title: 'Shares only the exact files you pick',
         detail:
-          'Picking two or more files shares only what you selected—never nearby files sitting in Downloads. Connected AI tools verify a private local key before reading anything, and Pro license keys activate cleanly right away.',
+          'Picking two files shares only those two—never other files nearby.',
       },
       {
         badge: 'Fixed',
-        title: 'Smaller PDFs with zero missing pages, tidy Word exports & upright photos',
+        title: 'Shrinks long PDFs with zero missing pages',
         detail:
-          'Compressing a long PDF now includes every single page and keeps your original if it is already smaller. Word and text exports no longer duplicate lines, accented letters stay sharp, and portrait phone photos stay upright.',
+          'Every page stays intact, Word copies stay clean, and photos stay upright.',
       },
       {
         badge: 'Fixed',
-        title: 'Zero surprise cloud downloads & opt-in screenshot capture',
+        title: 'Leaves cloud-only files untouched',
         detail:
-          'Online-only iCloud and OneDrive files stay safely in the cloud unless you open them yourself. Saving copied screenshots is opt-in, temporary captures clean up after 24 hours, and password apps or private browser tabs are always ignored.',
+          'Online-only iCloud and OneDrive files stay in the cloud unless you open them.',
       },
       {
         badge: 'Fixed',
-        title: 'Clear Beta badges & smoother recent-tray actions',
+        title: 'Clear previews & private shortcuts',
         detail:
-          'Hands-Free mode and open-window suggestions carry clear Beta labels, quick actions work smoothly on newly saved screenshots, and Linux upfront notes its experimental status.',
+          'Preview features are clearly labeled, and password apps are always skipped.',
       },
     ],
   },
@@ -59,34 +59,34 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.4.3',
     version: 'v0.4.3',
     kind: 'Major Update',
-    date: 'Hands-Free Voice & Screen Matching',
-    headline: 'Say “Hey Fi/o” hands-free, see files that fit what is on your screen, and confirm out loud before attaching.',
+    date: 'Hands-Free Voice',
+    headline: 'Say “Hey Fi/o” hands-free and attach with a quick “paste it.”',
     pmStory:
-      'When your hands are busy—or you are replying to a message without wanting to stop and type—just say “Hey Fi/o.” It listens offline for your voice, notices the email or doc you are working in, and waits for a quick “paste it” before attaching.',
+      'When your hands are busy, just say “Hey Fi/o.” It spots the email you are writing, shows the right file, and waits for you to say “paste it.”',
     highlights: [
       {
         badge: 'New',
-        title: 'Optional “Hey Fi/o” hands-free mode (Beta)',
+        title: 'Hands-free “Hey Fi/o” (Preview)',
         detail:
-          'Record three quick voice samples in Command Center to turn on Hands-Free Mode. Fi/o listens quietly offline using tiny memory so your computer stays fast.',
+          'Record three quick voice samples once and call Fi/o anytime without touching your keyboard.',
       },
       {
         badge: 'New',
-        title: 'Matches the email or doc on your screen (Beta)',
+        title: 'Matches what is open on your screen',
         detail:
-          'When Fi/o wakes up, it checks your active window title for a split second—never saving screenshots or browsing history—to bring matching contracts or briefs straight to the top.',
+          'Looks at your active email or document title to bring matching files straight to the top.',
       },
       {
         badge: 'New',
-        title: 'Say “paste it” to confirm—plus automatic call & battery smarts',
+        title: 'Waits for “paste it” & skips calls',
         detail:
-          'In hands-free mode, nothing attaches until you say “paste it” or “second one,” and switching windows pauses cleanly. Listening steps back automatically on Zoom/Meet calls, low battery, or password prompts.',
+          'Never attaches without your okay, and pauses automatically during video calls or low battery.',
       },
       {
         badge: 'Fixed',
-        title: 'Crisp dark Windows icon & streamlined Windows setup',
+        title: 'Clean dark icon & faster setup on Windows',
         detail:
-          'Windows gets the dark Fi/o icon, a smooth borderless setup flow just like Mac, and the same voice cleanup, file prep shortcuts, and hands-free controls.',
+          'Windows gets the crisp dark Fi/o icon and the same smooth welcome setup as Mac.',
       },
     ],
   },
@@ -94,34 +94,34 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.4.1',
     version: 'v0.4.1',
     kind: 'Major Update',
-    date: 'One-Key Wake & Corner Quick-Grab',
-    headline: 'Open Fi/o with one key, grab fresh screenshots from the corner, and teach Fi/o your favorites.',
+    date: 'One-Key Wake & Corner Grab',
+    headline: 'Open Fi/o with one key, grab new screenshots from your corner, and teach Fi/o your favorites.',
     pmStory:
-      'Good tools stay out of your way until you need them. Tap or hold a single key to search or speak, drag new screenshots straight out of the corner of your screen, and let Fi/o remember your go-to files automatically.',
+      'Great tools stay out of your way. Tap one key to search, hold it to speak, or drag a fresh screenshot right out of your screen corner.',
     highlights: [
       {
         badge: 'New',
-        title: 'One-key wake & 3-second corner screenshot grab',
+        title: 'One-key wake & 3-second screenshot grab',
         detail:
-          'Tap Right Option (Mac) or Right Alt (Windows) to type, or hold it to speak without clashing with Alt+Tab or clicks. Fresh screenshots and downloads pop up gently in the corner for 3 seconds with instant Shrink, PDF, and Grab buttons.',
+          'Tap Right Option (or Right Alt) to type, hold to speak, or grab new screenshots right from the corner.',
       },
       {
         badge: 'New',
-        title: 'Clearer voice search when speaking softly or changing your mind',
+        title: 'Follows soft voices & quick mind changes',
         detail:
-          'Whether you speak quietly or correct yourself mid-sentence ("find resume, wait no, cover letter"), Fi/o filters room noise cleanly and follows your real intent. If you ever pick the right file twice after a misheard word, Fi/o learns that fix privately—and you can delete or reset any fix in Settings.',
+          'Say “resume, wait no, cover letter” and Fi/o catches what you meant right away.',
       },
       {
         badge: 'New',
-        title: 'Simple file shortcuts (Option+1/2/3) & smarter results over time',
+        title: 'One-key shortcuts & smarter picks',
         detail:
-          'Press Option+1, Option+2, or Option+3 (Alt+1/2/3 on Windows) on any highlighted file to resize photos, shrink PDFs, or switch formats right on the spot. Pick the same file twice and it moves straight to #1 next time; pass over an old top hit and Fi/o adjusts quietly.',
+          'Press Option+1, 2, or 3 to resize or convert on the spot, and files you pick twice move to #1.',
       },
       {
         badge: 'Faster',
-        title: 'Cleaner path paste in code editors, live setup practice & team sharing',
+        title: 'Short links for coding apps & shared favorites',
         detail:
-          'Inside Cursor, VS Code, or Terminal, pressing Enter drops the short project file path straight in while Command+Enter still copies the real file. You can also export your saved shortcuts for teammates without sharing raw files, and test your real hotkeys live during setup.',
+          'Pastes clean project links in coding tools, and lets teammates import your favorite file nicknames.',
       },
     ],
   },
@@ -129,34 +129,34 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.4.0',
     version: 'v0.4.0',
     kind: 'Major Update',
-    date: 'Everyday File Prep, Nicknames & Privacy',
-    headline: 'Change a file format, save voice nicknames, and keep private files hidden.',
+    date: 'Convert Files & Voice Nicknames',
+    headline: 'Turn files into PDF or Word on the spot, save nicknames, and hide private folders.',
     pmStory:
-      'Finding a file is only half the job—often a PDF needs to be a Word doc, a few receipt photos need to become one PDF, or a spreadsheet has thousands of extra rows. Version 0.4.0 lets you make ready-to-send copies right inside Fi/o without touching your original files, save personal voice nicknames, and hide sensitive folders automatically.',
+      'Sometimes finding a file isn’t enough—it needs to be a smaller PDF or a Word doc first. Fi/o now makes ready-to-send copies without touching your originals.',
     highlights: [
       {
         badge: 'New',
-        title: 'Convert, shrink, and combine files safely',
+        title: 'Convert, shrink, and bundle files safely',
         detail:
-          'Turn a PDF into a Word doc or plain text, combine receipt photos into a single PDF, remove solid image backgrounds, or pull just the rows you searched for from a big spreadsheet. Originals stay untouched.',
+          'Turn PDFs into Word docs, merge receipt photos into one PDF, or pull just the spreadsheet rows you need.',
       },
       {
         badge: 'New',
-        title: 'One Actions menu (⌘K) & instant text copy',
+        title: 'Quick actions menu & instant text copy',
         detail:
-          'Press ⌘K (or Ctrl+K on Windows) on any file to convert it, copy all readable text straight to your clipboard, or add /pdf after a search to convert and paste in one go.',
+          'Press Command+K (or Ctrl+K) on any file to convert it or copy all readable text in one click.',
       },
       {
         badge: 'New',
-        title: 'Personal voice nicknames (like "my PAN card")',
+        title: 'Personal nicknames like “my PAN card”',
         detail:
-          'Save easy everyday nicknames inside Settings → Safety & Aliases—or on any search result—so saying "my PAN card" or "Q4 deck" always puts that exact file first.',
+          'Save everyday names on any file so asking for them always puts that exact file first.',
       },
       {
         badge: 'Fixed',
-        title: 'Private files & password folders stay hidden by default',
+        title: 'Passwords & private folders stay hidden',
         detail:
-          'Password files, private keys, and any personal keywords you add are hidden automatically across both search results and connected AI tools.',
+          'Password files and any words you block never show up in searches or AI tools.',
       },
     ],
   },
@@ -164,34 +164,34 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.3.6',
     version: 'v0.3.6',
     kind: 'Feature Update',
-    date: 'Silky Speed & In-Place Actions',
-    headline: 'Instant zero-lag copy, in-place snippet & folder actions, and a calmer Command Center.',
+    date: 'Instant Copy & Cleaner Controls',
+    headline: 'Zero-lag copy, single-row spreadsheet copy, and simpler settings.',
     pmStory:
-      'You should not have to drag an entire spreadsheet just to copy one invoice line—or wade through technical toggles to adjust your mic. Version 0.3.6 removes subtle pauses, adds single-keystroke snippet & folder actions, and makes everyday controls effortless.',
+      'You shouldn’t have to send an entire spreadsheet just to share one invoice line. This update removes tiny delays and adds quick row copy.',
     highlights: [
       {
         badge: 'New',
-        title: 'Grab matched spreadsheet & receipt lines with ⌘⇧C',
+        title: 'Copy one spreadsheet row (⌘⇧C)',
         detail:
-          'Press ⌘⇧C (or Ctrl+Shift+C on Windows & Linux) on any result to copy the matched invoice row or text snippet straight to your clipboard without leaving your workflow.',
+          'Copy just the matched invoice line or text snippet straight into chat.',
       },
       {
         badge: 'New',
-        title: 'Jump straight to any file folder with ⌘O',
+        title: 'Jump straight to a folder (⌘O)',
         detail:
-          'Click the folder icon or press ⌘O (Ctrl+O) on the selected result to highlight the exact file in Finder, Explorer, or Files—still 100% read-only.',
+          'Open the exact folder in Finder or Explorer with one shortcut without editing anything.',
       },
       {
         badge: 'Faster',
-        title: 'Zero-delay Enter copy & cleanly signed Mac download',
+        title: 'Zero-delay copy & smooth Mac install',
         detail:
-          'Pressing Enter copies and closes Fi/o with zero hesitation, and the macOS app ships cleanly signed for smooth installation.',
+          'Pressing Enter copies right away with no pause, and the Mac installer opens cleanly.',
       },
       {
         badge: 'Fixed',
-        title: 'Simpler Voice settings & clearer guides',
+        title: 'Cleaner voice settings',
         detail:
-          'Everyday voice options stay clear upfront while advanced search tuning tucks neatly away out of sight.',
+          'Everyday voice options stay clear upfront while extra switches stay neatly tucked away.',
       },
     ],
   },
@@ -199,28 +199,28 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.3.2',
     version: 'v0.3.2',
     kind: 'Feature Update',
-    date: 'Clarity & Control Update',
-    headline: '15-second issue reporting, per-folder AI scope, and cross-platform polish.',
+    date: 'Quick Feedback & AI Folder Picks',
+    headline: '15-second feedback cards and clear folder switches for AI tools.',
     pmStory:
-      'Sharing when something feels off should take seconds—not a long form. Version 0.3.2 adds plain-language feedback cards that never include personal files, plus simple folder switches for connected AI apps.',
+      'Letting us know when something feels off should take seconds—and choosing what AI apps can read should be one tap.',
     highlights: [
       {
         badge: 'New',
         title: '15-second feedback card',
         detail:
-          'Pick what happened in plain English (like “Voice cut off” or “Missed a file”), check the summary to see zero filenames are included, and send in one click.',
+          'Tap what went wrong in plain English and send a note with zero personal files attached.',
       },
       {
         badge: 'New',
-        title: 'Pick exactly which folders your AI tools can see',
+        title: 'Pick exact folders AI tools can see',
         detail:
-          'Inside Command Center → MCP, tap specific folder pills to limit Claude, Cursor, or scripts to only the directories you want shared.',
+          'Flip switches to limit Claude or Cursor strictly to the folders you approve.',
       },
       {
         badge: 'Fixed',
-        title: 'Accurate Mac, Windows & Linux shortcuts + update progress',
+        title: 'Right shortcuts on Mac, Windows & Linux',
         detail:
-          'Every setup and Command Center tip now adapts cleanly between ⌘↵ and Ctrl+↵, in-app updates show live download progress, and offline Local Profile sign-in stays clear and honest.',
+          'Every shortcut hint adjusts automatically to your computer, and updates show clear progress.',
       },
     ],
   },
@@ -228,34 +228,34 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.3.1',
     version: 'v0.3.1',
     kind: 'Feature Update',
-    date: 'Quality, Mobile & Speed Proof',
-    headline: 'Smoother setup mic checks, reliable shortcuts, and mobile-friendly guides.',
+    date: 'Smoother Mic & Mobile Pages',
+    headline: 'Better setup mic tests, reliable shortcuts, and mobile-friendly guides.',
     pmStory:
-      'A careful polish release fixing setup microphone checks, custom shortcut conflicts, browser uploads on open tabs, and mobile readability across every guide.',
+      'A careful polish update fixing mic testing during setup, shortcut conflicts, browser uploads, and phone readability.',
     highlights: [
       {
         badge: 'New',
-        title: 'Run our speed suite & upload .json, .csv, or .md results',
+        title: 'Test Fi/o speed on your own computer',
         detail:
-          'Generate triple-format benchmark reports on Mac, Windows, or Linux (now including Local AI tool checks) and upload them straight onto the Performance page.',
+          'Run a quick check on your laptop and preview the results right on our Performance page.',
       },
       {
         badge: 'Fixed',
-        title: 'Voice setup stays listening & Esc cancels cleanly',
+        title: 'Setup mic listens smoothly & Esc cancels fast',
         detail:
-          'Clicking Test Mic in onboarding no longer stops early on release, and pressing Esc cancels listening immediately without running leftover searches.',
+          'Testing your mic listens until you finish, and pressing Esc stops right away.',
       },
       {
         badge: 'Fixed',
-        title: 'Conflict-safe shortcuts & predictable multi-file paste',
+        title: 'Safe shortcuts & predictable multi-file paste',
         detail:
-          'Your old hotkey stays intact if a new combo is blocked by your computer, local port edits take effect right away, and ⌘↵ sends only the exact files you staged.',
+          'Your old shortcut stays safe if a new key clashes, and pasting sends only what you picked.',
       },
       {
         badge: 'Fixed',
-        title: 'Browser helper works on open tabs + mobile-ready pages',
+        title: 'Works on open browser tabs + reads well on phones',
         detail:
-          'Upload injection now works on tabs opened before setup, and the entire website—including mobile navigation and stacked metric cards—reads cleanly on phones.',
+          'Browser uploads work on tabs already open, and every page looks great on mobile.',
       },
     ],
   },
@@ -263,34 +263,34 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.3.0',
     version: 'v0.3.0',
     kind: 'Major Update',
-    date: 'Instant Paste & Windows / Linux Launch',
-    headline: 'Skip “Choose File” windows. Drop files straight into what you are doing.',
+    date: 'Instant Paste & Windows / Linux',
+    headline: 'Skip “Choose File” windows and paste straight into your work.',
     pmStory:
-      'Finding a file fast only saves half the trip if clicking through “Choose File” popups still slows you down. Version 0.3.0 lets you paste and hand files straight into open emails, web forms, and AI tools across Mac, Windows, and Linux.',
+      'Finding a file fast only helps half as much if upload popups still slow you down. Press Command+Enter to drop files straight where you are working.',
     highlights: [
       {
         badge: 'New',
-        title: 'Direct paste & upload dialog handoff',
+        title: 'Paste directly into open upload popups',
         detail:
-          'Press ⌘↵ (or Ctrl+↵) to jump back to your open window and paste files right in—or fill open upload popups automatically.',
+          'Press Command+Enter (or Ctrl+Enter) to attach picked files straight into open apps or upload windows.',
       },
       {
         badge: 'New',
-        title: 'Chrome & Edge upload helper',
+        title: 'Chrome & Edge helper',
         detail:
-          'Sites that block drag-and-drop now let you attach all staged Fi/o files in one click from the browser toolbar.',
+          'Attach picked files into websites in one click from your browser toolbar.',
       },
       {
         badge: 'New',
-        title: 'Windows & Linux setup kits',
+        title: 'Windows & Linux installers',
         detail:
-          'The same offline search, spreadsheet lookup, multi-file batching, and quick paste workflow now works on Windows 10/11 and Linux.',
+          'The same offline search, spreadsheet answers, and instant paste arrive on Windows and Linux.',
       },
       {
         badge: 'Faster',
         title: 'Smarter folder sharing for AI tools',
         detail:
-          'AI assistants can now compare several files at once and check document outlines before reading full pages.',
+          'AI apps can now compare several files at once and check outlines before reading full docs.',
       },
     ],
   },
@@ -299,33 +299,33 @@ const RELEASES: ReleaseEntry[] = [
     version: 'v0.2.5',
     kind: 'Feature Update',
     date: 'Multi-File Bundles & Guided Setup',
-    headline: 'Pick files across multiple folders at once—with calm, step-by-step permissions.',
+    headline: 'Pick files across different folders together—with calm permissions.',
     pmStory:
-      'Real tasks rarely live in a single folder. Now you can pull a contract from Documents alongside a spreadsheet from Downloads, and choose your exact folders calmly during setup with zero surprise permission popups.',
+      'You often need a contract from Documents alongside a sheet from Downloads. Now you can bundle them together and pick folders calmly during setup.',
     highlights: [
       {
         badge: 'New',
-        title: 'Multi-file batch selection',
+        title: 'Multi-file bundle selection',
         detail:
-          'Click file icons across different searches to build a batch tray, then drag, copy, or paste the whole bundle together.',
+          'Checkmark files across separate searches and drag or paste the whole bundle together.',
       },
       {
         badge: 'Fixed',
-        title: 'Calm, consent-first setup wizard',
+        title: 'Step-by-step guided setup',
         detail:
-          'Pick exact folders (+ Desktop, + Documents, + Downloads) or full search yourself—system prompts only trigger after you flip a toggle on.',
+          'Choose specific folders or full search—system prompts only appear when you turn them on.',
       },
       {
         badge: 'Fixed',
-        title: 'Zero unrelated Apple Music or Photos prompts',
+        title: 'Skips Music and personal Photo libraries',
         detail:
-          'Fi/o skips personal music and photo libraries by default so you never see confusing media access requests.',
+          'Fi/o leaves your personal media untouched so you never see surprise permission popups.',
       },
       {
         badge: 'Fixed',
         title: 'Clear “No results found” state',
         detail:
-          'If nothing matches what you typed or asked for, Fi/o tells you honestly instead of guessing unrelated files.',
+          'If nothing matches your search, Fi/o says so clearly instead of guessing.',
       },
     ],
   },
@@ -334,33 +334,33 @@ const RELEASES: ReleaseEntry[] = [
     version: 'v0.2.0',
     kind: 'Major Update',
     date: 'Voice & Search by Meaning',
-    headline: 'Speak naturally to find files—even when people are talking nearby.',
+    headline: 'Speak naturally to find files—even in noisy rooms.',
     pmStory:
-      'Half the time you don’t remember a filename—only “the last Excel file I edited” or “vendor contract from Tuesday.” Version 0.2.0 adds private offline voice search and search by meaning, even in noisy rooms.',
+      'Half the time you don’t know the filename—only “the spreadsheet I edited yesterday.” Fi/o understands natural voice and meaning completely offline.',
     highlights: [
       {
         badge: 'Faster',
-        title: '97.89% accurate voice understanding in 0.13 seconds',
+        title: '97.89% accurate voice in busy rooms',
         detail:
-          'Hold Tab to speak naturally; Fi/o skips muffled Bluetooth headset mics and cleans up room background chatter automatically.',
+          'Speak naturally while Fi/o skips muffled headset mics and filters background chatter.',
       },
       {
         badge: 'New',
-        title: 'Search by meaning, date, or vague memory',
+        title: 'Search by meaning or rough dates',
         detail:
-          'Find files by plain descriptions or relative dates even when those words aren’t inside the filename.',
+          'Find files from plain descriptions or phrases like “last Tuesday” even when none of those words are in the name.',
       },
       {
         badge: 'New',
-        title: 'Custom shortcuts & 1-click Local AI setup',
+        title: 'Custom shortcuts & 1-click AI setup',
         detail:
-          'Choose separate keys for typing vs. speaking and connect Claude Desktop or Cursor in one click.',
+          'Pick your own keys for typing vs. speaking and connect Claude or Cursor in one click.',
       },
       {
         badge: 'Faster',
-        title: '67 MB idle memory footprint',
+        title: 'Light 67 MB idle memory',
         detail:
-          'Voice and meaning helpers stay asleep until you ask for them, then release memory back to your laptop right after.',
+          'Voice and smart search go right back to sleep after each search to keep your laptop fast.',
       },
     ],
   },
@@ -368,22 +368,22 @@ const RELEASES: ReleaseEntry[] = [
     id: 'v0.1.5',
     version: 'v0.1.5',
     kind: 'Feature Update',
-    date: 'Screenshot & Scan Reading',
+    date: 'Search Inside Photos & Scans',
     headline: 'Every screenshot, receipt photo, and scanned PDF becomes searchable.',
     pmStory:
-      'Folders fill up fast with screenshots named IMG_4821.png and scans called scan_009.pdf. Version 0.1.5 reads words inside images and scans offline so they show up right alongside regular documents.',
+      'Folders fill up with screenshots called IMG_4821.png. Fi/o reads the words inside pictures and scans offline so you can find them in seconds.',
     highlights: [
       {
         badge: 'New',
-        title: 'Reads text inside screenshots & photos offline',
+        title: 'Reads words inside screenshots & photos',
         detail:
-          'Find coffee receipts, ID photos, or whiteboard captures by typing any word printed inside the picture.',
+          'Find receipts, IDs, or whiteboard shots by typing any word printed inside the picture.',
       },
       {
         badge: 'New',
-        title: 'Automatic background folder updates',
+        title: 'Automatic background updates',
         detail:
-          'New downloads, screenshots, and saved scans become searchable within seconds without touching original files.',
+          'New screenshots and saved scans become searchable within seconds without touching originals.',
       },
     ],
   },
@@ -392,27 +392,27 @@ const RELEASES: ReleaseEntry[] = [
     version: 'v0.1.0',
     kind: 'Core Launch',
     date: 'First Release',
-    headline: 'Instant search bar with sub-millisecond Excel lookup & first-click drag.',
+    headline: 'Instant search bar with spreadsheet lookup & 1-click drag.',
     pmStory:
-      'Fi/o started with one goal: you shouldn’t have to leave Chrome, Mail, or Slack and click through five folders just to attach one file or look up one line in a spreadsheet.',
+      'Fi/o started with one simple goal: attach any file or check a spreadsheet line without digging through five folders.',
     highlights: [
       {
         badge: 'New',
-        title: 'Instant wake anywhere (Option + Space)',
+        title: 'Appears anywhere with Option + Space',
         detail:
-          'Appears cleanly over any active app in under 30 milliseconds and disappears the second you drop your file.',
+          'Opens over whatever app you are using and disappears as soon as you drop your file.',
       },
       {
         badge: 'Faster',
-        title: '0.3 ms Excel cell search across huge workbooks',
+        title: 'Instant Excel lookup',
         detail:
-          'Type any invoice ID or cell value to jump straight to the right spreadsheet tab and row without opening Excel.',
+          'Type any invoice number to find the exact tab and row without waiting for Excel to open.',
       },
       {
         badge: 'New',
-        title: '1-click drag & 100% read-only promise',
+        title: '1-click drag & zero file changes',
         detail:
-          'Grab results on the very first click—zero accounts, zero cloud uploads, and zero edits to your files.',
+          'Grab results on the first click—no account, no cloud upload, and no edits to your files.',
       },
     ],
   },
@@ -446,8 +446,7 @@ export default function ReleaseNotesPage({
           <em className="italic text-[#1D4ED8]">explained simply.</em>
         </h1>
         <p className="font-narrative mt-4 text-[15.5px] leading-[1.6] text-[#57534E] sm:text-[16.5px]">
-          See what is new in every version of Fi/o—written in plain language with interactive previews
-          you can click through.
+          See what changed in each release—short, clear, and easy to try yourself.
         </p>
 
         {/* Version Filter Pills */}

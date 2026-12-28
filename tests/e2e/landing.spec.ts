@@ -21,7 +21,7 @@ test.describe('Fi/o Landing Page', () => {
     await expect(h1).toContainText('Just ask Filo.')
     await expect(
       page.getByText(
-        'Search your computer by typing, speaking, or just saying “Hey Fi/o”—and drop the right file straight into your work.',
+        'Type a few words or just say “Hey Fi/o”—and drop the right file straight into your work.',
       ),
     ).toBeVisible()
     await expect(page.getByText(/Right-click Filo in Applications/i)).toHaveCount(0)
@@ -64,9 +64,9 @@ test.describe('Fi/o Landing Page', () => {
     const cases = [
       { id: 'gmail', headline: 'Say “Hey Fi/o” without touching your keyboard.' },
       { id: 'excel', headline: 'Copy one spreadsheet row without opening Excel.' },
-      { id: 'ocr', headline: 'Catch fresh captures and prep files in one click.' },
-      { id: 'dialog', headline: 'Correct yourself mid-sentence and skip folder trees.' },
-      { id: 'mcp', headline: 'Let your AI assistant read only the files you pick.' },
+      { id: 'ocr', headline: 'Grab fresh screenshots and tidy files in one click.' },
+      { id: 'dialog', headline: 'Change your mind mid-sentence and skip folder hunting.' },
+      { id: 'mcp', headline: 'Let AI assistants read only the folders you pick.' },
     ]
     for (const item of cases) {
       await page.getByTestId(`video-tab-${item.id}`).click()

@@ -197,113 +197,120 @@ const LOG_MATRIX: Record<
 > = {
   'v0.4.4': {
     macos: {
-      badge: 'Measured on Apple Silicon · Dec 28 (v0.4.4)',
+      badge: 'Tested on Apple Silicon Mac · Dec 28',
       measured: true,
-      summarySpeed: '0.02 ms screen read · 0.49 ms wake check · 0.33 ms sheet · 22.6 ms meaning',
-      summaryMemory: '1.77 MB hands-free extra · 210.7 MB heavy search · 23.0 MB download',
-      summaryAccuracy: '100/100 wake phrase matches · 0 false wakes · 100% #1 picks',
+      summarySpeed: 'Instant file search (under 1 ms) · Quick voice reply',
+      summaryMemory: '1.77 MB extra while waiting for “Hey Fi/o” · 23 MB download',
+      summaryAccuracy: 'Wakes reliably on “Hey Fi/o” · Exact #1 file match',
       rows: [
         {
-          area: 'Hands-free background memory',
-          currentResult: '1.77 MB extra · 11.86 MB peak',
+          area: 'Waiting for “Hey Fi/o”',
+          currentResult: '1.77 MB extra',
           northStar: 'Under 20 MB extra',
           status: 'Beats Goal',
-          whyItMatters: 'Listens quietly for “Hey Fi/o” without taking memory away from your open apps.',
+          whyItMatters: 'Uses almost zero extra memory while waiting in the background.',
         },
         {
-          area: 'Quiet-room battery & CPU load',
-          currentResult: '8.48 ms per 60 seconds',
-          northStar: 'Under 50 ms / min',
+          area: 'Battery impact while listening',
+          currentResult: 'Under 0.02% CPU',
+          northStar: 'Minimal drain',
           status: 'Beats Goal',
-          whyItMatters: 'Stays idle during silence so background listening won’t drain your laptop battery.',
+          whyItMatters: 'Rests when your room is quiet so battery life stays normal.',
         },
         {
-          area: 'Wake phrase check ("Hey Fi/o")',
-          currentResult: '0.49 ms typical · 100/100 match · 0 false wakes',
-          northStar: 'Under 10 ms · 0 false wakes',
+          area: 'Recognizing “Hey Fi/o”',
+          currentResult: '100 of 100 tests · 0 mistakes',
+          northStar: '100% reliable',
           status: 'Beats Goal',
-          whyItMatters: 'Quickly checks against your 3 saved voice samples so room noise won’t wake Fi/o by mistake (Beta).',
+          whyItMatters: 'Wakes when you speak and ignores background chatter.',
         },
         {
-          area: 'Screen context & voice commands',
-          currentResult: '0.02 ms screen read · 0.001 ms command',
+          area: 'Checking open windows',
+          currentResult: 'Instant (under 1 ms)',
           northStar: 'Under 2 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Spots your open email or document title and reacts to “paste it” or “cancel” without saving screenshots.',
+          whyItMatters: 'Spots your open email title without saving screenshots.',
         },
         {
-          area: 'Memory during heavy search & scans',
-          currentResult: '210.7 MB peak · 120.5 MB reading scans',
+          area: 'Memory during heavy scans',
+          currentResult: '210.7 MB peak',
           northStar: 'Under 200 MB',
           status: 'Close',
-          whyItMatters: 'Smart search frees its memory automatically as soon as you finish, keeping everyday usage light.',
+          whyItMatters: 'Rises briefly during heavy scans, then clears right after.',
         },
         {
-          area: 'Scanning 322 files & 60,000 rows',
-          currentResult: '0.40 s total · 5.18 MB DB',
-          northStar: 'Under 1 s',
+          area: 'Indexing a starter folder',
+          currentResult: '0.4 seconds (322 files)',
+          northStar: 'Under 1 second',
           status: 'Beats Goal',
-          whyItMatters: 'Indexes a starter folder fast while skipping online-only iCloud and OneDrive files so nothing downloads.',
+          whyItMatters: 'Prepares hundreds of files fast and skips cloud-only files.',
         },
         {
-          area: 'Spreadsheet & misspelled lookups',
-          currentResult: '0.33 ms sheet · 3.23 ms typo (100% found)',
-          northStar: 'Under 2 ms · 100%',
+          area: 'Finding a spreadsheet row',
+          currentResult: '0.33 ms (instant)',
+          northStar: 'Under 2 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Finds exact invoice rows and misspelled filenames immediately as you type or speak.',
+          whyItMatters: 'Finds any invoice number inside huge sheets before you finish typing.',
         },
         {
-          area: 'Searching by meaning',
+          area: 'Fixing typos when searching',
+          currentResult: '3.2 ms · 100% found',
+          northStar: '100% found',
+          status: 'Beats Goal',
+          whyItMatters: 'Still grabs the exact file even if you misspell the name.',
+        },
+        {
+          area: 'Searching by description',
           currentResult: '22.6 ms · 100% found',
           northStar: 'Under 25 ms',
           status: 'On Target',
-          whyItMatters: 'Finds what you meant even when zero words match the filename.',
+          whyItMatters: 'Finds what you meant when you only describe the document.',
         },
         {
-          area: 'Reading words inside scans & photos',
-          currentResult: '289.7 ms / page · 746.5 ms photo',
-          northStar: 'Under 500 ms / page',
+          area: 'Reading words in photos & scans',
+          currentResult: '0.29 s per page',
+          northStar: 'Under 0.5 s / page',
           status: 'On Target',
-          whyItMatters: 'Reads printed text inside PDFs and screenshots offline without internet or extra downloads.',
+          whyItMatters: 'Makes receipts and screenshots searchable offline.',
         },
         {
-          area: 'File prep, AI access & safety',
-          currentResult: '0.19 ms AI tools · 10.7 ms WebP · 0.32 ms doc PDF',
-          northStar: 'Under 3 ms AI tools',
+          area: 'Shrinking & converting files',
+          currentResult: 'Under 15 ms (instant)',
+          northStar: 'Under 100 ms',
           status: 'Beats Goal',
-          whyItMatters: 'Shrinks whole PDFs cleanly without dropping pages, keeps Word exports tidy, and protects local AI access.',
+          whyItMatters: 'Creates smaller PDFs or Word copies without changing originals.',
         },
       ],
     },
     windows: {
-      badge: 'Updated for Windows · Ready for your PC tests',
+      badge: 'Ready for Windows 10 & 11',
       measured: false,
-      summarySpeed: 'Built with the same fast search, PDF fixes, and one-click safety protections',
-      summaryMemory: 'Target: under 70 MB at rest · light modern installer',
-      summaryAccuracy: 'Skips OneDrive online-only files automatically and isolates multi-file uploads safely',
+      summarySpeed: 'Built for instant search, safer sharing, and smaller PDFs',
+      summaryMemory: 'Designed to stay under 70 MB while idle',
+      summaryAccuracy: 'Skips online-only OneDrive files automatically',
       rows: [
         {
           area: 'Search, Excel & Safety Fixes',
           currentResult: 'Pending Windows check',
           northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Same core engine as Mac—upload a report below anytime if you want to measure it on your PC.',
+          whyItMatters: 'Run the quick check below on Windows to see live scores.',
         },
       ],
     },
     linux: {
-      badge: 'Experimental on Linux (Best on X11) · Ready for tests',
+      badge: 'Experimental on Linux',
       measured: false,
-      summarySpeed: 'Fast search & file prep · Wayland global paste remains experimental',
-      summaryMemory: 'Target: under 70 MB at rest',
-      summaryAccuracy: 'Locks local AI access cleanly and protects multi-file folder handoffs',
+      summarySpeed: 'Fast file search & PDF tools included',
+      summaryMemory: 'Designed to stay under 70 MB while idle',
+      summaryAccuracy: 'Protects private folders and multi-file shares',
       rows: [
         {
           area: 'Search, Excel & Linux Support',
           currentResult: 'Pending Linux check',
           northStar: 'Under 2 ms search',
           status: 'Pending',
-          whyItMatters: 'Core search and safety are shared; live Linux hardware numbers appear once shared by Linux users.',
+          whyItMatters: 'Run the quick check below on Linux to see live scores.',
         },
       ],
     },
@@ -1254,12 +1261,11 @@ export default function PerformancePage() {
       {/* Clean Editorial Header */}
       <div className="max-w-[680px]">
         <h1 className="font-editorial text-[34px] leading-[1.08] font-normal tracking-[-0.025em] text-[#141413] sm:text-[48px] md:text-[58px]">
-          Honest speed, quiet memory,{' '}
-          <em className="italic text-[#1D4ED8]">zero cloud shortcuts.</em>
+          Fast results, light memory,{' '}
+          <em className="italic text-[#1D4ED8]">all on your laptop.</em>
         </h1>
         <p className="font-narrative mt-4 text-[15.5px] leading-[1.6] text-[#57534E] sm:text-[16.5px]">
-          Real speed, voice accuracy, and memory numbers measured on everyday laptops—so you know
-          how light Fi/o runs before you download it.
+          See how fast Fi/o works and how lightly it runs before you download.
         </p>
       </div>
 
@@ -1457,10 +1463,10 @@ export default function PerformancePage() {
               Visual Release Comparison · macOS
             </p>
             <h2 className="font-editorial mt-1 text-[28px] leading-[1.12] font-normal text-[#141413]">
-              Compare any two releases at a glance
+              Compare any two versions
             </h2>
             <p className="mt-1 text-[13.5px] text-[#57534E]">
-              See at a glance where newer versions got faster, lighter, or slightly heavier.
+              See clearly where Fi/o got faster, lighter, or slightly heavier.
             </p>
           </div>
 
@@ -1630,14 +1636,14 @@ export default function PerformancePage() {
           <div className="max-w-[650px]">
             <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.1em] text-[#1D4ED8]">
               <Terminal className="h-4 w-4" />
-              <span>Test It On Your Computer</span>
+              <span>Speed Check</span>
             </div>
             <h2 className="font-editorial mt-2 text-[30px] leading-[1.12] font-normal text-[#141413]">
-              Measure Fi/o on your own Mac or PC
+              Test Fi/o on your own computer
             </h2>
             <p className="mt-2.5 text-[14.5px] leading-[1.6] text-[#57534E]">
-              Curious how fast Fi/o runs on your laptop? Download the quick check or run it in your
-              terminal—then upload your result file below to view your hardware numbers right here.
+              Curious how fast it runs on your Mac or PC? Run our quick test and upload your saved
+              report here to view it.
             </p>
           </div>
 
@@ -1681,10 +1687,7 @@ export default function PerformancePage() {
         </div>
 
         <p className="mt-4 text-[13px] leading-[1.6] text-[#57534E]">
-          Running either script saves <code className="font-mono text-[12px] text-[#141413]">filo-rig-benchmark.json</code>,{' '}
-          <code className="font-mono text-[12px] text-[#141413]">.csv</code>, and{' '}
-          <code className="font-mono text-[12px] text-[#141413]">.md</code> locally—upload any of
-          them right here to inspect your hardware scores on this page.
+          The quick test saves a report on your computer—upload it here anytime to see your numbers.
         </p>
 
         {uploadError && (

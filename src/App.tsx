@@ -28,21 +28,21 @@ function resolveVisitorDownload(): {
       return {
         href: WIN_DOWNLOAD_PATH,
         filename: 'Filo_0.4.4_x64-setup.exe',
-        caption: 'Windows 10 & 11 · Pick which folders Fi/o sees',
+        caption: 'Windows 10 & 11 · You pick the folders',
       }
     }
     if (sig.includes('linux') && !sig.includes('android')) {
       return {
         href: LINUX_DOWNLOAD_PATH,
         filename: 'Filo_0.4.4_amd64.AppImage',
-        caption: 'Linux (.AppImage) · Pick which folders Fi/o sees',
+        caption: 'Linux · You pick the folders',
       }
     }
   }
   return {
     href: DMG_DOWNLOAD_PATH,
     filename: 'Filo_0.4.4_aarch64.dmg',
-    caption: 'Apple Silicon · Pick which folders Fi/o sees',
+    caption: 'Apple Silicon Macs · You pick the folders',
   }
 }
 
@@ -121,8 +121,8 @@ export function App() {
             <em className="italic text-[#1D4ED8]">Just ask Filo.</em>
           </h1>
 
-          <p className="font-narrative mx-auto mt-4 max-w-[540px] text-[15.5px] leading-[1.6] text-[#57534E] sm:mt-5 sm:text-[17px]">
-            Search your computer by typing, speaking, or just saying “Hey Fi/o”—and drop the right file straight into your work.
+          <p className="font-narrative mx-auto mt-4 max-w-[520px] text-[15.5px] leading-[1.6] text-[#57534E] sm:mt-5 sm:text-[17px]">
+            Type a few words or just say “Hey Fi/o”—and drop the right file straight into your work.
           </p>
 
           <div className="mt-7 flex flex-col items-center gap-3 sm:mt-8">
@@ -136,7 +136,7 @@ export function App() {
               Download
             </a>
             <span className="max-w-[460px] text-[12px] leading-[1.5] text-[#8C877E] sm:max-w-none sm:text-[12.5px]">
-              {primaryDownload.caption} · Free search forever · Optional Pro tools from $12/mo (₹320/mo)
+              {primaryDownload.caption} · Free search forever · Optional Pro from $12/mo (₹320/mo)
             </span>
           </div>
 
@@ -150,7 +150,7 @@ export function App() {
         <div className="flex flex-col items-start justify-between gap-5 border-t border-[rgba(20,20,19,0.08)] pt-7 text-[13px] text-[#57534E] sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
           <div className="flex items-center gap-3">
             <Wordmark size="sm" />
-            <span>Private, offline file search that never touches your originals.</span>
+            <span>Private, offline search. Never changes your files.</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 sm:gap-6">

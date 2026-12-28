@@ -44,170 +44,170 @@ interface ReleaseSceneTab {
 const DEMO_TABS: Record<ReleaseDemoId, ReleaseSceneTab[]> = {
   'v0.4.4': [
     {
-      label: 'Isolated Batch',
-      caption: 'Uploading two files shares only what you picked—surrounding downloads and cloud-only files stay untouched.',
+      label: 'Pick Exact Files',
+      caption: 'Sharing two files sends only what you picked—nothing else nearby.',
     },
     {
       label: 'Full-PDF Shrink',
-      caption: 'Compressing a long PDF keeps every single page, cleans up Word exports, and preserves special characters.',
+      caption: 'Shrinks long PDFs completely without dropping later pages.',
     },
     {
-      label: 'Privacy & Auto-Clean',
-      caption: 'Password apps stay skipped automatically, local AI access asks for a key, and temporary clips clean up.',
+      label: 'Private by Default',
+      caption: 'Skips password apps automatically and leaves cloud-only files untouched.',
     },
   ],
   'v0.4.3': [
     {
-      label: 'Hey Fi/o + Mail',
-      caption: 'Say “Hey Fi/o” hands-free while reading an email—Fi/o spots the subject you have open without any typing.',
+      label: 'Say “Hey Fi/o”',
+      caption: 'Say “Hey Fi/o” hands-free while reading an email—no typing needed.',
     },
     {
       label: 'Say “paste it”',
-      caption: 'Fi/o shows the file first and waits for you to say “paste it”—and pauses safely if you switch apps.',
+      caption: 'Shows a quick preview first and attaches only when you say “paste it.”',
     },
     {
       label: 'Call & Battery Smart',
-      caption: 'Steps back quietly during video calls, low battery, or headset calls—with the new dark icon & setup on Windows.',
+      caption: 'Pauses during video calls or low battery—and refreshes the Windows setup.',
     },
   ],
   'v0.4.1': [
     {
-      label: 'Corner Quick-Grab',
-      caption: 'Fresh screenshots slide into a quiet 3-second corner preview so you can shrink, convert to PDF, or grab fast.',
+      label: 'Corner Grab',
+      caption: 'New screenshots appear in the corner so you can shrink or grab them fast.',
     },
     {
-      label: 'Corrections & ⌥1/2/3',
-      caption: 'Change your mind mid-sentence (“resume wait no cover letter”) or run quick prep shortcuts with Option+1/2/3.',
+      label: 'Voice Corrections',
+      caption: 'Follows mid-sentence changes and lets you shrink or convert with one key.',
     },
     {
-      label: 'Editor @path',
-      caption: 'Inside Cursor or Terminal, pressing Enter pastes the clean project @path while ⌘↵ still copies the real file.',
+      label: 'Code Paths',
+      caption: 'Pastes clean file links in coding tools, or the real file with ⌘↵.',
     },
   ],
   'v0.4.0': [
     {
-      label: '⌘K Actions Menu',
-      caption: 'Turn PDFs into Word docs, clear photo backgrounds, or bundle receipts into one PDF right inside Fi/o.',
+      label: 'Quick Convert',
+      caption: 'Turn PDFs into Word files or combine receipts into one PDF right away.',
     },
     {
       label: 'Voice Nicknames',
-      caption: 'Save everyday names like “my PAN card” so asking for it once always brings that exact file up first.',
+      caption: 'Save nicknames like “my PAN card” so saying it always finds that file first.',
     },
     {
       label: 'Private Filter',
-      caption: 'Password files, private keys, and words you block stay hidden across search and connected AI tools.',
+      caption: 'Passwords and private folders stay hidden across searches and AI apps.',
     },
   ],
   'v0.3.6': [
     {
-      label: '⌘⇧C Copy Row',
-      caption: 'Copy a single invoice line straight out of a spreadsheet without opening or dragging the whole file.',
+      label: 'Copy One Line',
+      caption: 'Grab one invoice row from a spreadsheet without opening the whole file.',
     },
     {
-      label: '⌘O Open Folder',
-      caption: 'Jump right to where a file lives in Finder or Explorer in one keystroke—without ever editing the file.',
+      label: 'Open Folder',
+      caption: 'Jump straight to where a file lives in Finder or Explorer in one keystroke.',
     },
     {
-      label: 'Simpler Controls',
-      caption: 'Everyday microphone options stay clean up front while advanced search toggles tuck neatly out of sight.',
+      label: 'Simpler Settings',
+      caption: 'Everyday microphone options stay upfront while extra toggles stay tucked away.',
     },
   ],
   'v0.3.2': [
     {
-      label: '1-Click Feedback',
-      caption: 'Pick what went wrong in plain language and send a quick report in seconds—zero technical setup needed.',
+      label: 'Quick Feedback',
+      caption: 'Tap what went wrong in plain English and send a note in seconds.',
     },
     {
-      label: 'Zero-File Receipt',
-      caption: 'Review the exact summary before sending: zero filenames, searches, or recordings ever leave your device.',
+      label: 'Zero Files Sent',
+      caption: 'See the short summary first—zero filenames or searches ever leave.',
     },
     {
       label: 'Pick AI Folders',
-      caption: 'Choose the exact folders Claude or Cursor are allowed to open—nothing outside your list is visible.',
+      caption: 'Choose the exact folders AI apps can read—nothing else is visible.',
     },
   ],
   'v0.3.1': [
     {
-      label: 'Smooth Mic Check',
-      caption: 'Testing your mic during setup keeps listening cleanly until you finish, and Esc cancels right away.',
+      label: 'Smooth Mic Test',
+      caption: 'Mic testing listens smoothly until you stop, and Esc cancels right away.',
     },
     {
-      label: 'Browser Upload',
-      caption: 'The Chrome and Edge helper drops your picked files straight into already-open web upload boxes.',
+      label: 'Browser Helper',
+      caption: 'Sends your picked files straight into open browser upload boxes.',
     },
     {
-      label: 'Test Your Speed',
-      caption: 'Measure Fi/o on your own laptop and drag your saved report onto the Performance page to see it live.',
+      label: 'Check Your Speed',
+      caption: 'Measure Fi/o on your own laptop and view the results right on our site.',
     },
   ],
   'v0.3.0': [
     {
       label: 'Multi-Folder Picks',
-      caption: 'Select files across different folders in one go and drag or paste the whole bundle together.',
+      caption: 'Pick files across different folders together and drop them as one bundle.',
     },
     {
       label: 'Skip File Popups',
-      caption: 'Press ⌘↵ to hand your picked files straight into open upload dialogs without digging through folders.',
+      caption: 'Press ⌘↵ to fill open upload windows without clicking through folders.',
     },
     {
-      label: 'AI Assistant Ready',
-      caption: 'Let Claude or Cursor answer questions straight from local spreadsheets and PDFs in milliseconds.',
+      label: 'AI Folder Share',
+      caption: 'Let Claude or Cursor answer questions straight from local spreadsheets and PDFs.',
     },
   ],
   'v0.2.5': [
     {
       label: 'Pick Your Folders',
-      caption: 'Start with specific folders or full search—personal Music and Photos libraries are never touched.',
+      caption: 'Choose specific folders calmly—Music and Photos libraries are never touched.',
     },
     {
-      label: 'Cross-Folder Batch',
-      caption: 'Keep files selected across multiple searches to build a multi-file attachment batch.',
+      label: 'Multi-Search Batch',
+      caption: 'Keep files selected across multiple searches to send everything together.',
     },
     {
-      label: 'Clear Empty State',
-      caption: 'Shows an honest “No results found” message when nothing matches instead of guessing.',
+      label: 'No Guessing',
+      caption: 'Shows “No results found” cleanly when nothing matches your search.',
     },
   ],
   'v0.2.0': [
     {
-      label: 'Clear Mic Choice',
-      caption: 'Skips tinny Bluetooth headset mics automatically and separates your voice from room noise.',
+      label: 'Clear Mic Pick',
+      caption: 'Skips muffled headset mics and separates your voice from background chatter.',
     },
     {
-      label: 'Offline Speech',
-      caption: 'Understands spoken searches privately on your computer—no internet connection required.',
+      label: 'Offline Voice',
+      caption: 'Understands spoken requests directly on your laptop with no internet.',
     },
     {
-      label: 'Meaning Search',
-      caption: 'Understands phrases like “last Excel file I edited” immediately while sipping minimal memory.',
+      label: 'Search by Meaning',
+      caption: 'Understands phrases like “last Excel file I edited” in a split second.',
     },
   ],
   'v0.1.5': [
     {
-      label: 'Messy Filenames',
-      caption: 'Generic names like IMG_4821.png give zero clue what receipt or photo is actually inside.',
+      label: 'Random Filenames',
+      caption: 'Names like IMG_4821.png give zero clue which receipt is inside.',
     },
     {
-      label: 'Built-In Text Read',
-      caption: 'Reads store names, invoice numbers, and totals printed inside your images offline.',
+      label: 'Reads Pictures',
+      caption: 'Reads store names and invoice numbers printed inside photos offline.',
     },
     {
       label: 'Find Any Scan',
-      caption: 'Search words printed inside receipts or scanned contracts just as easily as regular documents.',
+      caption: 'Search words inside receipts and scanned PDFs just like regular docs.',
     },
   ],
   'v0.1.0': [
     {
       label: 'Instant Wake',
-      caption: 'Press Option+Space over any open app to wake the floating search bar in milliseconds.',
+      caption: 'Press Option + Space over any app to bring up search right away.',
     },
     {
-      label: '60k Cell Search',
-      caption: 'Jump straight to invoice #8849 inside Sheet1 Row 412 in 0.31 ms.',
+      label: 'Spreadsheet Search',
+      caption: 'Jump straight to invoice #8849 inside Sheet1 Row 412 immediately.',
     },
     {
       label: '1-Click Drop',
-      caption: 'Drag any result straight out on first click—Fi/o vanishes right behind your cursor.',
+      caption: 'Grab any result on the first click—Fi/o steps out of the way behind you.',
     },
   ],
 }
