@@ -5,7 +5,7 @@ const GUIDE_STEPS = [
     num: '01',
     icon: FolderCheck,
     title: 'Ten-Second Permission Setup',
-    body: 'Download Filo_0.4.0_aarch64.dmg, drag Fi/o into Applications, and open it. Choose your everyday folders (or flip Full System Access on) and enable your Microphone right inside the welcome screen.',
+    body: 'Download Filo_0.4.3_aarch64.dmg, drag Fi/o into Applications, and open it. Choose your everyday folders (or flip Full System Access on) and enable your Microphone right inside the welcome screen.',
     pill: 'Step 1 of 2',
   },
   {

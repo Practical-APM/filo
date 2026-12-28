@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { invokeIpc } from '../ipcClient'
-import { formatShortcutDisplay } from '../types/ipc'
+import { detectDesktopPlatform, formatShortcutDisplay } from '../types/ipc'
 
 interface HotkeyRecorderProps {
   label: string
@@ -55,14 +55,19 @@ export function HotkeyRecorder({ label, hint, value, onChange, testId }: HotkeyR
       const key = normalizeKeyToken(e)
       if (!key) return
 
+      const isMac = detectDesktopPlatform() === 'macos'
       const mods: string[] = []
       if (e.ctrlKey) mods.push('Control')
-      if (e.altKey) mods.push('Option')
-      if (e.metaKey) mods.push('Command')
+      if (e.altKey) mods.push(isMac ? 'Option' : 'Alt')
+      if (e.metaKey) mods.push(isMac ? 'Command' : 'Super')
       if (e.shiftKey) mods.push('Shift')
 
       if (mods.length === 0) {
-        setError('Include ⌘, ⌥, ⌃, or ⇧ modifier')
+        setError(
+          isMac
+            ? 'Include ⌘, ⌥, ⌃, or ⇧ modifier'
+            : 'Include Ctrl, Alt, Win, or Shift modifier',
+        )
         return
       }
 

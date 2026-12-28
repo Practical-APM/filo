@@ -1,8 +1,21 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::Emitter;
+
+static LAST_OVERLAY_SHOWN_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+pub fn overlay_recently_shown() -> bool {
+    let ts = LAST_OVERLAY_SHOWN_MS.load(Ordering::Relaxed);
+    ts != 0 && now_epoch_ms().saturating_sub(ts) < 220
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +32,6 @@ pub struct PermissionStatus {
 mod macos_panel {
     use super::*;
     use objc2_app_kit::NSColor;
-    use std::sync::atomic::Ordering;
     use tauri_nspanel::{
         objc2_app_kit::{NSWindowCollectionBehavior, NSWindowStyleMask},
         tauri_panel, ManagerExt, PanelLevel, WebviewWindowExt,
@@ -121,6 +133,7 @@ pub fn configure_overlay_window(
 }
 
 pub fn show_overlay(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    LAST_OVERLAY_SHOWN_MS.store(now_epoch_ms(), Ordering::Relaxed);
     #[cfg(target_os = "macos")]
     {
         if macos_panel::show_panel(app) {
@@ -128,6 +141,7 @@ pub fn show_overlay(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
         }
     }
     let _ = app;
+    let _ = window.set_always_on_top(true);
     let _ = window.show();
     let _ = window.set_focus();
 }
@@ -889,6 +903,7 @@ pub fn copy_files_to_pasteboard(paths: &[std::path::PathBuf]) -> Result<(), Stri
         }
         let ptr = GlobalLock(hmem) as *mut u8;
         if ptr.is_null() {
+            let _ = windows_sys::Win32::Foundation::GlobalFree(hmem);
             CloseClipboard();
             return Err("GlobalLock failed".to_string());
         }
@@ -905,6 +920,7 @@ pub fn copy_files_to_pasteboard(paths: &[std::path::PathBuf]) -> Result<(), Stri
         let set_res = SetClipboardData(CF_HDROP_FORMAT, hmem);
         CloseClipboard();
         if set_res.is_null() {
+            let _ = windows_sys::Win32::Foundation::GlobalFree(hmem);
             return Err("SetClipboardData(CF_HDROP) failed".to_string());
         }
     }
@@ -1437,8 +1453,8 @@ mod win_single_key {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
-        KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN,
-        WM_SYSKEYUP,
+        KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT,
+        WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
 
     #[derive(Clone, Copy)]
@@ -1465,6 +1481,9 @@ mod win_single_key {
                     };
                     if target_vk != 0 {
                         let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
+                        if (kb.flags & LLKHF_INJECTED) != 0 {
+                            return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
+                        }
                         let msg = wparam as u32;
                         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;

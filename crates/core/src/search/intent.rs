@@ -7,6 +7,207 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
+
+/// Spoken action detected inside an open Fi/o overlay during conversational follow-up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+pub enum VoiceOverlayCommand {
+    ConfirmPaste,
+    CopyFile,
+    CopyText,
+    SelectOrdinal(usize),
+    SelectOrdinalAndPaste(usize),
+    RevealInFolder,
+    OpenPreview,
+    TransformAndCopy(String),
+    Cancel,
+}
+
+fn clean_voice_cmd_tokens(raw: &str) -> Vec<String> {
+    raw.split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_ascii_lowercase()
+        })
+        .filter(|w| {
+            !w.is_empty()
+                && !matches!(
+                    w.as_str(),
+                    "um" | "uh" | "please" | "just" | "filo" | "the" | "one" | "file" | "result"
+                )
+        })
+        .collect()
+}
+
+fn parse_ordinal_word(tok: &str) -> Option<usize> {
+    match tok {
+        "1" | "first" | "1st" | "top" => Some(0),
+        "2" | "second" | "2nd" => Some(1),
+        "3" | "third" | "3rd" => Some(2),
+        "4" | "fourth" | "4th" => Some(3),
+        "5" | "fifth" | "5th" => Some(4),
+        _ => None,
+    }
+}
+
+/// Detect explicit spoken overlay control commands.
+///
+/// Safety rule: confirmation, ordinal selection, and transform actions only evaluate when
+/// `has_results == true` and the utterance itself is a short command—never hijacking normal
+/// initial searches such as `"find paste recipe"`.
+pub fn parse_overlay_voice_command(
+    utterance: &str,
+    has_results: bool,
+) -> Option<VoiceOverlayCommand> {
+    let tokens = clean_voice_cmd_tokens(utterance);
+    if tokens.is_empty() {
+        return None;
+    }
+
+    let joined = tokens.join(" ");
+
+    // Cancel phrases apply anytime the overlay is awake
+    if matches!(
+        joined.as_str(),
+        "cancel" | "never mind" | "nevermind" | "close" | "stop" | "dismiss" | "forget it"
+    ) {
+        return Some(VoiceOverlayCommand::Cancel);
+    }
+
+    if !has_results {
+        return None;
+    }
+
+    // Explicit confirm / paste / attach actions (requires <= 4 content tokens so search phrases stay safe)
+    if tokens.len() <= 4
+        && matches!(
+            joined.as_str(),
+            "paste"
+                | "paste it"
+                | "yes paste"
+                | "go ahead paste"
+                | "attach"
+                | "attach it"
+                | "send it"
+                | "drop it"
+                | "confirm"
+                | "use it"
+                | "use this"
+                | "paste this"
+        )
+    {
+        return Some(VoiceOverlayCommand::ConfirmPaste);
+    }
+
+    if matches!(joined.as_str(), "copy" | "copy it" | "copy this") {
+        return Some(VoiceOverlayCommand::CopyFile);
+    }
+    if matches!(joined.as_str(), "copy text" | "copy snippet") {
+        return Some(VoiceOverlayCommand::CopyText);
+    }
+    if matches!(
+        joined.as_str(),
+        "show in finder" | "show in explorer" | "open folder" | "reveal" | "reveal it"
+    ) {
+        return Some(VoiceOverlayCommand::RevealInFolder);
+    }
+    if matches!(joined.as_str(), "preview" | "open preview" | "actions" | "show actions") {
+        return Some(VoiceOverlayCommand::OpenPreview);
+    }
+
+    // Ordinal pick or pick+paste (`"second"`, `"pick second"`, `"paste second"`)
+    if tokens.len() <= 3 {
+        if let Some(action) = tokens.first().map(String::as_str) {
+            if matches!(action, "paste" | "attach" | "send" | "drop" | "use") {
+                if let Some(ord) = tokens.get(1).and_then(|t| parse_ordinal_word(t)) {
+                    return Some(VoiceOverlayCommand::SelectOrdinalAndPaste(ord));
+                }
+            }
+            if matches!(action, "select" | "pick" | "choose" | "open" | "highlight") {
+                if let Some(ord) = tokens.get(1).and_then(|t| parse_ordinal_word(t)) {
+                    return Some(VoiceOverlayCommand::SelectOrdinal(ord));
+                }
+            }
+        }
+        if tokens.len() == 1 {
+            if let Some(ord) = parse_ordinal_word(&tokens[0]) {
+                return Some(VoiceOverlayCommand::SelectOrdinal(ord));
+            }
+        }
+    }
+
+    // Quick verbal transforms (`"convert to word"`, `"make it pdf"`, `"compress it"`)
+    if tokens.len() <= 4 {
+        if joined.contains("to word") || joined.contains("to docx") || joined == "word" {
+            return Some(VoiceOverlayCommand::TransformAndCopy("pdf_to_docx".to_string()));
+        }
+        if joined.contains("to pdf") || joined.contains("make it pdf") {
+            return Some(VoiceOverlayCommand::TransformAndCopy("doc_to_pdf".to_string()));
+        }
+        if joined.contains("compress") || joined.contains("shrink") {
+            return Some(VoiceOverlayCommand::TransformAndCopy("pdf_compress".to_string()));
+        }
+        if joined.contains("to webp") {
+            return Some(VoiceOverlayCommand::TransformAndCopy("img_to_webp".to_string()));
+        }
+    }
+
+    None
+}
+
+/// Strip leading `"Hey Fi/o"` wake phrase (and close phonetic ASR spellings) cleanly,
+/// returning `(matched_wake, remaining_query)`.
+pub fn strip_wake_prefix(transcript: &str) -> (bool, String) {
+    let trimmed = transcript.trim();
+    if trimmed.is_empty() {
+        return (false, String::new());
+    }
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    if words.is_empty() {
+        return (false, String::new());
+    }
+    let norm = |w: &str| -> String {
+        w.trim_matches(|c: char| !c.is_alphanumeric() && c != '/')
+            .to_ascii_lowercase()
+    };
+
+    let w0 = norm(words[0]);
+    let w1 = words.get(1).map(|w| norm(w)).unwrap_or_default();
+    let w2 = words.get(2).map(|w| norm(w)).unwrap_or_default();
+
+    let filo_word = |w: &str| {
+        matches!(
+            w,
+            "filo" | "fi/o" | "philo" | "feelow" | "fyelow" | "fylo" | "filow" | "feelo" | "phylo"
+        )
+    };
+
+    // 3-word wake (`"hey fee low"`, `"hey fye low"`, `"hey fi lo"`)
+    if words.len() >= 3
+        && matches!(w0.as_str(), "hey" | "hay" | "okay" | "ok" | "yo")
+        && matches!(w1.as_str(), "fee" | "fye" | "fi" | "phy" | "hi")
+        && matches!(w2.as_str(), "low" | "lo" | "o")
+    {
+        return (true, words[3..].join(" ").trim().to_string());
+    }
+
+    // 2-word wake (`"hey filo"`, `"okay filo"`, `"yo filo"`, `"a filo"`)
+    if words.len() >= 2
+        && matches!(w0.as_str(), "hey" | "hay" | "okay" | "ok" | "yo" | "hi" | "a")
+        && filo_word(&w1)
+    {
+        return (true, words[2..].join(" ").trim().to_string());
+    }
+
+    // 1-word direct address (`"filo find..."`)
+    if filo_word(&w0) {
+        return (true, words[1..].join(" ").trim().to_string());
+    }
+
+    (false, trimmed.to_string())
+}
+
 /// Parsed metadata constraints and residual semantic/keyword topic extracted from a query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryIntent {
@@ -690,5 +891,36 @@ mod tests {
 
         let intent = parse_query_intent("um uh Rohan's invoice wait no 8849", now);
         assert_eq!(intent.topic_query, "Rohan's 8849");
+    }
+
+    #[test]
+    fn parses_overlay_voice_commands_and_wake_prefixes_safely() {
+        assert_eq!(
+            parse_overlay_voice_command("paste it", true),
+            Some(VoiceOverlayCommand::ConfirmPaste)
+        );
+        assert_eq!(
+            parse_overlay_voice_command("attach the second one", true),
+            Some(VoiceOverlayCommand::SelectOrdinalAndPaste(1))
+        );
+        assert_eq!(
+            parse_overlay_voice_command("convert to word", true),
+            Some(VoiceOverlayCommand::TransformAndCopy("pdf_to_docx".to_string()))
+        );
+        assert_eq!(
+            parse_overlay_voice_command("cancel", false),
+            Some(VoiceOverlayCommand::Cancel)
+        );
+        // Never hijack search queries containing "paste" when searching
+        assert_eq!(parse_overlay_voice_command("find paste recipe", true), None);
+        assert_eq!(parse_overlay_voice_command("paste it", false), None);
+
+        let (matched, rest) = strip_wake_prefix("Hey philo, grab Q4 invoice");
+        assert!(matched);
+        assert_eq!(rest, "grab Q4 invoice");
+
+        let (matched_split, rest_split) = strip_wake_prefix("Hey fee low");
+        assert!(matched_split);
+        assert_eq!(rest_split, "");
     }
 }

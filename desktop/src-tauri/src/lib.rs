@@ -3,8 +3,10 @@
 mod auth;
 mod handoff;
 mod macos_native;
+mod screen_context;
 mod settings;
 mod telemetry;
+mod voice_guard;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -24,14 +26,20 @@ use filo_core::models::{download_missing_models, models_status, ModelsStatus};
 use filo_core::parsers::ParsedDocument;
 use filo_core::search::context::context_app_profile_label;
 use filo_core::search::{
-    count_hidden_sensitive_matches, search_fts_with_options, search_hybrid_with_options,
-    short_parent_hint, MatchType, SearchMode, SearchOptions, SearchResult, SourceType,
+    count_hidden_sensitive_matches, parse_overlay_voice_command, search_fts_with_options,
+    search_hybrid_with_options, short_parent_hint, strip_wake_prefix, MatchType,
+    ScreenContextSnapshot, SearchMode, SearchOptions, SearchResult, SourceType,
+    VoiceOverlayCommand,
 };
 use filo_core::transforms::{
     execute_batch_transform_to_cache, execute_transform_to_cache, inspect_file_media_meta,
     parse_command_intent, resolve_transform_for_file, supported_actions_for_extension,
     BatchTransformAction, BatchTransformOutput, CommandActionHint, ParsedCommandIntent,
     TransformAction, TransformActionSpec, TransformOutput,
+};
+use filo_core::voice::wake::{
+    enroll_wake_sample, has_non_bluetooth_input_device, HandsFreeListener, WakeVerificationOutcome,
+    WakeVoiceprintProfile,
 };
 use filo_core::voice::{
     list_audio_input_devices as list_core_audio_devices, AudioInputDeviceInfo,
@@ -42,10 +50,13 @@ use handoff::{HandoffOutcome, TargetAppContext};
 use macos_native::PermissionStatus;
 use serde::Serialize;
 use settings::{
-    parse_hotkey_shortcut, to_accelerator, AppSettings, UserIdentity, CURRENT_ONBOARDING_VERSION,
+    default_search_hotkey, default_voice_hotkey, parse_hotkey_shortcut, to_accelerator, AppSettings,
+    UserIdentity, CURRENT_ONBOARDING_VERSION,
 };
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+#[cfg(not(target_os = "macos"))]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
@@ -77,6 +88,10 @@ pub struct DesktopState {
     pub embedder: Arc<EmbeddingEngine>,
     pub asr: Arc<MoonshineAsrEngine>,
     pub voice_session: Mutex<Option<ActiveVoiceSession>>,
+    pub hands_free_listener: Mutex<Option<HandsFreeListener>>,
+    pub hands_free_menu_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    pub hands_free_pause_reason: Mutex<Option<String>>,
+    pub calibration_capture: Mutex<Option<FallbackCaptureSession>>,
     pub mcp_listener: Mutex<Option<McpHttpHandle>>,
     pub mcp_menu_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     pub indexer: IndexerHandle,
@@ -90,6 +105,7 @@ pub struct DesktopState {
     pub last_wake_us: AtomicU64,
     pub wake_started: Mutex<Option<Instant>>,
     pub target_context: Mutex<Option<TargetAppContext>>,
+    pub screen_context: Mutex<Option<ScreenContextSnapshot>>,
     pub reflex_stats: Mutex<LocalReflexStats>,
     pub active_query: Mutex<String>,
     pub active_query_is_voice: AtomicBool,
@@ -124,6 +140,9 @@ pub struct OverlayWokePayload {
     pub is_file_dialog: bool,
     pub accessibility_granted: bool,
     pub direct_handoff_enabled: bool,
+    pub screen_context_label: Option<String>,
+    pub screen_context_entities: Vec<String>,
+    pub screen_context_suppressed: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -297,24 +316,58 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
         Some(ctx) => (ctx.app_name.clone(), ctx.is_file_dialog),
         None => (None, false),
     };
-    let (accessibility_granted, direct_handoff_enabled, onboarding_live) = app
+    let (
+        accessibility_granted,
+        direct_handoff_enabled,
+        onboarding_live,
+        screen_ctx_on,
+        screen_blocked_apps,
+    ) = app
         .try_state::<DesktopState>()
         .map(|st| {
             if let Ok(mut g) = st.target_context.lock() {
                 *g = captured_target.clone();
             }
-            let direct = st
+            let (direct, sc_on, sc_blocked) = st
                 .settings
                 .lock()
-                .map(|s| s.direct_handoff_enabled)
-                .unwrap_or(false);
+                .map(|s| {
+                    (
+                        s.direct_handoff_enabled,
+                        s.screen_context_enabled,
+                        s.screen_context_blocked_apps.clone(),
+                    )
+                })
+                .unwrap_or((false, true, Vec::new()));
             (
                 handoff::has_accessibility_permission(),
                 direct,
                 st.onboarding_live_test.load(Ordering::Relaxed),
+                sc_on,
+                sc_blocked,
             )
         })
-        .unwrap_or((handoff::has_accessibility_permission(), false, false));
+        .unwrap_or((handoff::has_accessibility_permission(), false, false, true, Vec::new()));
+
+    let captured_screen =
+        screen_context::capture_screen_context(captured_target.as_ref(), screen_ctx_on, &screen_blocked_apps);
+    let (screen_context_label, screen_context_entities, screen_context_suppressed) =
+        match captured_screen.as_ref() {
+            Some(sc) => (
+                sc.summary_label.clone(),
+                sc.entities.clone(),
+                sc.suppressed_reason.clone(),
+            ),
+            None => (None, Vec::new(), None),
+        };
+    if let Some(st) = app.try_state::<DesktopState>() {
+        if let Ok(mut guard) = st.hands_free_listener.lock() {
+            *guard = None;
+        }
+        if let Ok(mut g) = st.screen_context.lock() {
+            *g = captured_screen;
+        }
+    }
 
     center_on_active_monitor(app, &window);
     let context_label = context_app_profile_label(target_app.as_deref()).map(ToString::to_string);
@@ -328,6 +381,9 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
             is_file_dialog,
             accessibility_granted,
             direct_handoff_enabled,
+            screen_context_label,
+            screen_context_entities,
+            screen_context_suppressed,
         },
     );
     if onboarding_live {
@@ -443,7 +499,7 @@ fn restore_accessory_if_idle(app: &AppHandle) {
 fn resolve_file_path(state: &DesktopState, file_id: &str) -> Option<PathBuf> {
     if let Some(raw_staged) = file_id.strip_prefix("staged:") {
         let candidate = PathBuf::from(raw_staged);
-        let cache_root = PathBuf::from(filo_core::TEMP_CACHE_DIR);
+        let cache_root = filo_core::default_cache_dir();
         if let (Ok(canon_root), Ok(canon_cand)) =
             (cache_root.canonicalize(), candidate.canonicalize())
         {
@@ -553,6 +609,11 @@ fn build_search_options(state: &DesktopState) -> SearchOptions {
         .lock()
         .ok()
         .and_then(|g| g.as_ref().and_then(|ctx| ctx.app_name.clone()));
+    let screen_context = state
+        .screen_context
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
     let (guardrail, blocked) = state
         .settings
         .lock()
@@ -567,6 +628,7 @@ fn build_search_options(state: &DesktopState) -> SearchOptions {
         target_app,
         sensitive_guardrail: guardrail,
         custom_blocked_terms: blocked,
+        screen_context,
     }
 }
 
@@ -792,6 +854,351 @@ fn search_files(
 }
 
 #[tauri::command]
+fn clear_active_screen_context(state: State<'_, DesktopState>) {
+    if let Ok(mut g) = state.screen_context.lock() {
+        *g = None;
+    }
+}
+
+#[tauri::command]
+fn block_screen_context_app(state: State<'_, DesktopState>, app_name: String) -> AppSettings {
+    if let Ok(mut g) = state.screen_context.lock() {
+        *g = None;
+    }
+    let clean = app_name.trim().to_string();
+    if let Ok(mut settings) = state.settings.lock() {
+        if !clean.is_empty()
+            && !settings
+                .screen_context_blocked_apps
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&clean))
+        {
+            settings.screen_context_blocked_apps.push(clean);
+            let _ = settings.save();
+        }
+        return settings.clone();
+    }
+    AppSettings::default()
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParsedWakeTranscript {
+    pub matched_wake: bool,
+    pub remaining: String,
+}
+
+#[tauri::command]
+fn parse_overlay_voice_command_ipc(
+    utterance: String,
+    has_results: bool,
+) -> Option<VoiceOverlayCommand> {
+    parse_overlay_voice_command(&utterance, has_results)
+}
+
+#[tauri::command]
+fn strip_wake_prefix_ipc(transcript: String) -> ParsedWakeTranscript {
+    let (matched_wake, remaining) = strip_wake_prefix(&transcript);
+    ParsedWakeTranscript {
+        matched_wake,
+        remaining,
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandsFreeStatusPayload {
+    pub enabled: bool,
+    pub active: bool,
+    pub pause_reason: Option<String>,
+    pub calibrated: bool,
+    pub sample_count: usize,
+    pub wake_phrase: String,
+}
+
+fn wake_voiceprint_path() -> PathBuf {
+    AppSettings::app_support_dir().join("wake_voiceprint.json")
+}
+
+fn build_hands_free_status(state: &DesktopState) -> HandsFreeStatusPayload {
+    let (enabled, wake_phrase) = state
+        .settings
+        .lock()
+        .map(|s| (s.hands_free_enabled, s.hands_free_wake_phrase.clone()))
+        .unwrap_or((false, "Hey Fi/o".to_string()));
+    let active = state
+        .hands_free_listener
+        .lock()
+        .map(|g| g.is_some())
+        .unwrap_or(false);
+    let pause_reason = state
+        .hands_free_pause_reason
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    let profile = WakeVoiceprintProfile::load(&wake_voiceprint_path());
+    let sample_count = profile.sample_count();
+    HandsFreeStatusPayload {
+        enabled,
+        active,
+        pause_reason,
+        calibrated: sample_count >= 3,
+        sample_count,
+        wake_phrase,
+    }
+}
+
+fn sync_hands_free_state(app: &AppHandle) {
+    let Some(state) = app.try_state::<DesktopState>() else {
+        return;
+    };
+    let (
+        enabled,
+        voice_enabled,
+        needs_setup,
+        pref_mic,
+        noise_mode,
+        pause_calls,
+        battery_saver,
+        chime_on,
+    ) = state
+        .settings
+        .lock()
+        .map(|s| {
+            (
+                s.hands_free_enabled,
+                s.voice_enabled,
+                s.needs_onboarding(),
+                s.preferred_mic.clone(),
+                s.noise_cancellation_mode.clone(),
+                s.hands_free_pause_in_calls,
+                s.hands_free_battery_saver,
+                s.hands_free_chime_enabled,
+            )
+        })
+        .unwrap_or((false, true, true, "auto".to_string(), "auto".to_string(), true, true, true));
+
+    let overlay_visible = app
+        .get_webview_window("overlay")
+        .is_some_and(|w| macos_native::is_overlay_visible(app, &w));
+    let voice_busy = state
+        .voice_session
+        .lock()
+        .map(|g| g.is_some())
+        .unwrap_or(false)
+        || state
+            .calibration_capture
+            .lock()
+            .map(|g| g.is_some())
+            .unwrap_or(false);
+
+    if !enabled || !voice_enabled || needs_setup || overlay_visible || voice_busy || !state.asr.is_available() {
+        if let Ok(mut guard) = state.hands_free_listener.lock() {
+            *guard = None;
+        }
+        let reason = if !enabled {
+            None
+        } else if !state.asr.is_available() {
+            Some("Download voice pack first".to_string())
+        } else {
+            None
+        };
+        let changed = state
+            .hands_free_pause_reason
+            .lock()
+            .map(|mut pr| {
+                let c = *pr != reason;
+                *pr = reason;
+                c
+            })
+            .unwrap_or(false);
+        if changed {
+            let _ = app.emit("hands-free:status", build_hands_free_status(&state));
+        }
+        return;
+    }
+
+    let pref_opt = if pref_mic == "auto" {
+        None
+    } else {
+        Some(pref_mic.as_str())
+    };
+    let has_non_bt = has_non_bluetooth_input_device(pref_opt);
+    let pause_check = voice_guard::should_pause_hands_free(pause_calls, battery_saver, has_non_bt);
+    if pause_check != voice_guard::HandsFreePauseReason::Active {
+        if let Ok(mut guard) = state.hands_free_listener.lock() {
+            *guard = None;
+        }
+        let notice = pause_check.as_notice();
+        let changed = state
+            .hands_free_pause_reason
+            .lock()
+            .map(|mut pr| {
+                let c = *pr != notice;
+                *pr = notice;
+                c
+            })
+            .unwrap_or(false);
+        if changed {
+            let _ = app.emit("hands-free:status", build_hands_free_status(&state));
+        }
+        return;
+    }
+
+    let already_listening = state
+        .hands_free_listener
+        .lock()
+        .map(|g| g.is_some())
+        .unwrap_or(false);
+    if already_listening {
+        if let Ok(mut pr) = state.hands_free_pause_reason.lock() {
+            if pr.is_some() {
+                *pr = None;
+                let _ = app.emit("hands-free:status", build_hands_free_status(&state));
+            }
+        }
+        return;
+    }
+
+    let profile = WakeVoiceprintProfile::load(&wake_voiceprint_path());
+    let hints = state
+        .read_db
+        .lock()
+        .map(|db| filo_core::search::top_voice_context_hints(db.conn(), 60))
+        .unwrap_or_default();
+    let wake_app = app.clone();
+    match HandsFreeListener::start(
+        pref_opt.map(ToString::to_string),
+        profile,
+        Arc::clone(&state.asr),
+        noise_mode,
+        hints,
+        move |outcome| {
+            let app_ref = wake_app.clone();
+            if let Some(st) = app_ref.try_state::<DesktopState>() {
+                if let Ok(mut hf) = st.hands_free_listener.lock() {
+                    if let Some(ref l) = *hf {
+                        l.suppress_echo_for(350);
+                    }
+                    *hf = None;
+                }
+            }
+            voice_guard::play_soft_earcon("wake", chime_on);
+            match outcome {
+                WakeVerificationOutcome::WakeAndListen => {
+                    let _ = app_ref.run_on_main_thread({
+                        let wake_inner = app_ref.clone();
+                        move || {
+                            wake_overlay(&wake_inner, "voice", false);
+                        }
+                    });
+                }
+                WakeVerificationOutcome::OneBreathQuery(q) => {
+                    let _ = app_ref.run_on_main_thread({
+                        let wake_inner = app_ref.clone();
+                        move || {
+                            wake_overlay(&wake_inner, "hands_free", false);
+                            let _ = wake_inner.emit("voice:final", VoiceFinalPayload { transcript: q });
+                        }
+                    });
+                }
+                WakeVerificationOutcome::Rejected => {}
+            }
+        },
+    ) {
+        Ok(listener) => {
+            if let Ok(mut guard) = state.hands_free_listener.lock() {
+                *guard = Some(listener);
+            }
+            if let Ok(mut pr) = state.hands_free_pause_reason.lock() {
+                *pr = None;
+            }
+            let _ = app.emit("hands-free:status", build_hands_free_status(&state));
+        }
+        Err(err) => {
+            let msg = if err.to_string().contains("bluetooth_only_mic") {
+                "Paused — switch from Bluetooth mic to stay crisp".to_string()
+            } else {
+                format!("Mic unavailable: {err}")
+            };
+            if let Ok(mut pr) = state.hands_free_pause_reason.lock() {
+                *pr = Some(msg);
+            }
+            let _ = app.emit("hands-free:status", build_hands_free_status(&state));
+        }
+    }
+}
+
+#[tauri::command]
+fn get_hands_free_status(state: State<'_, DesktopState>) -> HandsFreeStatusPayload {
+    build_hands_free_status(&state)
+}
+
+#[tauri::command]
+fn capture_wake_calibration_sample(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<(), String> {
+    if let Ok(mut hf) = state.hands_free_listener.lock() {
+        *hf = None;
+    }
+    let mut cal_guard = state
+        .calibration_capture
+        .lock()
+        .map_err(|_| "calibration mutex poisoned".to_string())?;
+    if cal_guard.is_some() {
+        return Err("Recording already in progress — say 'Hey Fi/o'".to_string());
+    }
+    let pref_mic = state
+        .settings
+        .lock()
+        .map(|s| s.preferred_mic.clone())
+        .unwrap_or_else(|_| "auto".to_string());
+    let emit_app = app.clone();
+    let session = FallbackCaptureSession::start_for_device(
+        Some(&pref_mic),
+        true,
+        |_lvl| {},
+        move |audio_16k| {
+            if let Some(st) = emit_app.try_state::<DesktopState>() {
+                if let Ok(mut cg) = st.calibration_capture.lock() {
+                    *cg = None;
+                }
+                let path = wake_voiceprint_path();
+                let mut profile = WakeVoiceprintProfile::load(&path);
+                match enroll_wake_sample(&mut profile, &audio_16k) {
+                    Ok(_) => {
+                        let _ = profile.save(&path);
+                        let status = build_hands_free_status(&st);
+                        let _ = emit_app.emit("wake-calibration:updated", status);
+                    }
+                    Err(e) => {
+                        let _ = emit_app.emit("wake-calibration:error", e.to_string());
+                    }
+                }
+            }
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    *cal_guard = Some(session);
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_wake_calibration(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> HandsFreeStatusPayload {
+    if let Ok(mut cg) = state.calibration_capture.lock() {
+        *cg = None;
+    }
+    let _ = std::fs::remove_file(wake_voiceprint_path());
+    let status = build_hands_free_status(&state);
+    let _ = app.emit("hands-free:status", status.clone());
+    status
+}
+
+#[tauri::command]
 fn parse_search_command(query: String) -> ParsedCommandIntent {
     parse_command_intent(&query)
 }
@@ -843,6 +1250,9 @@ fn start_voice_capture(
     state: State<'_, DesktopState>,
     auto_stop: Option<bool>,
 ) -> Result<(), String> {
+    if let Ok(mut hf) = state.hands_free_listener.lock() {
+        *hf = None;
+    }
     let mut guard = state
         .voice_session
         .lock()
@@ -887,7 +1297,12 @@ fn start_voice_capture(
         if perms.microphone_status == "denied" || perms.microphone_status == "restricted" {
             return Err("Microphone access is off — allow Fi/o in System Settings".to_string());
         }
+        #[cfg(target_os = "macos")]
         return Err("Allow microphone access in the macOS prompt, then click Retry".to_string());
+        #[cfg(target_os = "windows")]
+        return Err("Allow microphone access in Windows Privacy Settings, then click Retry".to_string());
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        return Err("Allow microphone access in system settings, then click Retry".to_string());
     }
 
     let make_level_emitter = || {
@@ -975,10 +1390,22 @@ fn start_voice_capture(
 
     let auto_app = app.clone();
     let asr = Arc::clone(&state.asr);
+    let screen_entities: Vec<String> = state
+        .screen_context
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|sc| sc.entities.clone()))
+        .unwrap_or_default();
     let voice_hints: Vec<String> = state
         .read_db
         .lock()
-        .map(|db| filo_core::search::top_voice_context_hints(db.conn(), 80))
+        .map(|db| {
+            filo_core::search::top_voice_context_hints_with_screen(
+                db.conn(),
+                &screen_entities,
+                80,
+            )
+        })
         .unwrap_or_default();
     let auto_hints = voice_hints.clone();
     let auto_noise_mode = noise_mode.clone();
@@ -1045,10 +1472,22 @@ fn finish_active_voice(app: &AppHandle) {
             let audio = fallback.stop();
             let _ = app.emit("voice:processing", ());
             let asr = Arc::clone(&state.asr);
+            let screen_entities: Vec<String> = state
+                .screen_context
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|sc| sc.entities.clone()))
+                .unwrap_or_default();
             let voice_hints: Vec<String> = state
                 .read_db
                 .lock()
-                .map(|db| filo_core::search::top_voice_context_hints(db.conn(), 80))
+                .map(|db| {
+                    filo_core::search::top_voice_context_hints_with_screen(
+                        db.conn(),
+                        &screen_entities,
+                        80,
+                    )
+                })
                 .unwrap_or_default();
             let noise_mode = state
                 .settings
@@ -1103,12 +1542,28 @@ pub(crate) fn is_voice_active(app: &AppHandle) -> bool {
 }
 
 pub(crate) fn abort_active_voice(app: &AppHandle) {
+    let mut should_resync_hf = false;
     if let Some(state) = app.try_state::<DesktopState>() {
         if let Ok(mut guard) = state.voice_session.lock() {
             drop(guard.take());
         }
+        if let Ok(mut sc) = state.screen_context.lock() {
+            *sc = None;
+        }
+        should_resync_hf = state
+            .settings
+            .lock()
+            .map(|s| s.hands_free_enabled)
+            .unwrap_or(false);
     }
     let _ = app.emit("overlay:hidden", ());
+    if should_resync_hf {
+        let resume_app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            sync_hands_free_state(&resume_app);
+        });
+    }
 }
 
 #[tauri::command]
@@ -1359,6 +1814,7 @@ fn handoff_files(
     state: State<'_, DesktopState>,
     file_ids: Vec<String>,
     mode: Option<String>,
+    verify_target: Option<bool>,
 ) -> Result<HandoffOutcome, String> {
     let mut paths = Vec::with_capacity(file_ids.len());
     for file_id in &file_ids {
@@ -1382,6 +1838,11 @@ fn handoff_files(
         .lock()
         .map(|s| s.direct_handoff_enabled)
         .unwrap_or(false);
+    let chime_on = state
+        .settings
+        .lock()
+        .map(|s| s.hands_free_chime_enabled)
+        .unwrap_or(true);
     let is_dialog = target.as_ref().is_some_and(|t| t.is_file_dialog);
     let requested_mode = mode.unwrap_or_else(|| {
         if is_dialog {
@@ -1404,6 +1865,22 @@ fn handoff_files(
     });
 
     let has_ax = handoff::has_accessibility_permission();
+    let target_switched = if verify_target.unwrap_or(false) && requested_mode != "copy" {
+        handoff::verify_target_unchanged(target.as_ref()).err()
+    } else {
+        None
+    };
+    if let Some(ref switched_app) = target_switched {
+        record_drop_metric_with_action(&state, "copy", paths.len());
+        return Ok(HandoffOutcome {
+            action: format!("target_changed:{switched_app}"),
+            count: paths.len(),
+            target_app: Some(switched_app.clone()),
+            is_file_dialog: false,
+            staged_dir,
+            needs_accessibility: false,
+        });
+    }
     let will_inject = requested_mode != "copy" && allow_direct && has_ax;
     let predicted_action = if !will_inject {
         "copied"
@@ -1470,6 +1947,9 @@ fn handoff_files(
     }
 
     let target_app_name = target.as_ref().and_then(|t| t.app_name.clone());
+    if will_inject {
+        voice_guard::play_soft_earcon("paste", chime_on);
+    }
     let bg_paths = paths.clone();
     let bg_target = target.clone();
     let bg_mode = requested_mode.clone();
@@ -1841,6 +2321,35 @@ fn update_settings(
 
     if prev.voice_enabled != next.voice_enabled && !next.voice_enabled {
         state.asr.unload();
+    }
+
+    if prev.hands_free_enabled != next.hands_free_enabled
+        || prev.hands_free_pause_in_calls != next.hands_free_pause_in_calls
+        || prev.hands_free_battery_saver != next.hands_free_battery_saver
+        || prev.preferred_mic != next.preferred_mic
+        || prev.voice_enabled != next.voice_enabled
+    {
+        if let Ok(item_guard) = state.hands_free_menu_item.lock() {
+            if let Some(ref item) = *item_guard {
+                let _ = item.set_checked(next.hands_free_enabled);
+            }
+        }
+        let sync_app = app.clone();
+        let next_hf = next.hands_free_enabled;
+        std::thread::spawn(move || {
+            if next_hf {
+                sync_hands_free_state(&sync_app);
+            } else if let Some(st) = sync_app.try_state::<DesktopState>() {
+                if let Ok(mut hf) = st.hands_free_listener.lock() {
+                    *hf = None;
+                }
+                if let Ok(mut pr) = st.hands_free_pause_reason.lock() {
+                    *pr = None;
+                }
+                let status = build_hands_free_status(&st);
+                let _ = sync_app.emit("hands-free:status", status);
+            }
+        });
     }
 
     if prev.single_key_trigger != next.single_key_trigger {
@@ -3521,6 +4030,14 @@ fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
         .collect();
     let shortcut_submenu = Submenu::with_items(app, "Global Hotkey", true, &shortcut_refs)?;
 
+    let hands_free_toggle = CheckMenuItem::with_id(
+        app,
+        "toggle_hands_free",
+        "Hands-Free Mode (Hey Fi/o)",
+        true,
+        settings.hands_free_enabled,
+        None::<&str>,
+    )?;
     let mcp_toggle = CheckMenuItem::with_id(
         app,
         "toggle_mcp",
@@ -3545,6 +4062,7 @@ fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
             &reindex_item,
             &sep1,
             &shortcut_submenu,
+            &hands_free_toggle,
             &mcp_toggle,
             &feedback_item,
             &sep2,
@@ -3559,23 +4077,51 @@ fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
         if let Ok(mut guard) = state.shortcut_items.lock() {
             *guard = shortcut_menu_items;
         }
+        if let Ok(mut guard) = state.hands_free_menu_item.lock() {
+            *guard = Some(hands_free_toggle);
+        }
         if let Ok(mut guard) = state.mcp_menu_item.lock() {
             *guard = Some(mcp_toggle);
         }
     }
 
-    let tray_icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
     #[cfg(target_os = "macos")]
-    let builder = TrayIconBuilder::new()
-        .icon_templated(tray_icon)
-        .menu(&menu)
-        .tooltip("Fi/o — Local File Search");
+    let builder = {
+        let tray_icon = Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+        TrayIconBuilder::new()
+            .icon_templated(tray_icon)
+            .menu(&menu)
+            .tooltip("Fi/o — Local File Search")
+    };
 
     #[cfg(not(target_os = "macos"))]
-    let builder = TrayIconBuilder::new()
-        .icon(tray_icon)
-        .menu(&menu)
-        .tooltip("Fi/o — Local File Search");
+    let builder = {
+        let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-windows.png"))?;
+        TrayIconBuilder::new()
+            .icon(tray_icon)
+            .menu(&menu)
+            .show_menu_on_left_click(false)
+            .tooltip("Fi/o — Local File Search")
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    let app = tray.app_handle();
+                    let onboarding_pending = app
+                        .try_state::<DesktopState>()
+                        .and_then(|st| st.settings.lock().ok().map(|s| s.needs_onboarding()))
+                        .unwrap_or(false);
+                    if onboarding_pending {
+                        open_window_by_label(app, "onboarding");
+                    } else {
+                        toggle_overlay(app);
+                    }
+                }
+            })
+    };
 
     builder
         .on_menu_event(|app, event| {
@@ -3595,6 +4141,22 @@ fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
                 }
             } else if let Some(hotkey) = id.strip_prefix("hotkey:") {
                 apply_hotkey_change(app, hotkey);
+            } else if id == "toggle_hands_free" {
+                if let Some(state) = app.try_state::<DesktopState>() {
+                    let next_hf = {
+                        let mut settings = state.settings.lock().expect("settings lock");
+                        settings.hands_free_enabled = !settings.hands_free_enabled;
+                        let _ = settings.save();
+                        settings.hands_free_enabled
+                    };
+                    if let Ok(item_guard) = state.hands_free_menu_item.lock() {
+                        if let Some(ref item) = *item_guard {
+                            let _ = item.set_checked(next_hf);
+                        }
+                    }
+                    let sync_app = app.clone();
+                    std::thread::spawn(move || sync_hands_free_state(&sync_app));
+                }
             } else if id == "toggle_mcp" {
                 if let Some(state) = app.try_state::<DesktopState>() {
                     let (next_enabled, port) = {
@@ -3614,16 +4176,91 @@ fn setup_tray(app: &AppHandle, settings: &AppSettings) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+mod win_single_instance {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tauri::{AppHandle, Manager};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
+        INFINITE,
+    };
+
+    static MUTEX_HANDLE: AtomicUsize = AtomicUsize::new(0);
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Acquire the named Windows instance mutex. If Fi/o is already running in the tray,
+    /// signal its wake event so the existing instance opens cleanly, and return `true` to exit.
+    pub fn try_acquire_or_wake_existing() -> bool {
+        let mutex_name = to_wide("Local\\ComFiloAppSingleInstance");
+        let wake_name = to_wide("Local\\ComFiloAppWakeEvent");
+        unsafe {
+            let handle = CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr());
+            if handle.is_null() {
+                return false;
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                let _ = CloseHandle(handle);
+                let ev = OpenEventW(EVENT_MODIFY_STATE, 0, wake_name.as_ptr());
+                if !ev.is_null() {
+                    let _ = SetEvent(ev);
+                    let _ = CloseHandle(ev);
+                }
+                return true;
+            }
+            MUTEX_HANDLE.store(handle as usize, Ordering::Relaxed);
+            false
+        }
+    }
+
+    pub fn spawn_wake_listener(app: AppHandle) {
+        let wake_name = to_wide("Local\\ComFiloAppWakeEvent");
+        let ev = unsafe { CreateEventW(std::ptr::null(), 0, 0, wake_name.as_ptr()) };
+        if ev.is_null() {
+            return;
+        }
+        let ev_raw = ev as usize;
+        let _ = std::thread::Builder::new()
+            .name("filo-win-single-instance".to_string())
+            .spawn(move || loop {
+                let wait = unsafe { WaitForSingleObject(ev_raw as HANDLE, INFINITE) };
+                if wait != 0 {
+                    break;
+                }
+                let wake_app = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let onboarding_pending = wake_app
+                        .try_state::<DesktopState>()
+                        .and_then(|st| st.settings.lock().ok().map(|s| s.needs_onboarding()))
+                        .unwrap_or(false);
+                    if onboarding_pending {
+                        crate::open_window_by_label(&wake_app, "onboarding");
+                    } else {
+                        crate::wake_overlay(&wake_app, "search", false);
+                    }
+                });
+            });
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    if win_single_instance::try_acquire_or_wake_existing() {
+        return;
+    }
+
     let initial_settings = AppSettings::load();
     let (initial_search_accel, initial_search_sc) = parse_hotkey_shortcut(&initial_settings.hotkey)
         .unwrap_or_else(|_| {
-            parse_hotkey_shortcut("Option+Space").expect("default search shortcut")
+            parse_hotkey_shortcut(&default_search_hotkey()).expect("default search shortcut")
         });
     let (initial_voice_accel, initial_voice_sc) =
         parse_hotkey_shortcut(&initial_settings.voice_hotkey).unwrap_or_else(|_| {
-            parse_hotkey_shortcut("Option+Shift+Space").expect("default voice shortcut")
+            parse_hotkey_shortcut(&default_voice_hotkey()).expect("default voice shortcut")
         });
     let drag_icon_path = ensure_drag_icon_path();
     let app_dir = AppSettings::app_support_dir();
@@ -3861,8 +4498,7 @@ pub fn run() {
                             {
                                 continue;
                             }
-                            let clip_dir =
-                                PathBuf::from(filo_core::TEMP_CACHE_DIR).join("clipboard");
+                            let clip_dir = filo_core::default_cache_dir().join("clipboard");
                             let _ = std::fs::create_dir_all(&clip_dir);
                             let now_secs = filo_core::entitlements::now_unix_secs();
                             let filename = format!("screenshot-{now_secs}.png");
@@ -4050,6 +4686,10 @@ pub fn run() {
                 embedder,
                 asr,
                 voice_session: Mutex::new(None),
+                hands_free_listener: Mutex::new(None),
+                hands_free_menu_item: Mutex::new(None),
+                hands_free_pause_reason: Mutex::new(None),
+                calibration_capture: Mutex::new(None),
                 mcp_listener: Mutex::new(initial_mcp),
                 mcp_menu_item: Mutex::new(None),
                 indexer,
@@ -4063,6 +4703,7 @@ pub fn run() {
                 last_wake_us: AtomicU64::new(0),
                 wake_started: Mutex::new(None),
                 target_context: Mutex::new(None),
+                screen_context: Mutex::new(None),
                 reflex_stats: Mutex::new(load_reflex_stats(initial_settings.telemetry_opt_in)),
                 active_query: Mutex::new(String::new()),
                 active_query_is_voice: AtomicBool::new(false),
@@ -4164,6 +4805,28 @@ pub fn run() {
                 })?;
 
             setup_tray(app.handle(), &initial_settings)?;
+            let hf_watch_app = app.handle().clone();
+            std::thread::Builder::new()
+                .name("filo-handsfree-watch".to_string())
+                .spawn(move || loop {
+                    let enabled = hf_watch_app
+                        .try_state::<DesktopState>()
+                        .and_then(|st| st.settings.lock().ok().map(|s| s.hands_free_enabled))
+                        .unwrap_or(false);
+                    if enabled {
+                        sync_hands_free_state(&hf_watch_app);
+                        std::thread::sleep(Duration::from_millis(1500));
+                    } else {
+                        if let Some(st) = hf_watch_app.try_state::<DesktopState>() {
+                            if let Ok(mut hf) = st.hands_free_listener.lock() {
+                                *hf = None;
+                            }
+                        }
+                        std::thread::sleep(Duration::from_secs(5));
+                    }
+                })?;
+            #[cfg(target_os = "windows")]
+            win_single_instance::spawn_wake_listener(app.handle().clone());
 
             if show_onboarding {
                 open_window_by_label(app.handle(), "onboarding");
@@ -4172,6 +4835,9 @@ pub fn run() {
         })
         .on_window_event(|window, event| match (window.label(), event) {
             ("overlay", WindowEvent::Focused(false)) => {
+                if macos_native::overlay_recently_shown() {
+                    return;
+                }
                 let is_dragging = window
                     .app_handle()
                     .try_state::<DesktopState>()
@@ -4256,6 +4922,13 @@ pub fn run() {
             execute_action_hint_on_file,
             batch_transform_and_stage,
             parse_search_command,
+            parse_overlay_voice_command_ipc,
+            strip_wake_prefix_ipc,
+            clear_active_screen_context,
+            block_screen_context_app,
+            get_hands_free_status,
+            capture_wake_calibration_sample,
+            clear_wake_calibration,
             check_guardrail_hidden_count,
             set_file_alias,
             rename_file_alias,

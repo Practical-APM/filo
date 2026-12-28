@@ -27,8 +27,8 @@ const PLATFORM_META: Record<
     hotkey: '⌥ Space',
     pasteHotkey: '⌘ ↵',
     downloadLabel: 'Download for macOS (.dmg)',
-    downloadHref: '/downloads/Filo_0.4.0_aarch64.dmg',
-    downloadName: 'Filo_0.4.0_aarch64.dmg',
+    downloadHref: '/downloads/Filo_0.4.3_aarch64.dmg',
+    downloadName: 'Filo_0.4.3_aarch64.dmg',
     note: 'Built for Apple Silicon Macs · Reads documents & screenshots privately · Fast drag & paste anywhere',
   },
   windows: {
@@ -37,9 +37,9 @@ const PLATFORM_META: Record<
     pasteHotkey: 'Ctrl + ↵',
     downloadLabel: 'Download for Windows (.exe)',
     downloadHref:
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_x64-setup.exe',
-    downloadName: 'Filo_0.4.0_x64-setup.exe',
-    note: 'Windows 10 & 11 (x64) · Direct .exe installer · WinRT offline OCR & Ctrl+Enter paste',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_x64-setup.exe',
+    downloadName: 'Filo_0.4.3_x64-setup.exe',
+    note: 'Windows 10 & 11 (64-bit) · Simple .exe setup · Offline scan reading, screen context & Ctrl+Enter paste',
   },
   linux: {
     label: 'Linux',
@@ -47,8 +47,8 @@ const PLATFORM_META: Record<
     pasteHotkey: 'Ctrl + ↵',
     downloadLabel: 'Download for Linux (.AppImage)',
     downloadHref:
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_amd64.AppImage',
-    downloadName: 'Filo_0.4.0_amd64.AppImage',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_amd64.AppImage',
+    downloadName: 'Filo_0.4.3_amd64.AppImage',
     note: 'Ubuntu, Debian, Fedora & Arch · Prebuilt .AppImage & .deb · Wayland & X11 ready',
   },
   extension: {
@@ -220,14 +220,14 @@ export default function HelpPage({
               </h3>
               <p className="text-[14px] leading-[1.6] text-[#57534E]">
                 Download and run{' '}
-                <code className="font-mono text-[12.5px]">Filo_0.4.0_x64-setup.exe</code> using the
+                <code className="font-mono text-[12.5px]">Filo_0.4.3_x64-setup.exe</code> using the
                 blue button above. On first launch before Microsoft SmartScreen builds reputation,
                 click <strong>More info → Run anyway</strong> once.
               </p>
               <div className="flex flex-wrap gap-2 pt-1 text-[12.5px]">
                 <a
-                  href="https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_x64_en-US.msi"
-                  download="Filo_0.4.0_x64_en-US.msi"
+                  href="https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_x64_en-US.msi"
+                  download="Filo_0.4.3_x64_en-US.msi"
                   className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#141413] hover:border-[rgba(20,20,19,0.3)]"
                 >
                   Download .msi installer
@@ -281,7 +281,7 @@ export default function HelpPage({
                 1 · Run AppImage or Install .deb Package
               </h3>
               <p className="text-[14px] leading-[1.6] text-[#57534E]">
-                Download <code className="font-mono text-[12.5px]">Filo_0.4.0_amd64.AppImage</code>{' '}
+                Download <code className="font-mono text-[12.5px]">Filo_0.4.3_amd64.AppImage</code>{' '}
                 above or grab the native <code className="font-mono text-[12.5px]">.deb</code>{' '}
                 installer below. For offline OCR and clipboard paste on Ubuntu/Debian, make sure{' '}
                 <code className="font-mono text-[12.5px]">tesseract-ocr</code> and{' '}
@@ -289,13 +289,13 @@ export default function HelpPage({
                 <code className="font-mono text-[12.5px]">xclip</code> are installed.
               </p>
               <pre className="overflow-x-auto rounded-[12px] bg-[#141413] p-4 font-mono text-[12px] leading-[1.6] text-[#FAF8F5]">
-{`chmod +x Filo_0.4.0_amd64.AppImage
-./Filo_0.4.0_amd64.AppImage`}
+{`chmod +x Filo_0.4.3_amd64.AppImage
+./Filo_0.4.3_amd64.AppImage`}
               </pre>
               <div className="flex flex-wrap gap-2 pt-1 text-[12.5px]">
                 <a
-                  href="https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_amd64.deb"
-                  download="Filo_0.4.0_amd64.deb"
+                  href="https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_amd64.deb"
+                  download="Filo_0.4.3_amd64.deb"
                   className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#141413] hover:border-[rgba(20,20,19,0.3)]"
                 >
                   Download .deb package

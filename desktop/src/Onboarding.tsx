@@ -308,7 +308,13 @@ export function Onboarding() {
                       </div>
                       <p className="mt-0.5 text-[12px] text-[#8C877E]">
                         {perms?.fullDiskAccess
-                          ? `${folders?.activeRoots[0] ?? '~/'} · ${indexStatus?.indexedFiles ?? 0} files indexed (skips Library & caches)`
+                          ? `${folders?.activeRoots[0] ?? '~/'} · ${indexStatus?.indexedFiles ?? 0} files indexed (${
+                              pCopy.os === 'macos'
+                                ? 'skips Library & caches'
+                                : pCopy.os === 'windows'
+                                  ? 'skips AppData & system caches'
+                                  : 'skips .cache & system folders'
+                            })`
                           : 'Off by default. Turn on for whole-system indexing, or pick specific folders below.'}
                       </p>
                     </div>
@@ -328,7 +334,11 @@ export function Onboarding() {
 
                 {settings?.foldersAuthorized && !perms?.fullDiskAccess && !perms?.foldersGranted && (
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[#FAF8F5] px-3 py-1.5 text-[11.5px] text-[#57534E]">
-                    <span>Turn on Fi/o under Privacy → Full Disk Access.</span>
+                    <span>
+                      {pCopy.os === 'macos'
+                        ? 'Turn on Fi/o under Privacy → Full Disk Access.'
+                        : 'Allow Fi/o folder access in Privacy Settings.'}
+                    </span>
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
@@ -398,7 +408,9 @@ export function Onboarding() {
                       ) : null}
                     </div>
                     <p className="mt-0.5 text-[12px] text-[#8C877E]">
-                      100% offline speech search — works even when Siri &amp; Dictation are off.
+                      {pCopy.os === 'macos'
+                        ? '100% offline speech search — works even when Siri & Dictation are off.'
+                        : '100% offline speech search — works locally without Windows cloud speech.'}
                     </p>
                   </div>
                 </div>
@@ -499,9 +511,9 @@ export function Onboarding() {
                 <div className="mt-1 font-mono text-[15px] font-medium text-[#141413]">
                   {formatShortcutDisplay(settings?.hotkey ?? pCopy.defaultSearchHotkey)}
                 </div>
-                {pCopy.os === 'macos' && (
+                {(pCopy.os === 'macos' || pCopy.os === 'windows') && (
                   <div className="mt-0.5 text-[11px] text-[#8C877E]">
-                    Or quick-tap Right ⌥ anytime
+                    {pCopy.os === 'macos' ? 'Or quick-tap Right ⌥ anytime' : 'Or quick-tap Right Alt anytime'}
                   </div>
                 )}
               </div>
@@ -510,9 +522,9 @@ export function Onboarding() {
                 <div className="mt-1 font-mono text-[15px] font-medium text-[#1D4ED8]">
                   {formatShortcutDisplay(settings?.voiceHotkey ?? pCopy.defaultVoiceHotkey)}
                 </div>
-                {pCopy.os === 'macos' && (
+                {(pCopy.os === 'macos' || pCopy.os === 'windows') && (
                   <div className="mt-0.5 text-[11px] text-[#8C877E]">
-                    Or hold Right ⌥ while speaking
+                    {pCopy.os === 'macos' ? 'Or hold Right ⌥ while speaking' : 'Or hold Right Alt while speaking'}
                   </div>
                 )}
               </div>
@@ -536,7 +548,7 @@ export function Onboarding() {
                 >
                   {liveWakeDone
                     ? '✓ Real hotkey verified'
-                    : `Try ${pCopy.os === 'macos' ? 'Right ⌥' : pCopy.defaultSearchHotkey} live now`}
+                    : `Try ${pCopy.os === 'macos' ? 'Right ⌥' : pCopy.os === 'windows' ? 'Right Alt' : pCopy.defaultSearchHotkey} live now`}
                 </span>
                 <span className="font-mono text-[11px] text-[#15803D]">
                   {[rep1Done, rep2Done, rep3Done].filter(Boolean).length}/3 complete

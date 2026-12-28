@@ -488,13 +488,13 @@ mod macos_handoff {
 mod windows_handoff {
     use super::*;
     use std::thread;
-    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL,
         VK_RETURN,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowTextW,
+        EnumChildWindows, FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowTextW,
         GetWindowThreadProcessId, SendMessageW, SetForegroundWindow, WM_SETTEXT,
     };
 
@@ -589,6 +589,17 @@ mod windows_handoff {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    unsafe extern "system" fn enum_edit_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let mut cls = [0u16; 32];
+        let len = GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32);
+        if len > 0 && String::from_utf16_lossy(&cls[..len as usize]) == "Edit" {
+            let slot = &mut *(lparam as *mut HWND);
+            *slot = hwnd;
+            return 0;
+        }
+        1
+    }
+
     pub fn dispatch_handoff_keys(
         paths: &[PathBuf],
         target: Option<&TargetAppContext>,
@@ -633,6 +644,17 @@ mod windows_handoff {
                                 to_wide("Edit").as_ptr(),
                                 std::ptr::null(),
                             )
+                        };
+                        let edit = if !edit.is_null() {
+                            edit
+                        } else {
+                            let mut nested: HWND = std::ptr::null_mut();
+                            EnumChildWindows(
+                                dlg,
+                                Some(enum_edit_proc),
+                                &mut nested as *mut HWND as LPARAM,
+                            );
+                            nested
                         };
                         if !edit.is_null() {
                             let joined = if paths.len() == 1 {
@@ -810,6 +832,27 @@ pub fn capture_frontmost_target() -> Option<TargetAppContext> {
 
 pub fn restore_target_focus(ctx: Option<&TargetAppContext>) {
     imp::restore_target_focus(ctx)
+}
+
+/// Verify the user's active target window did not silently switch since wake time
+/// before dispatching automated `Cmd+V` / `Ctrl+V` handoff.
+pub fn verify_target_unchanged(expected: Option<&TargetAppContext>) -> Result<(), String> {
+    let Some(exp) = expected else {
+        return Ok(());
+    };
+    let Some(current) = capture_frontmost_target() else {
+        return Ok(());
+    };
+    let same_pid = current.pid == exp.pid;
+    let same_hwnd =
+        exp.window_handle == 0 || current.window_handle == 0 || current.window_handle == exp.window_handle;
+    if !same_pid || !same_hwnd {
+        let switched = current
+            .app_name
+            .unwrap_or_else(|| "another window".to_string());
+        return Err(switched);
+    }
+    Ok(())
 }
 
 /// Execute Track A focus-restore & optional key injection after overlay dismissal (non-blocking).

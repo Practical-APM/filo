@@ -61,6 +61,13 @@ export interface AppSettings {
   singleKeyTrigger?: 'right_option' | 'left_option' | 'right_command' | 'disabled' | string
   ambientPillEnabled?: boolean
   ideAtPathEnabled?: boolean
+  screenContextEnabled?: boolean
+  screenContextBlockedApps?: string[]
+  handsFreeEnabled?: boolean
+  handsFreeWakePhrase?: string
+  handsFreePauseInCalls?: boolean
+  handsFreeBatterySaver?: boolean
+  handsFreeChimeEnabled?: boolean
 }
 
 export interface TransformActionSpec {
@@ -140,6 +147,29 @@ export interface OverlayWokePayload {
   isFileDialog?: boolean
   accessibilityGranted?: boolean
   directHandoffEnabled?: boolean
+  screenContextLabel?: string | null
+  screenContextEntities?: string[]
+  screenContextSuppressed?: string | null
+}
+
+export type VoiceOverlayCommand =
+  | { type: 'confirmPaste' }
+  | { type: 'copyFile' }
+  | { type: 'copyText' }
+  | { type: 'selectOrdinal'; value: number }
+  | { type: 'selectOrdinalAndPaste'; value: number }
+  | { type: 'revealInFolder' }
+  | { type: 'openPreview' }
+  | { type: 'transformAndCopy'; value: string }
+  | { type: 'cancel' }
+
+export interface HandsFreeStatusPayload {
+  enabled: boolean
+  active: boolean
+  pauseReason?: string | null
+  calibrated: boolean
+  sampleCount: number
+  wakePhrase: string
 }
 
 export interface PillLandedPayload {
@@ -379,10 +409,19 @@ export function platformCopy(os?: DesktopPlatform) {
 }
 
 export function formatShortcutDisplay(raw: string): string {
+  const isMac = detectDesktopPlatform() === 'macos'
+  if (isMac) {
+    return raw
+      .replace(/\bCommand\b/gi, '⌘')
+      .replace(/\bOption\b/gi, '⌥')
+      .replace(/\bControl\b/gi, '⌃')
+      .replace(/\bShift\b/gi, '⇧')
+      .replace(/\+/g, ' ')
+  }
   return raw
-    .replace(/\bCommand\b/gi, '⌘')
-    .replace(/\bOption\b/gi, '⌥')
-    .replace(/\bControl\b/gi, '⌃')
-    .replace(/\bShift\b/gi, '⇧')
-    .replace(/\+/g, ' ')
+    .replace(/\bCommand\b|\bSuper\b/gi, 'Win')
+    .replace(/\bOption\b/gi, 'Alt')
+    .replace(/\bControl\b/gi, 'Ctrl')
+    .replace(/\bShift\b/gi, 'Shift')
+    .replace(/\+/g, ' + ')
 }

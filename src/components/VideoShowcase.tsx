@@ -16,8 +16,8 @@ const WORKFLOW_CASES: WorkflowCaseSpec[] = [
     contextLabel: 'Emails',
     headline: 'Attach any file without leaving your draft.',
     followUp:
-      'Stop digging through Downloads while someone waits on your reply. Just ask for your contract and paste or drag it right into your email.',
-    shortcutNote: 'Press ⌥ Space · Paste with ⌘↵ or drag right in',
+      'Fi/o notices the email thread on your screen, finds the right file whether you type or ask aloud, and drops it in only when you say “paste it” or press ⌘↵.',
+    shortcutNote: 'Option + Space or “Hey Fi/o” · Say “paste it” or press ⌘↵',
   },
   {
     id: 'excel',
@@ -49,7 +49,7 @@ const WORKFLOW_CASES: WorkflowCaseSpec[] = [
     headline: 'Let your AI assistant read only the files you pick.',
     followUp:
       'Point tools like Claude or Cursor to a specific folder—never your whole computer—so they pull the exact spreadsheet row or contract without uploading a thing.',
-    shortcutNote: 'Only the folders you approve · Nothing leaves your Mac',
+    shortcutNote: 'Only the folders you approve · Nothing leaves your computer',
   },
 ]
 

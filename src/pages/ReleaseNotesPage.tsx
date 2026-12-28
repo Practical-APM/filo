@@ -21,6 +21,41 @@ interface ReleaseEntry {
 
 const RELEASES: ReleaseEntry[] = [
   {
+    id: 'v0.4.3',
+    version: 'v0.4.3',
+    kind: 'Major Update',
+    date: 'Hands-Free Voice, Screen Context & Windows Polish',
+    headline: 'Ask "Hey Fi/o" hands-free, pull files that match what is on your screen, and confirm out loud before pasting.',
+    pmStory:
+      'Sometimes both hands are busy—or you are replying to a thread without wanting to hunt for keywords. Version 0.4.3 adds optional offline "Hey Fi/o" hands-free listening trained to your own voice, understands which email or document you have open right now, requires a quick spoken confirmation before pasting, and upgrades the Windows icon and installer.',
+    highlights: [
+      {
+        badge: 'New',
+        title: 'Optional "Hey Fi/o" hands-free mode tuned to your voice',
+        detail:
+          'Turn on Hands-Free Mode in Command Center and record three quick samples of "Hey Fi/o." Filo listens silently using under 2 MB of extra memory, only wakes up for your voice, and waits for one quick spoken follow-up if you adjust your request.',
+      },
+      {
+        badge: 'New',
+        title: 'Understands the email, chat, or document you have open',
+        detail:
+          'When Fi/o wakes up, it glances only at the active window title and subject on your screen—and forgets it the moment you close Fi/o. Saying "send the latest contract" ranks the file matching that person or company straight to #1, and you can dismiss or block any app in one click.',
+      },
+      {
+        badge: 'New',
+        title: 'Say "paste it" to attach safely—plus automatic call & battery protection',
+        detail:
+          'In hands-free mode, nothing gets pasted until you say "paste it" or "second one." If you click into another app mid-sentence, Fi/o stops safely before attaching. It also pauses listening automatically during Zoom/Meet calls, low battery, or password windows, and avoids triggering tinny Bluetooth headset mode.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Upgraded Windows brand icon, modern installer & full feature parity',
+        detail:
+          'Windows now ships with the crisp dark Fi/o emblem, a fast borderless setup flow that opens smoothly like Mac, and full parity with screen context, voice cleanup, file prep shortcuts, and hands-free controls.',
+      },
+    ],
+  },
+  {
     id: 'v0.4.1',
     version: 'v0.4.1',
     kind: 'Major Update',

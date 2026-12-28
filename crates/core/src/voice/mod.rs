@@ -30,6 +30,8 @@ use crate::shared_ort_env;
 use crate::worker::MlWorkerClient;
 use crate::{FiloError, Result};
 
+pub mod wake;
+
 /// Canonical compact (~126 MB) offline neural ASR model identifier.
 pub const ASR_MODEL_ID: &str = PARAKEET_MODEL_DIR;
 

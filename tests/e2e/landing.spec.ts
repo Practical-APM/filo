@@ -20,7 +20,9 @@ test.describe('Fi/o Landing Page', () => {
     await expect(h1).toContainText('Looking for a file?')
     await expect(h1).toContainText('Just ask Filo.')
     await expect(
-      page.getByText('A faster way to search and drop files straight into your workflow.'),
+      page.getByText(
+        'Search your computer by typing, speaking, or just saying “Hey Fi/o”—and drop the right file straight into your work.',
+      ),
     ).toBeVisible()
     await expect(page.getByText(/Right-click Filo in Applications/i)).toHaveCount(0)
 
@@ -28,26 +30,26 @@ test.describe('Fi/o Landing Page', () => {
     const downloadBtn = page.getByTestId('landing-download-btn')
     await expect(downloadBtn).toBeVisible()
     await expect(downloadBtn).toHaveText(/Download/)
-    await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.4.0_aarch64.dmg')
+    await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.4.3_aarch64.dmg')
 
-    const dmgResp = await request.head(`${BASE}/downloads/Filo_0.4.0_aarch64.dmg`)
+    const dmgResp = await request.head(`${BASE}/downloads/Filo_0.4.3_aarch64.dmg`)
     expect(dmgResp.status()).toBe(200)
     const dmgSize = Number(dmgResp.headers()['content-length'] ?? 0)
     expect(dmgSize).toBeGreaterThan(1_000_000)
 
-    // Header platform dropdown: macOS .dmg, Windows .exe (GitHub v0.3.6), Linux .AppImage (GitHub v0.3.6)
+    // Header platform dropdown: macOS .dmg, Windows .exe, Linux .AppImage (GitHub v0.4.3)
     await page.getByTestId('header-download-dropdown').click()
     const macOption = page.getByTestId('platform-option-macos')
-    await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.4.0_aarch64.dmg')
+    await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.4.3_aarch64.dmg')
     const winOption = page.getByTestId('platform-option-windows')
     await expect(winOption).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_x64-setup.exe',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_x64-setup.exe',
     )
     const linuxOption = page.getByTestId('platform-option-linux')
     await expect(linuxOption).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_amd64.AppImage',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_amd64.AppImage',
     )
     const extResp = await request.head(`${BASE}/downloads/Filo_Chrome_Edge_Extension_v0.3.0.zip`)
     expect(extResp.status()).toBe(200)
@@ -101,12 +103,12 @@ test.describe('Fi/o Landing Page', () => {
     await page.getByTestId('help-tab-windows').click()
     await expect(page.getByTestId('help-download-windows')).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_x64-setup.exe',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_x64-setup.exe',
     )
     await page.getByTestId('help-tab-linux').click()
     await expect(page.getByTestId('help-download-linux')).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.0/Filo_0.4.0_amd64.AppImage',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_amd64.AppImage',
     )
     await expect(page.getByTestId('help-tab-extension')).toBeVisible()
     await page.getByTestId('help-tab-macos').click()
@@ -130,10 +132,16 @@ test.describe('Fi/o Landing Page', () => {
     await expect(page.getByTestId('performance-page')).toBeVisible()
     const perfTable = page.getByTestId('performance-metrics-table')
     await expect(perfTable).toBeVisible()
+    await expect(page.getByTestId('perf-version-v0.4.3')).toBeVisible()
+    await expect(perfTable).toContainText('1.84 MB extra')
+    await expect(perfTable).toContainText('0.32 ms')
     await expect(page.getByTestId('perf-version-v0.4.1')).toBeVisible()
+    await page.getByTestId('perf-version-v0.4.1').click()
     await expect(perfTable).toContainText('98.95% words')
     await expect(perfTable).toContainText('0.33 ms')
     await expect(page.getByTestId('perf-compare-section')).toBeVisible()
+    await page.getByTestId('perf-compare-from').selectOption('v0.3.6')
+    await page.getByTestId('perf-compare-to').selectOption('v0.4.1')
     await expect(page.getByTestId('perf-compare-card-voice-acc')).toContainText('+1.06% accuracy')
     await expect(page.getByTestId('perf-compare-card-peak-ram')).toContainText('40.5 MB lighter')
     await page.getByTestId('perf-compare-from').selectOption('v0.4')
@@ -207,6 +215,8 @@ test.describe('Fi/o Landing Page', () => {
     // Navigate to Release Notes page & verify plain-English PM entries + live interactive prototypes
     await page.getByTestId('nav-releases').click()
     await expect(page.getByTestId('releases-page')).toBeVisible()
+    await expect(page.getByTestId('release-card-v0.4.3')).toBeVisible()
+    await expect(page.getByTestId('release-demo-v0.4.3')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.4.1')).toBeVisible()
     await expect(page.getByTestId('release-demo-v0.4.1')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.4.0')).toBeVisible()

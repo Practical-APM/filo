@@ -27,21 +27,21 @@ function resolveVisitorDownload(): {
     if (sig.includes('win')) {
       return {
         href: WIN_DOWNLOAD_PATH,
-        filename: 'Filo_0.4.0_x64-setup.exe',
+        filename: 'Filo_0.4.3_x64-setup.exe',
         caption: 'Windows 10/11 · Single & multi-file drop · Folder access by your choice',
       }
     }
     if (sig.includes('linux') && !sig.includes('android')) {
       return {
         href: LINUX_DOWNLOAD_PATH,
-        filename: 'Filo_0.4.0_amd64.AppImage',
+        filename: 'Filo_0.4.3_amd64.AppImage',
         caption: 'Linux x64 (.AppImage) · Single & multi-file drop · Folder access by your choice',
       }
     }
   }
   return {
     href: DMG_DOWNLOAD_PATH,
-    filename: 'Filo_0.4.0_aarch64.dmg',
+    filename: 'Filo_0.4.3_aarch64.dmg',
     caption: 'Apple Silicon · Single & multi-file drop · Folder access by your choice',
   }
 }
@@ -121,8 +121,8 @@ export function App() {
             <em className="italic text-[#1D4ED8]">Just ask Filo.</em>
           </h1>
 
-          <p className="font-narrative mx-auto mt-4 max-w-[520px] text-[15.5px] leading-[1.6] text-[#57534E] sm:mt-5 sm:text-[17px]">
-            A faster way to search and drop files straight into your workflow.
+          <p className="font-narrative mx-auto mt-4 max-w-[540px] text-[15.5px] leading-[1.6] text-[#57534E] sm:mt-5 sm:text-[17px]">
+            Search your computer by typing, speaking, or just saying “Hey Fi/o”—and drop the right file straight into your work.
           </p>
 
           <div className="mt-7 flex flex-col items-center gap-3 sm:mt-8">

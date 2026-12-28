@@ -10,12 +10,19 @@ use rusqlite::{params, types::Value, Connection};
 use serde::{Deserialize, Serialize};
 use zerocopy::IntoBytes;
 
-pub use intent::{now_unix_secs, parse_query_intent, QueryIntent};
+pub use context::ScreenContextSnapshot;
+pub use intent::{
+    now_unix_secs, parse_overlay_voice_command, parse_query_intent, strip_wake_prefix, QueryIntent,
+    VoiceOverlayCommand,
+};
 
 use crate::db::parse_source_type;
 use crate::embeddings::EmbeddingEngine;
 use crate::guardrails::{filter_sensitive_results, is_sensitive_path};
-use crate::search::context::{alias_match_strength, compute_frecency_boost, context_app_boost};
+use crate::search::context::{
+    alias_match_strength, compute_frecency_boost, context_app_boost, screen_context_boost,
+    screen_context_expansion_terms,
+};
 use crate::Result;
 
 /// Search execution mode matching `docs/CONTRACTS.md`.
@@ -71,6 +78,7 @@ pub struct SearchOptions {
     pub target_app: Option<String>,
     pub sensitive_guardrail: bool,
     pub custom_blocked_terms: Vec<String>,
+    pub screen_context: Option<ScreenContextSnapshot>,
 }
 
 impl Default for SearchOptions {
@@ -79,6 +87,7 @@ impl Default for SearchOptions {
             target_app: None,
             sensitive_guardrail: true,
             custom_blocked_terms: Vec::new(),
+            screen_context: None,
         }
     }
 }
@@ -423,6 +432,38 @@ fn is_known_extension(ext: &str) -> bool {
             | "sh"
             | "db"
     )
+}
+
+/// Extract clean voice dictionary hints (screen context entities first, then user aliases,
+/// learned nicknames, and recent filenames) for offline speech recognition biasing.
+pub fn top_voice_context_hints_with_screen(
+    conn: &Connection,
+    screen_entities: &[String],
+    limit: usize,
+) -> Vec<String> {
+    let cap = limit.clamp(1, 100);
+    let mut out = Vec::with_capacity(cap);
+    let mut seen = std::collections::HashSet::with_capacity(cap);
+
+    for ent in screen_entities {
+        let clean = ent.trim();
+        if clean.len() >= 2 && seen.insert(clean.to_ascii_lowercase()) {
+            out.push(clean.to_string());
+            if out.len() >= cap {
+                return out;
+            }
+        }
+    }
+
+    for hint in top_voice_context_hints(conn, cap) {
+        if seen.insert(hint.to_ascii_lowercase()) {
+            out.push(hint);
+            if out.len() >= cap {
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// Extract clean voice dictionary hints (user aliases, learned nicknames, and recent filenames)
@@ -1285,11 +1326,22 @@ pub fn search_fts_with_options_at(
         return Ok(meta_hits);
     }
 
-    let search_text = if intent.topic_query.is_empty() {
+    let base_search_text = if intent.topic_query.is_empty() {
         normalized
     } else {
         intent.topic_query.as_str()
     };
+    let screen_extra = options
+        .screen_context
+        .as_ref()
+        .map(|ctx| screen_context_expansion_terms(base_search_text, ctx))
+        .unwrap_or_default();
+    let expanded_buf = if screen_extra.is_empty() {
+        None
+    } else {
+        Some(format!("{base_search_text} {}", screen_extra.join(" ")))
+    };
+    let search_text = expanded_buf.as_deref().unwrap_or(base_search_text);
 
     let mut candidates = collect_fts_candidates(conn, search_text, 60)?;
     merge_constraint_candidates(conn, search_text, &intent, &mut candidates);
@@ -1853,11 +1905,22 @@ pub fn search_hybrid_with_options_at(
         return search_fts_with_options_at(conn, trimmed, max_results, now_unix, options);
     }
 
-    let effective_query = if intent.topic_query.is_empty() {
+    let base_effective_query = if intent.topic_query.is_empty() {
         normalized_query
     } else {
         intent.topic_query.as_str()
     };
+    let screen_extra = options
+        .screen_context
+        .as_ref()
+        .map(|ctx| screen_context_expansion_terms(base_effective_query, ctx))
+        .unwrap_or_default();
+    let expanded_buf = if screen_extra.is_empty() {
+        None
+    } else {
+        Some(format!("{base_effective_query} {}", screen_extra.join(" ")))
+    };
+    let effective_query = expanded_buf.as_deref().unwrap_or(base_effective_query);
 
     let mut merged: HashMap<String, RankedCandidate> = if mode == SearchMode::Hybrid {
         collect_fts_candidates(conn, effective_query, 50)?
@@ -2169,11 +2232,13 @@ fn apply_context_and_frecency(
     for res in results.iter_mut() {
         let ctx_boost =
             context_app_boost(options.target_app.as_deref(), &res.extension, &res.filename);
+        let screen_boost =
+            screen_context_boost(options.screen_context.as_ref(), &res.filename, &res.snippet);
         let frecency_boost = usage_map
             .get(&res.file_id)
             .map(|&(cnt, last_ts)| compute_frecency_boost(cnt, last_ts, now_unix))
             .unwrap_or(0.0);
-        res.score += ctx_boost + frecency_boost;
+        res.score += ctx_boost + screen_boost + frecency_boost;
     }
 
     let _ = is_sensitive_path;
@@ -2875,6 +2940,7 @@ mod tests {
             target_app: Some("Slack".to_string()),
             sensitive_guardrail: true,
             custom_blocked_terms: vec![],
+            screen_context: None,
         };
 
         let alias_hits = search_hybrid_with_options_at(

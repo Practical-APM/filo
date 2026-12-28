@@ -404,27 +404,32 @@ export function DemoRecorderStage({
 
     if (scene === 'gmail') {
       setCursorPos({ x: 760, y: 480 })
-      after(500, () => {
-        setHotkeyHud('⌥ Space')
+      after(450, () => {
+        setHotkeyHud('Say "Hey Fi/o" · or ⌥ Space')
         setOverlayOpen(true)
+        setVoiceActive(true)
       })
-      after(1000, () => setHotkeyHud(null))
-      const word = 'vendor'
-      for (let i = 1; i <= word.length; i += 1) {
-        after(1100 + i * 95, () => setQuery(word.slice(0, i)))
+      after(1050, () => setHotkeyHud(null))
+      const spoken = 'send the latest vendor agreement'
+      for (let i = 1; i <= 3; i += 1) {
+        const end = Math.min(spoken.length, Math.round((spoken.length * i) / 3))
+        after(1100 + i * 320, () => setQuery(spoken.slice(0, end)))
       }
-      after(2150, () => setCursorPos({ x: 540, y: 215 }))
-      after(2450, () => {
-        setHotkeyHud('⌘↵ Auto-Paste')
+      after(2150, () => {
+        setVoiceActive(false)
+        setCursorPos({ x: 540, y: 215 })
+      })
+      after(2550, () => {
+        setHotkeyHud('Say "paste it" · or ⌘↵')
         setDropHover(true)
       })
-      after(3150, () => {
+      after(3350, () => {
         setHotkeyHud(null)
         setDropHover(false)
         setOverlayOpen(false)
         setAttachedFile('Signed_Vendor_Agreement_2026.pdf')
       })
-      after(6400, () => setCycle((c) => c + 1))
+      after(6600, () => setCycle((c) => c + 1))
     } else if (scene === 'excel') {
       setCursorPos({ x: 720, y: 460 })
       after(500, () => {
@@ -1238,6 +1243,13 @@ export function DemoRecorderStage({
           data-testid="demo-filo-overlay"
           className="absolute top-[110px] left-1/2 z-40 w-[610px] -translate-x-1/2 overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5]/[0.98] backdrop-blur-2xl shadow-[0_26px_70px_rgba(0,0,0,0.42)] transition-all duration-150"
         >
+          {scene === 'gmail' && (
+            <div className="flex items-center justify-between border-b border-[rgba(20,20,19,0.07)] bg-[#EFF6FF]/65 px-5 py-1.5 text-[11px] text-[#1E40AF]">
+              <span className="font-medium">Reading Emails · Re: Horizon Vendor Renewal</span>
+              <span className="font-mono text-[10px] text-[#57534E]">Screen context · Temporary</span>
+            </div>
+          )}
+
           <div className="flex h-[66px] items-center gap-3.5 px-5">
             <Wordmark size="md" />
             <div className="flex-1 text-[17px] text-[#141413]">

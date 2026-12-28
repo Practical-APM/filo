@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 
 export type ReleaseDemoId =
+  | 'v0.4.3'
   | 'v0.4.1'
   | 'v0.4.0'
   | 'v0.3.6'
@@ -35,6 +36,20 @@ interface ReleaseStepMeta {
 }
 
 const DEMO_STEPS: Record<ReleaseDemoId, ReleaseStepMeta[]> = {
+  'v0.4.3': [
+    {
+      label: '1. Say "Hey Fi/o" & Screen Context',
+      caption: 'Say "Hey Fi/o, send her the latest contract" and Fi/o checks the email or chat you have open—no typing needed.',
+    },
+    {
+      label: '2. Confirm "paste it" safely',
+      caption: 'Say "paste it" or "second one" to attach cleanly—and if you switch apps mid-sentence, Fi/o waits safely first.',
+    },
+    {
+      label: '3. Smart Call Shield & Windows Setup',
+      caption: 'Pauses listening automatically during video calls or low battery, and gives Windows the new Fi/o icon and modern setup.',
+    },
+  ],
   'v0.4.1': [
     {
       label: '1. One-Key Wake & Corner Pill',
@@ -236,6 +251,7 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
 
       {/* Live Visual Stage Canvas */}
       <div className="relative min-h-[248px] bg-gradient-to-br from-[#201F1D] via-[#191816] to-[#121211] p-3.5 sm:min-h-[264px] sm:p-5">
+        {releaseId === 'v0.4.3' && <DemoV043 step={stepIdx} />}
         {releaseId === 'v0.4.1' && <DemoV041 step={stepIdx} />}
         {releaseId === 'v0.4.0' && <DemoV040 step={stepIdx} />}
         {releaseId === 'v0.3.6' && <DemoV036 step={stepIdx} />}
@@ -274,6 +290,73 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
         </div>
         <p className="mt-2 text-[12.5px] leading-[1.5] text-[#D6D1C7]">{activeMeta.caption}</p>
       </div>
+    </div>
+  )
+}
+
+function DemoV043({ step }: { step: number }) {
+  return (
+    <div className="space-y-3">
+      {step === 0 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/8 pb-2">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold">
+              <Mic className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              “Hey Fi/o, send the latest vendor agreement”
+            </span>
+            <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+              Reading Mail · Horizon Vendor Renewal
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between rounded-[10px] border border-black/10 bg-white px-3 py-2">
+            <div>
+              <div className="text-[12.5px] font-semibold">Signed_Vendor_Agreement_2026.pdf</div>
+              <div className="font-mono text-[10.5px] text-[#57534E]">
+                Matched open email topic · 1.4 MB · Hands-free ready
+              </div>
+            </div>
+            <span className="rounded bg-[#EEF5F0] px-2 py-0.5 text-[10px] font-medium text-[#15803D]">
+              #1 Match
+            </span>
+          </div>
+        </div>
+      )}
+
+      {step === 1 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/8 pb-2">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold">
+              <Check className="h-3.5 w-3.5 text-[#15803D]" />
+              Listening for “paste it” or “second one”…
+            </span>
+            <span className="rounded-full bg-[#EEF5F0] px-2.5 py-0.5 text-[10.5px] font-medium text-[#15803D]">
+              Target window verified
+            </span>
+          </div>
+          <div className="mt-2.5 flex items-center justify-between rounded-[10px] border border-black/10 bg-white px-3 py-2 text-[12px]">
+            <span className="font-medium text-[#141413]">Pasted straight into Mail reply</span>
+            <span className="font-mono text-[10.5px] text-[#57534E]">Cancel · Pauses if you switch apps</span>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/8 pb-2">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              Smart Pause &amp; Cross-Platform Parity
+            </span>
+            <span className="rounded-full bg-[#FEF6E8] px-2.5 py-0.5 text-[10.5px] font-medium text-[#B45309]">
+              Paused during Zoom call
+            </span>
+          </div>
+          <div className="mt-2.5 space-y-1.5 rounded-[10px] border border-black/10 bg-white px-3 py-2 text-[11.5px] text-[#57534E]">
+            <div>• Protects Bluetooth headphones, battery under 20%, and locked screens</div>
+            <div>• Windows matches macOS features with the crisp Fi/o icon &amp; modern installer</div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

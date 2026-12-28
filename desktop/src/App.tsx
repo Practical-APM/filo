@@ -13,6 +13,7 @@ import {
   Sparkles,
   Tag,
   Wand2,
+  X,
   Zap,
 } from 'lucide-react'
 import { invokeIpc, listenIpc, startNativeDrag } from './ipcClient'
@@ -30,6 +31,7 @@ import type {
   SearchResult,
   TransformActionSpec,
   TransformOutput,
+  VoiceOverlayCommand,
 } from './types/ipc'
 
 const IDE_APP_HINTS = [
@@ -295,12 +297,18 @@ export function App() {
     isFileDialog: boolean
     accessibilityGranted: boolean
     directHandoffEnabled: boolean
+    screenContextLabel: string | null
+    screenContextEntities: string[]
+    screenContextSuppressed: string | null
   }>({
     targetApp: null,
     contextLabel: null,
     isFileDialog: false,
     accessibilityGranted: false,
     directHandoffEnabled: false,
+    screenContextLabel: null,
+    screenContextEntities: [],
+    screenContextSuppressed: null,
   })
   const [handoffNotice, setHandoffNotice] = useState<string | null>(null)
   const [confirmBeforeInsert, setConfirmBeforeInsert] = useState(false)
@@ -339,6 +347,11 @@ export function App() {
   const dragDispatchedRef = useRef(false)
   const lastQueryWasVoiceRef = useRef(false)
   const altDigitSuppressRef = useRef(false)
+  const stagedFilesRef = useRef<SearchResult[]>([])
+  const verbalActionRef = useRef<(transcript: string) => Promise<void>>(async () => {})
+  const handsFreeEnabledRef = useRef(false)
+  const conversationalTurnArmedRef = useRef(false)
+  const userTypedRef = useRef(false)
 
   const shelfItems = useMemo<SearchResult[]>(() => {
     const merged: SearchResult[] = []
@@ -400,6 +413,10 @@ export function App() {
   useEffect(() => {
     inspectedFileIdRef.current = inspectedFileId
   }, [inspectedFileId])
+
+  useEffect(() => {
+    stagedFilesRef.current = stagedFiles
+  }, [stagedFiles])
 
   const refreshShelfData = useCallback(() => {
     void invokeIpc<SearchResult[]>('get_just_landed_files', { limit: 3 })
@@ -610,18 +627,35 @@ export function App() {
         isFileDialog: Boolean(event.payload?.isFileDialog),
         accessibilityGranted: Boolean(event.payload?.accessibilityGranted),
         directHandoffEnabled: Boolean(event.payload?.directHandoffEnabled),
+        screenContextLabel: event.payload?.screenContextLabel ?? null,
+        screenContextEntities: event.payload?.screenContextEntities ?? [],
+        screenContextSuppressed: event.payload?.screenContextSuppressed ?? null,
       })
       void invokeIpc<AppSettings>('get_settings')
         .then((s) => {
           setConfirmBeforeInsert(Boolean(s?.confirmBeforeInsert))
           setIdeAtPathEnabled(s?.ideAtPathEnabled !== false)
+          handsFreeEnabledRef.current = Boolean(s?.handsFreeEnabled)
+          if (
+            s?.handsFreeEnabled &&
+            (event.payload?.mode === 'hands_free' || event.payload?.mode === 'voice')
+          ) {
+            conversationalTurnArmedRef.current = true
+          }
         })
         .catch(() => {})
+      userTypedRef.current = false
       refreshShelfData()
       inputRef.current?.focus()
       if (event.payload?.mode === 'voice') {
+        if (handsFreeEnabledRef.current) conversationalTurnArmedRef.current = true
         void startVoice(undefined, true)
+      } else if (event.payload?.mode === 'hands_free') {
+        lastQueryWasVoiceRef.current = true
+        conversationalTurnArmedRef.current = true
+        setVoiceState('processing')
       } else {
+        conversationalTurnArmedRef.current = false
         setVoiceState('idle')
         inputRef.current?.select()
         if (latestQueryRef.current.trim().length > 0) {
@@ -664,9 +698,9 @@ export function App() {
       setVoiceState('idle')
       setVoiceLevel(0.2)
       setVoiceNotice(null)
-      if (event.payload.transcript.trim()) {
-        lastQueryWasVoiceRef.current = true
-        setQuery(event.payload.transcript.trim())
+      const raw = event.payload.transcript.trim()
+      if (raw) {
+        void verbalActionRef.current(raw)
       }
     })
 
@@ -1118,6 +1152,7 @@ export function App() {
     async (
       files: SearchResult[],
       explicitMode?: 'auto_paste' | 'dialog_inject' | 'copy',
+      verifyTarget = false,
     ) => {
       if (files.length === 0) return
       setCopiedId(files[0].fileId)
@@ -1127,8 +1162,14 @@ export function App() {
         const res = await invokeIpc<HandoffOutcome>('handoff_files', {
           fileIds: files.map((f) => f.fileId),
           mode,
+          verifyTarget,
         })
-        if (res?.needsAccessibility) {
+        if (res?.action?.startsWith('target_changed:')) {
+          const switchedApp = res.action.slice('target_changed:'.length)
+          setHandoffNotice(
+            `Window switched to ${switchedApp} — copied safely; press ${pCopy.pasteShortcut} to paste`,
+          )
+        } else if (res?.needsAccessibility) {
           setHandoffNotice('Copied — enable Accessibility in Command Center for auto-paste')
         }
         setStagedFiles([])
@@ -1138,8 +1179,133 @@ export function App() {
         setCopiedId(null)
       }
     },
-    [targetContext.isFileDialog],
+    [pCopy.pasteShortcut, targetContext.isFileDialog],
   )
+
+  useEffect(() => {
+    verbalActionRef.current = async (rawTranscript: string) => {
+      let cleanText = rawTranscript.trim()
+      if (!cleanText) return
+      try {
+        const stripped = await invokeIpc<{ matchedWake: boolean; remaining: string }>(
+          'strip_wake_prefix_ipc',
+          { transcript: cleanText },
+        )
+        if (stripped?.matchedWake && stripped.remaining.trim()) {
+          cleanText = stripped.remaining.trim()
+        } else if (stripped?.matchedWake && !stripped.remaining.trim()) {
+          setVoiceNotice('Listening… ask what you need')
+          return
+        }
+      } catch {
+        // Keep raw transcript cleanly if command unavailable in browser mock
+      }
+
+      const currentHits = resultsRef.current
+      const cmd = await invokeIpc<VoiceOverlayCommand | null>(
+        'parse_overlay_voice_command_ipc',
+        { utterance: cleanText, hasResults: currentHits.length > 0 },
+      ).catch(() => null)
+
+      if (cmd) {
+        const activeHit = currentHits[selectedIndexRef.current] ?? currentHits[0]
+        if (cmd.type === 'cancel') {
+          await invokeIpc('dismiss_overlay').catch(() => {})
+          return
+        }
+        if (cmd.type === 'confirmPaste' && activeHit) {
+          const batch = stagedFilesRef.current.length > 0 ? stagedFilesRef.current : [activeHit]
+          await handleDirectHandoff(batch, undefined, true)
+          return
+        }
+        if (cmd.type === 'selectOrdinalAndPaste' && currentHits.length > 0) {
+          const idx = Math.min(cmd.value, currentHits.length - 1)
+          setSelectedIndex(idx)
+          await handleDirectHandoff([currentHits[idx]], undefined, true)
+          return
+        }
+        if (cmd.type === 'selectOrdinal' && currentHits.length > 0) {
+          const idx = Math.min(cmd.value, currentHits.length - 1)
+          setSelectedIndex(idx)
+          setHandoffNotice(`Selected #${idx + 1} (${currentHits[idx].filename}) — say "paste it" or press ↵`)
+          return
+        }
+        if (cmd.type === 'copyFile' && activeHit) {
+          await handleCopyAndDismiss(activeHit)
+          return
+        }
+        if (cmd.type === 'copyText' && activeHit) {
+          await handleCopySnippet(activeHit)
+          return
+        }
+        if (cmd.type === 'revealInFolder' && activeHit) {
+          await handleRevealFile(activeHit)
+          return
+        }
+        if (cmd.type === 'openPreview' && activeHit) {
+          await openPreviewDrawer(activeHit)
+          return
+        }
+        if (cmd.type === 'transformAndCopy' && activeHit) {
+          const hintMap: Record<string, Record<string, unknown>> = {
+            pdf_to_docx: { kind: 'pdfToDocx' },
+            doc_to_pdf: { kind: 'docToPdf' },
+            pdf_compress: { kind: 'pdfCompress' },
+            img_to_webp: { kind: 'imgToWebp' },
+          }
+          const hint = hintMap[cmd.value]
+          if (hint) {
+            setTransformingId('voice_cmd')
+            try {
+              const out = await invokeIpc<TransformOutput>('execute_action_hint_on_file', {
+                fileId: activeHit.fileId,
+                hint,
+                activeQuery: latestQueryRef.current,
+              })
+              const stagedItem: SearchResult = {
+                fileId: `staged:${out.stagedPath}`,
+                filename: out.filename,
+                extension: out.extension,
+                uri: out.stagedPath,
+                sourceType: 'local',
+                matchType: 'filename',
+                snippet: out.summary,
+                modifiedAt: Math.floor(Date.now() / 1000),
+                score: 1.5,
+                matchedAlias: null,
+              }
+              setStagedFiles([stagedItem])
+              setHandoffNotice(`${out.actionLabel} ready — say "paste it" or press ${pCopy.pasteShortcut}`)
+            } catch (err) {
+              setHandoffNotice(`Transform skipped: ${String(err)}`)
+            } finally {
+              setTransformingId(null)
+            }
+            return
+          }
+        }
+      }
+
+      lastQueryWasVoiceRef.current = true
+      setQuery(cleanText)
+      if (conversationalTurnArmedRef.current) {
+        conversationalTurnArmedRef.current = false
+        window.setTimeout(() => {
+          if (!userTypedRef.current && resultsRef.current.length > 0 && voiceStateRef.current === 'idle') {
+            void startVoice(true, true)
+          }
+        }, 420)
+      }
+    }
+  }, [
+    handleCopyAndDismiss,
+    handleCopySnippet,
+    handleDirectHandoff,
+    handleRevealFile,
+    openPreviewDrawer,
+    pCopy.pasteShortcut,
+    startVoice,
+  ])
 
   const handleCopyStagedAndDismiss = useCallback(async () => {
     if (stagedFiles.length === 0) return
@@ -1529,6 +1695,8 @@ export function App() {
             }
           }}
           onChange={(e) => {
+            userTypedRef.current = true
+            conversationalTurnArmedRef.current = false
             lastQueryWasVoiceRef.current = false
             setQuery(e.target.value)
             if (voiceNotice) setVoiceNotice(null)
@@ -1593,6 +1761,79 @@ export function App() {
           )}
         </button>
       </div>
+
+      {/* Zero-Cramp Screen Context Strip (collapses to 0px when inactive or dismissed) */}
+      {(targetContext.screenContextLabel || targetContext.screenContextSuppressed) && (
+        <div
+          data-testid="overlay-screen-context-strip"
+          className="flex h-7 items-center justify-between gap-2 border-t border-[rgba(20,20,19,0.06)] bg-[#F2EFE9]/55 px-5 text-[11px]"
+        >
+          {targetContext.screenContextSuppressed ? (
+            <span className="inline-flex items-center gap-1.5 text-[#8C877E]">
+              <ShieldCheck className="h-3 w-3 shrink-0 text-[#15803D]" />
+              <span>{targetContext.screenContextSuppressed}</span>
+            </span>
+          ) : (
+            <>
+              <span
+                className="inline-flex min-w-0 items-center gap-1.5 truncate text-[#57534E]"
+                title={
+                  targetContext.screenContextEntities.length > 0
+                    ? `Active screen hints: ${targetContext.screenContextEntities.join(', ')}`
+                    : undefined
+                }
+              >
+                <Sparkles className="h-3 w-3 shrink-0 text-[#1D4ED8]" />
+                <span className="truncate">
+                  Reading <strong className="font-medium text-[#141413]">{targetContext.screenContextLabel}</strong>
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-2">
+                {targetContext.targetApp && (
+                  <button
+                    type="button"
+                    data-testid="overlay-pause-screen-app"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      const appName = targetContext.targetApp ?? ''
+                      setTargetContext((prev) => ({
+                        ...prev,
+                        screenContextLabel: null,
+                        screenContextEntities: [],
+                      }))
+                      if (appName) {
+                        void invokeIpc('block_screen_context_app', { appName }).catch(() => {})
+                      }
+                      if (query.trim()) void runSearch(query)
+                    }}
+                    className="text-[10.5px] text-[#8C877E] hover:text-[#141413] hover:underline"
+                  >
+                    Pause in {targetContext.targetApp}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="overlay-dismiss-screen-context"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setTargetContext((prev) => ({
+                      ...prev,
+                      screenContextLabel: null,
+                      screenContextEntities: [],
+                    }))
+                    void invokeIpc('clear_active_screen_context').catch(() => {})
+                    if (query.trim()) void runSearch(query)
+                  }}
+                  aria-label="Clear screen context for this search"
+                  className="rounded p-0.5 text-[#8C877E] hover:bg-black/5 hover:text-[#141413]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            </>
+          )}
+        </div>
+      )}
 
       {showEmptyRow && (
         <div
@@ -1684,12 +1925,14 @@ export function App() {
                 data-testid="overlay-run-and-copy-detected"
                 disabled={needsDifferentType || transformingId === 'cmd_intent' || batchBusy}
                 onClick={() => void handleExecuteDetectedCommand(true)}
-                title="Run transform, copy output cleanly, and dismiss (⌘⇧↵)"
+                title={`Run transform, copy output cleanly, and dismiss (${pCopy.os === 'macos' ? '⌘⇧↵' : 'Ctrl+Shift+↵'})`}
                 className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1D4ED8] px-3 py-1 text-[11px] font-medium text-white shadow-xs hover:bg-[#1E40AF] disabled:opacity-45"
               >
                 <Zap className="h-3 w-3" />
                 <span>Run &amp; Copy</span>
-                <span className="font-mono text-[10px] opacity-80">⌘⇧↵</span>
+                <span className="font-mono text-[10px] opacity-80">
+                  {pCopy.os === 'macos' ? '⌘⇧↵' : 'Ctrl+Shift+↵'}
+                </span>
               </button>
             </div>
           </div>
@@ -1821,7 +2064,7 @@ export function App() {
                           e.stopPropagation()
                         }}
                         onClick={() => void openPreviewDrawer(item)}
-                        title="Preview, transform locally, or pin voice alias (⌘P)"
+                        title={`Preview, transform locally, or pin voice alias (${pCopy.os === 'macos' ? '⌘P' : 'Ctrl+P'})`}
                         className={`inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium transition-colors ${
                           inspectedFileId === item.fileId
                             ? 'bg-[#1D4ED8] text-white'
@@ -1910,7 +2153,9 @@ export function App() {
           {!isShelfMode && results.length > 0 && !inspectedFileId && (
             <div className="flex items-center justify-between gap-2 px-2 pt-0.5 text-[10.5px] text-[#8C877E]">
               <span className="font-mono truncate" data-testid="overlay-quick-actions-label">
-                {getQuickActionLabels(activeList[selectedIndex] ?? activeList[0], pCopy.os === 'macos')}
+                {lastQueryWasVoiceRef.current
+                  ? 'Say "paste it" or ↵ · "second one" · "to Word" · "cancel"'
+                  : getQuickActionLabels(activeList[selectedIndex] ?? activeList[0], pCopy.os === 'macos')}
               </span>
               <div className="flex shrink-0 items-center gap-2">
                 {allMatchedHits.length > 3 && (
@@ -2082,7 +2327,7 @@ export function App() {
                       inputRef.current?.focus()
                     }
                   }}
-                  placeholder="⌘K Filter actions (↑/↓ choose · ↵ stage · ⌘↵ run & copy)…"
+                  placeholder={`${pCopy.os === 'macos' ? '⌘K' : 'Ctrl+K'} Filter actions (↑/↓ choose · ↵ stage · ${pCopy.pasteShortcut} run & copy)…`}
                   className="min-w-[200px] flex-1 rounded-full border border-[rgba(20,20,19,0.12)] bg-white px-3 py-1 text-[11px] text-[#141413] placeholder:text-[#8C877E] focus:border-[#1D4ED8] focus:outline-none"
                 />
                 {filteredActions[paletteIndex] && (
@@ -2113,7 +2358,7 @@ export function App() {
                       type="button"
                       data-testid={`overlay-transform-${spec.id}`}
                       disabled={busy || !hit}
-                      title={`${spec.hint} — Cmd/Ctrl-click to Run & Copy`}
+                      title={`${spec.hint} — ${pCopy.os === 'macos' ? '⌘' : 'Ctrl'}-click to Run & Copy`}
                       onClick={(e) =>
                         hit &&
                         void handleRunTransform(

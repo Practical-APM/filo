@@ -35,6 +35,7 @@ import type {
   DeviceCodePrompt,
   DiagnosticPacket,
   FileAliasRecord,
+  HandsFreeStatusPayload,
   ImpactSummary,
   IndexStatus,
   LearnedQueryAliasRecord,
@@ -124,7 +125,7 @@ export function Preferences() {
   const [perms, setPerms] = useState<PermissionStatus | null>(null)
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([])
   const [installingMcp, setInstallingMcp] = useState<string | null>(null)
-  const [appVersion, setAppVersion] = useState('0.4.0')
+  const [appVersion, setAppVersion] = useState('0.4.3')
   const [showAdvancedEngines, setShowAdvancedEngines] = useState(false)
 
   const [mcpSnippet, setMcpSnippet] = useState('')
@@ -180,6 +181,9 @@ export function Preferences() {
   const [proKeyDraft, setProKeyDraft] = useState('')
   const [licenseNotice, setLicenseNotice] = useState<string | null>(null)
   const [blockedTermDraft, setBlockedTermDraft] = useState('')
+  const [handsFreeStatus, setHandsFreeStatus] = useState<HandsFreeStatusPayload | null>(null)
+  const [calibratingWake, setCalibratingWake] = useState(false)
+  const [calibrationNotice, setCalibrationNotice] = useState<string | null>(null)
   const pCopy = platformCopy()
 
   useEffect(() => {
@@ -318,6 +322,9 @@ export function Preferences() {
       void invokeIpc<ImpactSummary>('get_impact_summary')
         .then(setImpactSummary)
         .catch(() => {})
+      void invokeIpc<HandsFreeStatusPayload>('get_hands_free_status')
+        .then(setHandsFreeStatus)
+        .catch(() => {})
     }
     load()
     void invokeIpc<string>('get_mcp_config_snippet').then(setMcpSnippet)
@@ -357,6 +364,24 @@ export function Preferences() {
         })
       },
     )
+    const unHfStatus = listenIpc<HandsFreeStatusPayload>('hands-free:status', (e) => {
+      if (e.payload) setHandsFreeStatus(e.payload)
+    })
+    const unCalUpdated = listenIpc<HandsFreeStatusPayload>('wake-calibration:updated', (e) => {
+      setCalibratingWake(false)
+      if (e.payload) {
+        setHandsFreeStatus(e.payload)
+        setCalibrationNotice(
+          e.payload.calibrated
+            ? 'Calibrated (3/3) — your voiceprint is locked locally'
+            : `Saved sample ${e.payload.sampleCount}/3 — record ${3 - e.payload.sampleCount} more`,
+        )
+      }
+    })
+    const unCalErr = listenIpc<string>('wake-calibration:error', (e) => {
+      setCalibratingWake(false)
+      setCalibrationNotice(e.payload || 'Speak slightly louder and try again')
+    })
 
     return () => {
       window.clearInterval(timer)
@@ -365,6 +390,9 @@ export function Preferences() {
       void unDeviceCode.then((fn) => fn())
       void unSwitchTab.then((fn) => fn())
       void unUpdateProgress.then((fn) => fn())
+      void unHfStatus.then((fn) => fn())
+      void unCalUpdated.then((fn) => fn())
+      void unCalErr.then((fn) => fn())
     }
   }, [])
 
@@ -698,7 +726,7 @@ export function Preferences() {
                   <div>
                     <div className="flex items-center gap-2 text-[13.5px] font-medium">
                       <span>Single-Key Reflex Trigger</span>
-                      {reflexMetrics && (settings.singleKeyTrigger ?? (pCopy.os === 'macos' ? 'right_option' : 'disabled')) !== 'disabled' && (
+                      {reflexMetrics && (settings.singleKeyTrigger ?? (pCopy.os === 'linux' ? 'disabled' : 'right_option')) !== 'disabled' && (
                         reflexMetrics.singleKeyChordSafe !== false ? (
                           <span
                             data-testid="cc-single-key-chord-status"
@@ -719,17 +747,17 @@ export function Preferences() {
                       )}
                     </div>
                     <div className="text-[12px] text-[#8C877E]">
-                      Hold one modifier key to speak, or tap quickly for text search — keeps ⌥+Space working too.
+                      Hold one modifier key to speak, or tap quickly for text search — keeps {pCopy.os === 'macos' ? '⌥+Space' : 'Alt+Space'} working too.
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5" data-testid="cc-single-key-picker">
                     {[
                       { id: 'right_option', label: pCopy.os === 'macos' ? 'Right ⌥' : 'Right Alt' },
                       { id: 'left_option', label: pCopy.os === 'macos' ? 'Left ⌥' : 'Left Alt' },
-                      { id: 'right_command', label: pCopy.os === 'macos' ? 'Right ⌘' : 'Right Win' },
+                      { id: 'right_command', label: pCopy.os === 'macos' ? 'Right ⌘' : 'Right Ctrl' },
                       { id: 'disabled', label: 'Off' },
                     ].map((opt) => {
-                      const active = (settings.singleKeyTrigger ?? (pCopy.os === 'macos' ? 'right_option' : 'disabled')) === opt.id
+                      const active = (settings.singleKeyTrigger ?? (pCopy.os === 'linux' ? 'disabled' : 'right_option')) === opt.id
                       return (
                         <button
                           key={opt.id}
@@ -984,7 +1012,13 @@ export function Preferences() {
                 >
                   <span className="truncate">{root}</span>
                   <span className="rounded-full bg-[#EEF5F0] px-2.5 py-0.5 font-sans text-[11px] font-medium text-[#15803D]">
-                    {perms?.fullDiskAccess ? 'Full Mac (skips Library & caches)' : 'Default'}
+                    {perms?.fullDiskAccess
+                      ? pCopy.os === 'macos'
+                        ? 'Full Mac (skips Library & caches)'
+                        : pCopy.os === 'windows'
+                          ? 'Full PC (skips AppData & caches)'
+                          : 'Full Home (skips .cache)'
+                      : 'Default'}
                   </span>
                 </div>
               ))}
@@ -1038,7 +1072,9 @@ export function Preferences() {
                     )}
                   </div>
                   <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                    Fast speech search with zero cloud calls—works even when Siri is off
+                    {pCopy.os === 'macos'
+                      ? 'Fast speech search with zero cloud calls—works even when Siri is off'
+                      : 'Fast speech search with zero cloud calls—runs 100% locally on your device'}
                   </div>
                 </div>
                 <SliderToggle
@@ -1095,6 +1131,171 @@ export function Preferences() {
                   <option value="always">Always Clean (Noisy Room)</option>
                   <option value="off">Off (Pure High-Pass)</option>
                 </select>
+              </div>
+
+              <div className="px-4 py-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                      <span>Screen Context Awareness</span>
+                      <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] text-[#15803D]">
+                        0 MB Idle
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                      Reads active window title and focused draft text in RAM so phrases like &ldquo;this email&rdquo; resolve automatically
+                    </div>
+                  </div>
+                  <SliderToggle
+                    testId="cc-toggle-screen-context"
+                    ariaLabel="Screen Context Awareness"
+                    accent="green"
+                    checked={settings.screenContextEnabled !== false}
+                    onChange={(screenContextEnabled) => void saveSettings({ screenContextEnabled })}
+                  />
+                </div>
+                {(settings.screenContextBlockedApps?.length ?? 0) > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="text-[#8C877E]">Paused apps:</span>
+                    {settings.screenContextBlockedApps?.map((appName) => (
+                      <button
+                        key={appName}
+                        type="button"
+                        onClick={() =>
+                          void saveSettings({
+                            screenContextBlockedApps: (settings.screenContextBlockedApps ?? []).filter(
+                              (a) => a !== appName,
+                            ),
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-2 py-0.5 text-[#57534E] hover:text-[#141413]"
+                      >
+                        <span>{appName}</span>
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="px-4 py-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                      <span>Hands-Free Wake (&ldquo;Hey Fi/o&rdquo;)</span>
+                      {settings.handsFreeEnabled && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                            handsFreeStatus?.pauseReason
+                              ? 'bg-[#FEF3C7] text-[#B45309]'
+                              : handsFreeStatus?.active
+                                ? 'bg-[#EEF5F0] text-[#15803D]'
+                                : 'bg-[#EFF6FF] text-[#1D4ED8]'
+                          }`}
+                        >
+                          {handsFreeStatus?.pauseReason
+                            ? handsFreeStatus.pauseReason
+                            : handsFreeStatus?.active
+                              ? 'Armed on built-in mic'
+                              : 'Starting…'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                      Opt-in wake listener with built-in mic preference, automatic call mute, and verbal &ldquo;paste it&rdquo; confirmation
+                    </div>
+                  </div>
+                  <SliderToggle
+                    testId="cc-toggle-hands-free"
+                    ariaLabel="Hands-Free Wake Mode"
+                    accent="terracotta"
+                    checked={Boolean(settings.handsFreeEnabled)}
+                    onChange={(handsFreeEnabled) => void saveSettings({ handsFreeEnabled })}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[rgba(20,20,19,0.08)] bg-[#FAF8F5] px-3 py-2.5">
+                  <div>
+                    <div className="text-[12px] font-medium text-[#141413]">
+                      Voiceprint Calibration ({handsFreeStatus?.sampleCount ?? 0}/3 samples)
+                    </div>
+                    <div className="text-[11px] text-[#8C877E]">
+                      {calibrationNotice || 'Say "Hey Fi/o" 3 times so your pronunciation locks accurately without waking for others'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="cc-record-wake-sample"
+                      disabled={calibratingWake}
+                      onClick={() => {
+                        setCalibratingWake(true)
+                        setCalibrationNotice('Listening… say "Hey Fi/o" now')
+                        void invokeIpc('capture_wake_calibration_sample').catch((err) => {
+                          setCalibratingWake(false)
+                          setCalibrationNotice(String(err))
+                        })
+                      }}
+                      className="rounded-full bg-[#1D4ED8] px-3 py-1 text-[11px] font-medium text-white hover:bg-[#1E40AF] disabled:opacity-55"
+                    >
+                      {calibratingWake
+                        ? 'Listening…'
+                        : `Record sample ${(handsFreeStatus?.sampleCount ?? 0) % 3 + 1}/3`}
+                    </button>
+                    {(handsFreeStatus?.sampleCount ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCalibrationNotice(null)
+                          void invokeIpc<HandsFreeStatusPayload>('clear_wake_calibration')
+                            .then(setHandsFreeStatus)
+                            .catch(() => {})
+                        }}
+                        className="text-[11px] text-[#8C877E] hover:text-[#141413] hover:underline"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {settings.handsFreeEnabled && (
+                  <div className="space-y-2.5 pt-1 text-[12px]">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[#57534E]">Auto-pause during live calls &amp; meetings</span>
+                      <SliderToggle
+                        ariaLabel="Auto-pause during live calls"
+                        accent="green"
+                        checked={settings.handsFreePauseInCalls !== false}
+                        onChange={(handsFreePauseInCalls) =>
+                          void saveSettings({ handsFreePauseInCalls })
+                        }
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[#57534E]">Battery saver pause below 20% unplugged</span>
+                      <SliderToggle
+                        ariaLabel="Battery saver below 20%"
+                        accent="green"
+                        checked={settings.handsFreeBatterySaver !== false}
+                        onChange={(handsFreeBatterySaver) =>
+                          void saveSettings({ handsFreeBatterySaver })
+                        }
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[#57534E]">Soft 40ms chime on wake &amp; paste</span>
+                      <SliderToggle
+                        ariaLabel="Soft wake chime"
+                        accent="green"
+                        checked={settings.handsFreeChimeEnabled !== false}
+                        onChange={(handsFreeChimeEnabled) =>
+                          void saveSettings({ handsFreeChimeEnabled })
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {!modelsReady && (

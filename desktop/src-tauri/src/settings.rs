@@ -19,8 +19,26 @@ pub struct UserIdentity {
     pub signed_in_at: i64,
 }
 
-fn default_voice_hotkey() -> String {
-    "Option+Shift+Space".to_string()
+pub fn default_search_hotkey() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        "Option+Space".to_string()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "Alt+Space".to_string()
+    }
+}
+
+pub fn default_voice_hotkey() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        "Option+Shift+Space".to_string()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "Alt+Shift+Space".to_string()
+    }
 }
 
 fn default_true() -> bool {
@@ -40,11 +58,11 @@ fn default_manual() -> String {
 }
 
 fn default_single_key_trigger() -> String {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         "right_option".to_string()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         "disabled".to_string()
     }
@@ -115,12 +133,30 @@ pub struct AppSettings {
     pub ambient_pill_enabled: bool,
     #[serde(default = "default_true")]
     pub ide_at_path_enabled: bool,
+    #[serde(default = "default_true")]
+    pub screen_context_enabled: bool,
+    #[serde(default)]
+    pub screen_context_blocked_apps: Vec<String>,
+    #[serde(default)]
+    pub hands_free_enabled: bool,
+    #[serde(default = "default_wake_phrase")]
+    pub hands_free_wake_phrase: String,
+    #[serde(default = "default_true")]
+    pub hands_free_pause_in_calls: bool,
+    #[serde(default = "default_true")]
+    pub hands_free_battery_saver: bool,
+    #[serde(default = "default_true")]
+    pub hands_free_chime_enabled: bool,
+}
+
+fn default_wake_phrase() -> String {
+    "Hey Fi/o".to_string()
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            hotkey: "Option+Space".to_string(),
+            hotkey: default_search_hotkey(),
             voice_hotkey: default_voice_hotkey(),
             voice_trigger: "Tab".to_string(),
             voice_auto_stop: true,
@@ -152,6 +188,13 @@ impl Default for AppSettings {
             single_key_trigger: default_single_key_trigger(),
             ambient_pill_enabled: true,
             ide_at_path_enabled: true,
+            screen_context_enabled: true,
+            screen_context_blocked_apps: Vec::new(),
+            hands_free_enabled: false,
+            hands_free_wake_phrase: default_wake_phrase(),
+            hands_free_pause_in_calls: true,
+            hands_free_battery_saver: true,
+            hands_free_chime_enabled: true,
         }
     }
 }
@@ -207,6 +250,26 @@ impl AppSettings {
                 if parsed.telemetry_opt_in && parsed.ensure_or_rotate_telemetry_id() {
                     let _ = parsed.save();
                 }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let mut migrated = false;
+                    if parsed.hotkey == "Option+Space" {
+                        parsed.hotkey = default_search_hotkey();
+                        migrated = true;
+                    }
+                    if parsed.voice_hotkey == "Option+Shift+Space" {
+                        parsed.voice_hotkey = default_voice_hotkey();
+                        migrated = true;
+                    }
+                    #[cfg(target_os = "windows")]
+                    if parsed.single_key_trigger == "disabled" && parsed.onboarding_version < 4 {
+                        parsed.single_key_trigger = default_single_key_trigger();
+                        migrated = true;
+                    }
+                    if migrated {
+                        let _ = parsed.save();
+                    }
+                }
                 return parsed;
             }
         }
@@ -258,7 +321,7 @@ pub fn parse_hotkey_shortcut(display: &str) -> Result<(String, Shortcut), String
     for token in display.split('+').map(str::trim).filter(|t| !t.is_empty()) {
         let mapped = match token.to_ascii_lowercase().as_str() {
             "option" | "alt" | "⌥" => "Alt".to_string(),
-            "command" | "cmd" | "super" | "meta" | "⌘" => "Super".to_string(),
+            "command" | "cmd" | "super" | "meta" | "win" | "⌘" => "Super".to_string(),
             "control" | "ctrl" | "⌃" => "Control".to_string(),
             "shift" | "⇧" => "Shift".to_string(),
             "space" | "spacebar" => "Space".to_string(),

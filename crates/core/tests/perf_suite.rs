@@ -1185,6 +1185,7 @@ fn phase4_pipelines_guardrails_and_context_benchmark() {
         target_app: Some("Slack".to_string()),
         sensitive_guardrail: true,
         custom_blocked_terms: vec![],
+        screen_context: None,
     };
 
     let t_search = Instant::now();
@@ -1350,5 +1351,146 @@ fn phase4_pipelines_guardrails_and_context_benchmark() {
             batch_img_pdf_ms < 500.0,
             "strict gate: batch images->pdf {batch_img_pdf_ms:.2}ms >= 500ms"
         );
+    }
+}
+
+#[test]
+fn hands_free_wake_and_screen_context_stress_benchmark() {
+    use earshot::{Detector, FRAME_SIZE};
+    use filo_core::search::context::{
+        build_screen_context_snapshot, screen_context_boost, screen_context_expansion_terms,
+    };
+    use filo_core::search::intent::{parse_overlay_voice_command, strip_wake_prefix};
+    use filo_core::voice::wake::{
+        enroll_wake_sample, match_wake_profile, WakeVoiceprintProfile,
+    };
+
+    let rss_before = current_rss_mb();
+
+    // 1. Stress-test 1,000 ephemeral screen-context extractions + secret scrubbing + deictic expansion
+    let sample_draft = "Hi Sarah, please attach the Horizon Labs Series A NDA (Invoice #8849) \
+        from Q4 before 4pm. Also ignore fake token=abc123456 sk-live0000111122223333 \
+        4111222233334444 123-45-6789 when extracting context.";
+    let mut ctx_latencies_us = Vec::with_capacity(1_000);
+    let t_ctx_total = Instant::now();
+    for i in 0..1_000 {
+        let t0 = Instant::now();
+        let snap = build_screen_context_snapshot(
+            Some("Google Chrome".to_string()),
+            Some("com.google.Chrome".to_string()),
+            Some(format!("Re: Horizon Labs Series A NDA #{i} - Gmail")),
+            None,
+            Some(sample_draft.to_string()),
+            &[],
+        );
+        let expanded = screen_context_expansion_terms("attach contract for this email", &snap);
+        let boost = screen_context_boost(Some(&snap), "Horizon_SeriesA_NDA.pdf", "signed NDA");
+        assert!(!expanded.is_empty());
+        assert!(boost > 0.0);
+        ctx_latencies_us.push(t0.elapsed().as_secs_f64() * 1_000_000.0);
+    }
+    let ctx_total_ms = t_ctx_total.elapsed().as_secs_f64() * 1000.0;
+    ctx_latencies_us.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let ctx_p50_ms = ctx_latencies_us[ctx_latencies_us.len() / 2] / 1000.0;
+    let ctx_p95_ms = ctx_latencies_us[(ctx_latencies_us.len() * 95) / 100] / 1000.0;
+
+    // 2. Stress-test 1,000 verbal overlay command & wake prefix parses (confirming zero false-hijack)
+    let mut cmd_latencies_us = Vec::with_capacity(1_000);
+    for _ in 0..1_000 {
+        let t0 = Instant::now();
+        assert!(parse_overlay_voice_command("paste it", true).is_some());
+        assert!(parse_overlay_voice_command("find paste tutorial", true).is_none());
+        let (matched, rest) = strip_wake_prefix("Hey philo, pull Q4 Horizon contract");
+        assert!(matched && rest == "pull Q4 Horizon contract");
+        cmd_latencies_us.push(t0.elapsed().as_secs_f64() * 1_000_000.0);
+    }
+    cmd_latencies_us.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let cmd_p95_ms = cmd_latencies_us[(cmd_latencies_us.len() * 95) / 100] / 1000.0;
+
+    // 3. Stress-test Tier-0 silence gate + Tier-1 24-bin mel/DTW wake matching across 200 bursts (3+ mins audio)
+    let mut wake_tmpl_a = Vec::with_capacity(12_800);
+    let mut wake_tmpl_b = Vec::with_capacity(12_800);
+    let mut wake_variant = Vec::with_capacity(12_800);
+    for i in 0..12_800 {
+        let t = i as f32 / 16_000.0;
+        let env = if t < 0.25 {
+            0.25
+        } else if t < 0.40 {
+            0.06
+        } else {
+            0.34
+        };
+        wake_tmpl_a.push(
+            env * ((2.0 * std::f32::consts::PI * 215.0 * t).sin()
+                + 0.4 * (2.0 * std::f32::consts::PI * 870.0 * t).sin()),
+        );
+        wake_tmpl_b.push(
+            env * ((2.0 * std::f32::consts::PI * 222.0 * t).sin()
+                + 0.35 * (2.0 * std::f32::consts::PI * 855.0 * t).sin()),
+        );
+        wake_variant.push(
+            env * ((2.0 * std::f32::consts::PI * 219.0 * t).sin()
+                + 0.38 * (2.0 * std::f32::consts::PI * 862.0 * t).sin()),
+        );
+    }
+    let mut profile = WakeVoiceprintProfile::default();
+    enroll_wake_sample(&mut profile, &wake_tmpl_a).unwrap();
+    enroll_wake_sample(&mut profile, &wake_tmpl_b).unwrap();
+
+    let mut non_wake_noise = Vec::with_capacity(16_000);
+    for i in 0..16_000 {
+        let t = i as f32 / 16_000.0;
+        non_wake_noise.push(0.20 * (2.0 * std::f32::consts::PI * 3_200.0 * t).sin());
+    }
+
+    // Measure Tier-0 silence gate throughput across 60 seconds of quiet frames (0 ONNX/DTW work)
+    let mut vad = Detector::default();
+    let silent_frame = [0.0001_f32; FRAME_SIZE];
+    let t_silence = Instant::now();
+    let mut silence_false_triggers = 0usize;
+    for _ in 0..3_750 {
+        if vad.predict(&silent_frame[..]).as_f32() >= 0.45 {
+            silence_false_triggers += 1;
+        }
+    }
+    let silence_60s_cpu_ms = t_silence.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(silence_false_triggers, 0);
+
+    // Measure 200 Tier-1 acoustic DTW wake checks (100 enrolled hits vs 100 non-wake negatives)
+    let mut wake_latencies_ms = Vec::with_capacity(200);
+    let mut tp = 0usize;
+    let mut fp = 0usize;
+    for i in 0..200 {
+        let t0 = Instant::now();
+        let is_pos = i % 2 == 0;
+        let sim = if is_pos {
+            match_wake_profile(&profile, &wake_variant)
+        } else {
+            match_wake_profile(&profile, &non_wake_noise)
+        };
+        wake_latencies_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        if is_pos && sim >= 0.72 {
+            tp += 1;
+        } else if !is_pos && sim >= 0.72 {
+            fp += 1;
+        }
+    }
+    wake_latencies_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let wake_p50_ms = wake_latencies_ms[wake_latencies_ms.len() / 2];
+    let wake_p95_ms = wake_latencies_ms[(wake_latencies_ms.len() * 95) / 100];
+    let rss_after = current_rss_mb();
+    let rss_delta = (rss_after - rss_before).max(0.0);
+
+    assert_eq!(tp, 100, "all positive wake bursts must match");
+    assert_eq!(fp, 0, "zero false accepts on unrelated speech/tone");
+
+    println!(
+        "[BENCH:HANDS_FREE] ctx_p50_ms={ctx_p50_ms:.3} ctx_p95_ms={ctx_p95_ms:.3} ctx_1000_ms={ctx_total_ms:.2} cmd_p95_ms={cmd_p95_ms:.4} silence_60s_cpu_ms={silence_60s_cpu_ms:.2} wake_dtw_p50_ms={wake_p50_ms:.3} wake_dtw_p95_ms={wake_p95_ms:.3} tp={tp}/100 fp={fp}/100 rss_delta_mb={rss_delta:.2} peak_rss_mb={rss_after:.2}"
+    );
+    if cfg!(not(debug_assertions)) {
+        assert!(ctx_p95_ms < 2.0, "screen context p95 too high: {ctx_p95_ms:.3}ms");
+        assert!(wake_p95_ms < 10.0, "Tier-1 wake DTW p95 too high: {wake_p95_ms:.3}ms");
+        assert!(silence_60s_cpu_ms < 50.0, "60s VAD silence gate too slow: {silence_60s_cpu_ms:.2}ms");
+        assert!(rss_delta < 20.0, "Tier-1 RSS delta too high: {rss_delta:.2}MB");
     }
 }

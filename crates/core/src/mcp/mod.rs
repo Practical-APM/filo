@@ -573,6 +573,7 @@ fn handle_tool_call(
                 target_app: None,
                 sensitive_guardrail: policy.sensitive_guardrail,
                 custom_blocked_terms: policy.custom_blocked_terms.clone(),
+                screen_context: None,
             };
             match search_hybrid_with_options(
                 db.conn(),
