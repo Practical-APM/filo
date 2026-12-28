@@ -11,7 +11,7 @@ use quick_xml::Reader as XmlReader;
 use zip::ZipArchive;
 
 use crate::indexer::{MAX_CONTENT_BYTES, MAX_SPREADSHEET_ROWS};
-use crate::Result;
+use crate::{FiloError, Result};
 
 /// Supported v1 deep-content file formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -500,6 +500,141 @@ fn parse_pdf(path: &Path, pdfium_dir: Option<&Path>, ocr_enabled: bool) -> Resul
     }
 
     Ok(doc)
+}
+
+/// Extract clean, non-overlapping document lines for file transforms (PDF -> Word/TXT, Docs -> PDF).
+/// Unlike `parse_file`, this omits RAG chunk overlap (`96` chars) and `"Page N · "` prefixes so
+/// exported documents contain zero repeated paragraphs or synthetic headers.
+pub fn extract_clean_document_lines(
+    path: &Path,
+    size_bytes: u64,
+    pdfium_dir: Option<&Path>,
+) -> Result<Vec<String>> {
+    if size_bytes > MAX_CONTENT_BYTES {
+        return Err(FiloError::InvalidArgument(
+            "File exceeds 50 MB read-only conversion limit".to_string(),
+        ));
+    }
+
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+
+    let mut lines: Vec<String> = Vec::new();
+    match ext.as_str() {
+        "pdf" => {
+            use pdfium_render::prelude::{PdfBitmapFormat, PdfRenderConfig};
+            let _ro_guard = File::open(path)?;
+            let pdfium = acquire_pdfium(pdfium_dir).ok_or_else(|| {
+                FiloError::InvalidArgument(
+                    "PDF renderer (libpdfium) is not available on this host".to_string(),
+                )
+            })?;
+            let document = pdfium
+                .load_pdf_from_file(path, None)
+                .map_err(|e| FiloError::InvalidArgument(format!("could not open PDF: {e}")))?;
+            let render_cfg = PdfRenderConfig::new()
+                .set_target_width(PDF_OCR_TARGET_WIDTH)
+                .set_maximum_width(PDF_OCR_TARGET_WIDTH)
+                .set_maximum_height(PDF_OCR_MAX_HEIGHT)
+                .set_format(PdfBitmapFormat::BGRA);
+
+            for page in document.pages().iter() {
+                let raw_text = page.text().map(|tp| tp.all()).unwrap_or_default();
+                let trimmed = raw_text.trim();
+                let alnum_count = trimmed.chars().filter(|c| c.is_alphanumeric()).count();
+                let page_text = if alnum_count >= MIN_NATIVE_PDF_ALNUM {
+                    trimmed.to_string()
+                } else if let Ok(bitmap) = page.render_with_config(&render_cfg) {
+                    let width = bitmap.width().max(0) as u32;
+                    let height = bitmap.height().max(0) as u32;
+                    let rgba = bitmap.as_rgba_bytes();
+                    drop(bitmap);
+                    crate::ocr::recognize_rgba_bytes(width, height, &rgba)
+                        .ok()
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or_else(|| trimmed.to_string())
+                } else {
+                    trimmed.to_string()
+                };
+                for raw_line in page_text.lines() {
+                    let clean = raw_line.trim();
+                    if !clean.is_empty() {
+                        lines.push(clean.to_string());
+                    }
+                }
+            }
+        }
+        "docx" => {
+            let file = File::open(path)?;
+            let mut archive = ZipArchive::new(file).map_err(|_| {
+                FiloError::InvalidArgument(format!("invalid .docx archive: {}", path.display()))
+            })?;
+            let mut xml_names: Vec<String> = Vec::new();
+            for i in 0..archive.len() {
+                if let Ok(entry) = archive.by_index(i) {
+                    let name = entry.name().to_string();
+                    if name == "word/document.xml"
+                        || name == "word/footnotes.xml"
+                        || (name.starts_with("word/header") && name.ends_with(".xml"))
+                        || (name.starts_with("word/footer") && name.ends_with(".xml"))
+                    {
+                        xml_names.push(name);
+                    }
+                }
+            }
+            xml_names.sort();
+            for name in xml_names {
+                if let Ok(mut entry) = archive.by_name(&name) {
+                    let mut bytes = Vec::new();
+                    if entry.read_to_end(&mut bytes).is_ok() {
+                        for raw_line in extract_word_xml_text(&bytes).lines() {
+                            let clean = raw_line.trim();
+                            if !clean.is_empty() {
+                                lines.push(clean.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "txt" | "md" | "markdown" | "log" | "json" | "yaml" | "yml" | "toml" | "html" | "htm"
+        | "rs" | "py" | "ts" | "tsx" | "js" | "jsx" => {
+            let file = File::open(path)?;
+            let mut bytes = Vec::new();
+            file.take(MAX_PLAINTEXT_PARSE_BYTES)
+                .read_to_end(&mut bytes)?;
+            for raw_line in String::from_utf8_lossy(&bytes).lines() {
+                let clean = raw_line.trim();
+                if !clean.is_empty() {
+                    lines.push(clean.to_string());
+                }
+            }
+        }
+        "doc" => {
+            return Err(FiloError::InvalidArgument(
+                "Legacy binary .doc files cannot be converted offline — save as .docx first."
+                    .to_string(),
+            ));
+        }
+        _ => {
+            return Err(FiloError::InvalidArgument(format!(
+                "Text conversion is not supported for .{ext} files"
+            )));
+        }
+    }
+
+    if lines.is_empty() {
+        return Err(FiloError::InvalidArgument(format!(
+            "No extractable text found in {}",
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("document")
+        )));
+    }
+    Ok(lines)
 }
 
 fn extract_word_xml_text(xml_bytes: &[u8]) -> String {

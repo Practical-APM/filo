@@ -3854,7 +3854,7 @@ fn activate_offline_pro_key(
         .lock()
         .map_err(|_| "stats lock poisoned".to_string())?;
     filo_core::entitlements::sync_week_window(&mut stats, now);
-    stats.offline_license_key = Some(key.trim().to_ascii_uppercase());
+    stats.offline_license_key = Some(key.trim().to_string());
     save_reflex_stats(&stats);
     Ok(filo_core::entitlements::compute_quota_status(&stats, now))
 }
@@ -4466,22 +4466,52 @@ pub fn run() {
                     .spawn(move || {
                         let mut last_change: isize = -1;
                         let mut idle_ticks: u32 = 0;
+                        let clip_dir = filo_core::default_cache_dir().join("clipboard");
+                        let prune_clipboard_dir = |dir: &std::path::Path| {
+                            if let Ok(entries) = std::fs::read_dir(dir) {
+                                let now = std::time::SystemTime::now();
+                                for entry in entries.flatten() {
+                                    let p = entry.path();
+                                    if let Ok(meta) = entry.metadata() {
+                                        if let Ok(mod_t) = meta.modified() {
+                                            if now.duration_since(mod_t).unwrap_or_default()
+                                                > Duration::from_secs(24 * 3600)
+                                            {
+                                                let _ = std::fs::remove_file(p);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        prune_clipboard_dir(&clip_dir);
                         let _ = macos_native::read_clipboard_image_if_changed(&mut last_change);
+                        let mut loop_tick: u32 = 0;
                         loop {
                             let sleep_ms = if idle_ticks > 40 { 1800 } else { 750 };
                             std::thread::sleep(Duration::from_millis(sleep_ms));
+                            loop_tick = loop_tick.wrapping_add(1);
+                            if loop_tick.is_multiple_of(120) {
+                                prune_clipboard_dir(&clip_dir);
+                            }
                             let Some(st) = clip_app.try_state::<DesktopState>() else {
                                 idle_ticks = idle_ticks.saturating_add(1);
                                 continue;
                             };
-                            let (pill_on, onboarding_pending, ocr_on) = st
-                                .settings
-                                .lock()
-                                .map(|s| {
-                                    (s.ambient_pill_enabled, s.needs_onboarding(), s.ocr_enabled)
-                                })
-                                .unwrap_or((false, true, true));
-                            if !pill_on || onboarding_pending {
+                            let (pill_on, clip_ocr_on, onboarding_pending, ocr_on, blocked_apps) =
+                                st.settings
+                                    .lock()
+                                    .map(|s| {
+                                        (
+                                            s.ambient_pill_enabled,
+                                            s.clipboard_ocr_capture,
+                                            s.needs_onboarding(),
+                                            s.ocr_enabled,
+                                            s.screen_context_blocked_apps.clone(),
+                                        )
+                                    })
+                                    .unwrap_or((false, false, true, true, Vec::new()));
+                            if !pill_on || !clip_ocr_on || onboarding_pending {
                                 idle_ticks = 60;
                                 continue;
                             }
@@ -4498,7 +4528,17 @@ pub fn run() {
                             {
                                 continue;
                             }
-                            let clip_dir = filo_core::default_cache_dir().join("clipboard");
+                            // Never capture clipboard images while password managers or private windows are active.
+                            if let Some(target) = handoff::capture_frontmost_target() {
+                                if filo_core::guardrails::is_sensitive_screen_context(
+                                    target.app_name.as_deref(),
+                                    target.bundle_id.as_deref(),
+                                    target.dialog_title.as_deref(),
+                                    &blocked_apps,
+                                ) {
+                                    continue;
+                                }
+                            }
                             let _ = std::fs::create_dir_all(&clip_dir);
                             let now_secs = filo_core::entitlements::now_unix_secs();
                             let filename = format!("screenshot-{now_secs}.png");

@@ -30,14 +30,21 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          FILO_PRO_ED25519_PUBKEY_HEX: ${{ secrets.FILO_PRO_ED25519_PUBKEY_HEX }}
         run: |
-          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
             [ -n "${!v:-}" ] || unset "$v"
           done
           if [ -z "${APPLE_CERTIFICATE:-}" ] || [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
             unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
           fi
-          cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles app --config src-tauri/tauri.ci.conf.json
+          UPDATER_FLAGS=""
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            UPDATER_FLAGS="--config src-tauri/tauri.ci.conf.json"
+          fi
+          cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles app $UPDATER_FLAGS
           cd ..
           if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
             chmod +x desktop/scripts/sign-macos-adhoc.sh
@@ -56,7 +63,10 @@ jobs:
           rm -rf "$STAGE"
       - uses: softprops/action-gh-release@v2
         with:
-          files: target/release/bundle/dmg/*.dmg
+          files: |
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/macos/*.tar.gz
+            target/release/bundle/macos/*.sig
 
   build-windows:
     runs-on: windows-latest
@@ -77,12 +87,26 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-win-x64.tgz" -OutFile pdfium.tgz
           tar -xzf pdfium.tgz bin/pdfium.dll
           Move-Item bin/pdfium.dll desktop/src-tauri/resources/pdfium.dll -Force
-      - run: cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles nsis,msi --config src-tauri/tauri.ci.conf.json
+      - env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          FILO_PRO_ED25519_PUBKEY_HEX: ${{ secrets.FILO_PRO_ED25519_PUBKEY_HEX }}
+        shell: pwsh
+        run: |
+          $updaterFlags = @()
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            $updaterFlags = @("--config", "src-tauri/tauri.ci.conf.json")
+          }
+          cd desktop
+          pnpm install --frozen-lockfile
+          pnpm tauri build --bundles nsis,msi @updaterFlags
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.sig
             target/release/bundle/msi/*.msi
+            target/release/bundle/msi/*.sig
 
   build-linux:
     runs-on: ubuntu-24.04
@@ -108,9 +132,18 @@ jobs:
           mv lib/libpdfium.so desktop/src-tauri/resources/libpdfium.so
       - env:
           NO_STRIP: "true"
-        run: cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles deb,appimage --config src-tauri/tauri.ci.conf.json
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          FILO_PRO_ED25519_PUBKEY_HEX: ${{ secrets.FILO_PRO_ED25519_PUBKEY_HEX }}
+        run: |
+          UPDATER_FLAGS=""
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            UPDATER_FLAGS="--config src-tauri/tauri.ci.conf.json"
+          fi
+          cd desktop && pnpm install --frozen-lockfile && pnpm tauri build --bundles deb,appimage $UPDATER_FLAGS
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.sig

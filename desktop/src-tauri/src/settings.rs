@@ -129,8 +129,10 @@ pub struct AppSettings {
     pub confirm_before_insert: bool,
     #[serde(default = "default_single_key_trigger")]
     pub single_key_trigger: String,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub ambient_pill_enabled: bool,
+    #[serde(default)]
+    pub clipboard_ocr_capture: bool,
     #[serde(default = "default_true")]
     pub ide_at_path_enabled: bool,
     #[serde(default = "default_true")]
@@ -187,6 +189,7 @@ impl Default for AppSettings {
             confirm_before_insert: false,
             single_key_trigger: default_single_key_trigger(),
             ambient_pill_enabled: true,
+            clipboard_ocr_capture: false,
             ide_at_path_enabled: true,
             screen_context_enabled: true,
             screen_context_blocked_apps: Vec::new(),

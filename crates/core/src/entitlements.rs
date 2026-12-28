@@ -157,13 +157,16 @@ pub fn sync_week_window(stats: &mut LocalReflexStats, unix_secs: i64) -> bool {
     changed
 }
 
-/// Raw 32-byte Ed25519 verifying key for offline Pro licenses (no private key ever ships in binary).
-const DEFAULT_ED25519_PUBKEY: [u8; 32] = [
+/// Verifying Ed25519 key for offline test signing ONLY (`#[cfg(test)]`).
+/// Production binaries require `FILO_PRO_ED25519_PUBKEY_HEX` injected at build time so no
+/// signing seed from this open repository can ever mint valid production Pro keys.
+#[cfg(test)]
+const TEST_ED25519_PUBKEY: [u8; 32] = [
     38, 205, 9, 152, 151, 7, 50, 239, 216, 8, 173, 129, 85, 95, 233, 147, 170, 39, 226, 249, 222,
     251, 184, 49, 193, 164, 179, 70, 44, 234, 116, 80,
 ];
 
-fn active_verifying_pubkey() -> [u8; 32] {
+fn active_verifying_pubkey() -> Option<[u8; 32]> {
     if let Some(hex_str) = option_env!("FILO_PRO_ED25519_PUBKEY_HEX") {
         let clean = hex_str.trim();
         if clean.len() == 64 {
@@ -178,31 +181,54 @@ fn active_verifying_pubkey() -> [u8; 32] {
                 }
             }
             if ok {
-                return out;
+                return Some(out);
             }
         }
     }
-    DEFAULT_ED25519_PUBKEY
+    #[cfg(test)]
+    {
+        Some(TEST_ED25519_PUBKEY)
+    }
+    #[cfg(not(test))]
+    {
+        None
+    }
 }
 
-/// Verify an offline Ed25519-signed Pro license key (`FILO-PRO-<payload_b64url>.<sig_b64url>`).
-pub fn verify_offline_pro_key(raw: &str) -> bool {
+fn unix_secs_to_yyyymmdd(unix_secs: i64) -> u32 {
+    // Civil date from Unix days (Howard Hinnant's algorithm)
+    let z = unix_secs.div_euclid(86_400) + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u32;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let yr = (y + if m <= 2 { 1 } else { 0 }).max(1970) as u32;
+    yr * 10_000 + m * 100 + d
+}
+
+/// Verify an offline Ed25519-signed Pro license key (`FILO-PRO-<payload_b64url>.<sig_b64url>`)
+/// including payload kind and `YYYYMMDD` expiry check against `unix_secs`.
+pub fn verify_offline_pro_key_at(raw: &str, unix_secs: i64) -> bool {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     use ring::signature::{UnparsedPublicKey, ED25519};
 
     let clean = raw.trim();
-    let rest = if clean.len() >= 9
-        && (clean[..9].eq_ignore_ascii_case("FILO-PRO-")
-            || clean[..9].eq_ignore_ascii_case("FILO-REF-"))
-    {
-        &clean[9..]
+    let expected_kind = if clean.len() >= 9 && clean[..9].eq_ignore_ascii_case("FILO-PRO-") {
+        "PRO"
+    } else if clean.len() >= 9 && clean[..9].eq_ignore_ascii_case("FILO-REF-") {
+        "REF"
     } else {
         return false;
     };
+    let rest = &clean[9..];
     let Some((payload_b64, sig_b64)) = rest.split_once('.') else {
         return false;
     };
-    if payload_b64.is_empty() || sig_b64.is_empty() {
+    if payload_b64.is_empty() || sig_b64.is_empty() || sig_b64.contains('.') {
         return false;
     }
     let Ok(payload_bytes) = URL_SAFE_NO_PAD.decode(payload_b64) else {
@@ -211,12 +237,44 @@ pub fn verify_offline_pro_key(raw: &str) -> bool {
     if payload_bytes.is_empty() || payload_bytes.len() > 128 {
         return false;
     }
+    let Ok(payload_str) = std::str::from_utf8(&payload_bytes) else {
+        return false;
+    };
+    let mut parts = payload_str.split(':');
+    let Some(kind_part) = parts.next() else {
+        return false;
+    };
+    let Some(tag_part) = parts.next() else {
+        return false;
+    };
+    let Some(exp_part) = parts.next() else {
+        return false;
+    };
+    if parts.next().is_some()
+        || kind_part != expected_kind
+        || tag_part.trim().is_empty()
+        || exp_part.len() != 8
+    {
+        return false;
+    }
+    let Ok(exp_yyyymmdd) = exp_part.parse::<u32>() else {
+        return false;
+    };
+    if exp_yyyymmdd < unix_secs_to_yyyymmdd(unix_secs) {
+        return false;
+    }
     let Ok(sig_bytes) = URL_SAFE_NO_PAD.decode(sig_b64) else {
         return false;
     };
-    let pubkey = active_verifying_pubkey();
+    let Some(pubkey) = active_verifying_pubkey() else {
+        return false;
+    };
     let verifier = UnparsedPublicKey::new(&ED25519, &pubkey);
     verifier.verify(payload_b64.as_bytes(), &sig_bytes).is_ok()
+}
+
+pub fn verify_offline_pro_key(raw: &str) -> bool {
+    verify_offline_pro_key_at(raw, now_unix_secs())
 }
 
 /// Sign a deterministic dev/test offline Pro token using an Ed25519 seed (testing/local issuance only).
@@ -260,7 +318,7 @@ pub fn compute_quota_status(stats: &LocalReflexStats, unix_secs: i64) -> QuotaSt
     let has_license = stats
         .offline_license_key
         .as_deref()
-        .is_some_and(verify_offline_pro_key);
+        .is_some_and(|k| verify_offline_pro_key_at(k, unix_secs));
     let bonus_days = if stats.bonus_pro_until_unix > unix_secs {
         ((stats.bonus_pro_until_unix - unix_secs) / 86_400).max(1) as u32
     } else {
@@ -349,9 +407,15 @@ mod tests {
         assert_eq!(stats.weekly_grabs_count, 0);
 
         let key = generate_offline_pro_key("PRO", "TEAM");
-        assert!(verify_offline_pro_key(&key));
-        assert!(!verify_offline_pro_key("FILO-PRO-TEAM-0000"));
-        stats.offline_license_key = Some(key);
+        assert!(verify_offline_pro_key_at(&key, wed));
+        assert!(!verify_offline_pro_key_at("FILO-PRO-TEAM-0000", wed));
+        // Preserving exact case keeps Base64URL payload/sig valid; uppercasing would corrupt it.
+        assert_ne!(key, key.to_ascii_uppercase());
+        assert!(!verify_offline_pro_key_at(&key.to_ascii_uppercase(), wed));
+        // Expired license (2027-01-05 > 2026-12-31) must be rejected cleanly.
+        assert!(!verify_offline_pro_key_at(&key, wed + 14 * 86_400));
+
+        stats.offline_license_key = Some(key.trim().to_string());
         let quota = compute_quota_status(&stats, mon_next);
         assert_eq!(quota.tier, "pro");
     }

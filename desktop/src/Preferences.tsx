@@ -125,7 +125,7 @@ export function Preferences() {
   const [perms, setPerms] = useState<PermissionStatus | null>(null)
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([])
   const [installingMcp, setInstallingMcp] = useState<string | null>(null)
-  const [appVersion, setAppVersion] = useState('0.4.3')
+  const [appVersion, setAppVersion] = useState('0.4.4')
   const [showAdvancedEngines, setShowAdvancedEngines] = useState(false)
 
   const [mcpSnippet, setMcpSnippet] = useState('')
@@ -726,8 +726,17 @@ export function Preferences() {
                   <div>
                     <div className="flex items-center gap-2 text-[13.5px] font-medium">
                       <span>Single-Key Reflex Trigger</span>
-                      {reflexMetrics && (settings.singleKeyTrigger ?? (pCopy.os === 'linux' ? 'disabled' : 'right_option')) !== 'disabled' && (
-                        reflexMetrics.singleKeyChordSafe !== false ? (
+                      {pCopy.os === 'linux' ? (
+                        <span
+                          data-testid="cc-single-key-chord-status"
+                          className="rounded-full bg-[#F5F2EC] px-2 py-0.5 text-[10.5px] font-medium text-[#57534E]"
+                        >
+                          Mac &amp; Windows only
+                        </span>
+                      ) : (
+                        reflexMetrics &&
+                        (settings.singleKeyTrigger ?? 'right_option') !== 'disabled' &&
+                        (reflexMetrics.singleKeyChordSafe !== false ? (
                           <span
                             data-testid="cc-single-key-chord-status"
                             className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]"
@@ -743,11 +752,13 @@ export function Preferences() {
                           >
                             Grant Accessibility for chord safety
                           </button>
-                        )
+                        ))
                       )}
                     </div>
                     <div className="text-[12px] text-[#8C877E]">
-                      Hold one modifier key to speak, or tap quickly for text search — keeps {pCopy.os === 'macos' ? '⌥+Space' : 'Alt+Space'} working too.
+                      {pCopy.os === 'linux'
+                        ? 'Single-key modifier wake is not yet supported on Linux Wayland/X11 — use Alt+Space.'
+                        : `Hold one modifier key to speak, or tap quickly for text search — keeps ${pCopy.os === 'macos' ? '⌥+Space' : 'Alt+Space'} working too.`}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5" data-testid="cc-single-key-picker">
@@ -757,14 +768,19 @@ export function Preferences() {
                       { id: 'right_command', label: pCopy.os === 'macos' ? 'Right ⌘' : 'Right Ctrl' },
                       { id: 'disabled', label: 'Off' },
                     ].map((opt) => {
-                      const active = (settings.singleKeyTrigger ?? (pCopy.os === 'linux' ? 'disabled' : 'right_option')) === opt.id
+                      const linuxLocked = pCopy.os === 'linux' && opt.id !== 'disabled'
+                      const active =
+                        (pCopy.os === 'linux'
+                          ? 'disabled'
+                          : settings.singleKeyTrigger ?? 'right_option') === opt.id
                       return (
                         <button
                           key={opt.id}
                           type="button"
+                          disabled={linuxLocked}
                           data-testid={`cc-single-key-${opt.id}`}
                           onClick={() => void saveSettings({ singleKeyTrigger: opt.id })}
-                          className={`rounded-full px-3 py-1 text-[11.5px] font-medium transition ${
+                          className={`rounded-full px-3 py-1 text-[11.5px] font-medium transition disabled:opacity-45 ${
                             active
                               ? 'bg-[#1D4ED8] text-white'
                               : 'border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] text-[#57534E] hover:text-[#141413]'
@@ -793,6 +809,26 @@ export function Preferences() {
                   onChange={(ambientPillEnabled) => void saveSettings({ ambientPillEnabled })}
                 />
               </div>
+
+              {settings.ambientPillEnabled !== false && (
+                <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                  <div>
+                    <div className="text-[13.5px] font-medium">
+                      Index Copied Clipboard Screenshots (Opt-In)
+                    </div>
+                    <div className="text-[12px] text-[#8C877E]">
+                      Saves copied images briefly (auto-deleted after 24h; skips password managers &amp; private windows)
+                    </div>
+                  </div>
+                  <SliderToggle
+                    testId="prefs-toggle-clipboard-ocr"
+                    ariaLabel="Index Copied Clipboard Screenshots"
+                    accent="green"
+                    checked={Boolean(settings.clipboardOcrCapture)}
+                    onChange={(clipboardOcrCapture) => void saveSettings({ clipboardOcrCapture })}
+                  />
+                </div>
+              )}
 
               <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                 <div>
@@ -1138,12 +1174,15 @@ export function Preferences() {
                   <div>
                     <div className="flex items-center gap-2 text-[13.5px] font-medium">
                       <span>Screen Context Awareness</span>
+                      <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-medium text-[#B45309]">
+                        Beta
+                      </span>
                       <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] text-[#15803D]">
                         0 MB Idle
                       </span>
                     </div>
                     <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                      Reads active window title and focused draft text in RAM so phrases like &ldquo;this email&rdquo; resolve automatically
+                      Checks the active window title in RAM (plus Accessibility text when granted) so phrases like &ldquo;this email&rdquo; rank relevant files higher
                     </div>
                   </div>
                   <SliderToggle
@@ -1183,6 +1222,9 @@ export function Preferences() {
                   <div>
                     <div className="flex items-center gap-2 text-[13.5px] font-medium">
                       <span>Hands-Free Wake (&ldquo;Hey Fi/o&rdquo;)</span>
+                      <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-medium text-[#B45309]">
+                        Beta
+                      </span>
                       {settings.handsFreeEnabled && (
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
@@ -1202,7 +1244,7 @@ export function Preferences() {
                       )}
                     </div>
                     <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                      Opt-in wake listener with built-in mic preference, automatic call mute, and verbal &ldquo;paste it&rdquo; confirmation
+                      Opt-in wake listener (best for brief queries after calibrating 3 samples), automatic call shield, and verbal &ldquo;paste it&rdquo; confirm
                     </div>
                   </div>
                   <SliderToggle
@@ -1210,7 +1252,15 @@ export function Preferences() {
                     ariaLabel="Hands-Free Wake Mode"
                     accent="terracotta"
                     checked={Boolean(settings.handsFreeEnabled)}
-                    onChange={(handsFreeEnabled) => void saveSettings({ handsFreeEnabled })}
+                    onChange={(handsFreeEnabled) => {
+                      if (handsFreeEnabled && (handsFreeStatus?.sampleCount ?? 0) === 0) {
+                        setCalibrationNotice(
+                          'Record at least 1 "Hey Fi/o" sample below before turning Hands-Free Wake on.',
+                        )
+                        return
+                      }
+                      void saveSettings({ handsFreeEnabled })
+                    }}
                   />
                 </div>
 
@@ -2245,7 +2295,7 @@ export function Preferences() {
                     </div>
                   ) : updateCheck.error ? (
                     <div className="text-[#57534E]">
-                      Update check unavailable offline ({updateCheck.error}). Running v
+                      Could not fetch update feed ({updateCheck.error}). You are running v
                       {updateCheck.currentVersion}.
                     </div>
                   ) : (

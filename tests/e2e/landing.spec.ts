@@ -30,26 +30,26 @@ test.describe('Fi/o Landing Page', () => {
     const downloadBtn = page.getByTestId('landing-download-btn')
     await expect(downloadBtn).toBeVisible()
     await expect(downloadBtn).toHaveText(/Download/)
-    await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.4.3_aarch64.dmg')
+    await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.4.4_aarch64.dmg')
 
-    const dmgResp = await request.head(`${BASE}/downloads/Filo_0.4.3_aarch64.dmg`)
+    const dmgResp = await request.head(`${BASE}/downloads/Filo_0.4.4_aarch64.dmg`)
     expect(dmgResp.status()).toBe(200)
     const dmgSize = Number(dmgResp.headers()['content-length'] ?? 0)
     expect(dmgSize).toBeGreaterThan(1_000_000)
 
-    // Header platform dropdown: macOS .dmg, Windows .exe, Linux .AppImage (GitHub v0.4.3)
+    // Header platform dropdown: macOS .dmg, Windows .exe, Linux .AppImage (GitHub v0.4.4)
     await page.getByTestId('header-download-dropdown').click()
     const macOption = page.getByTestId('platform-option-macos')
-    await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.4.3_aarch64.dmg')
+    await expect(macOption).toHaveAttribute('href', '/downloads/Filo_0.4.4_aarch64.dmg')
     const winOption = page.getByTestId('platform-option-windows')
     await expect(winOption).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_x64-setup.exe',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.4/Filo_0.4.4_x64-setup.exe',
     )
     const linuxOption = page.getByTestId('platform-option-linux')
     await expect(linuxOption).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_amd64.AppImage',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.4/Filo_0.4.4_amd64.AppImage',
     )
     const extResp = await request.head(`${BASE}/downloads/Filo_Chrome_Edge_Extension_v0.3.0.zip`)
     expect(extResp.status()).toBe(200)
@@ -103,12 +103,12 @@ test.describe('Fi/o Landing Page', () => {
     await page.getByTestId('help-tab-windows').click()
     await expect(page.getByTestId('help-download-windows')).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_x64-setup.exe',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.4/Filo_0.4.4_x64-setup.exe',
     )
     await page.getByTestId('help-tab-linux').click()
     await expect(page.getByTestId('help-download-linux')).toHaveAttribute(
       'href',
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.3/Filo_0.4.3_amd64.AppImage',
+      'https://github.com/Practical-APM/filo/releases/download/v0.4.4/Filo_0.4.4_amd64.AppImage',
     )
     await expect(page.getByTestId('help-tab-extension')).toBeVisible()
     await page.getByTestId('help-tab-macos').click()
@@ -132,7 +132,11 @@ test.describe('Fi/o Landing Page', () => {
     await expect(page.getByTestId('performance-page')).toBeVisible()
     const perfTable = page.getByTestId('performance-metrics-table')
     await expect(perfTable).toBeVisible()
+    await expect(page.getByTestId('perf-version-v0.4.4')).toBeVisible()
+    await expect(perfTable).toContainText('1.77 MB extra')
+    await expect(perfTable).toContainText('0.33 ms')
     await expect(page.getByTestId('perf-version-v0.4.3')).toBeVisible()
+    await page.getByTestId('perf-version-v0.4.3').click()
     await expect(perfTable).toContainText('1.84 MB extra')
     await expect(perfTable).toContainText('0.32 ms')
     await expect(page.getByTestId('perf-version-v0.4.1')).toBeVisible()
@@ -215,6 +219,8 @@ test.describe('Fi/o Landing Page', () => {
     // Navigate to Release Notes page & verify plain-English PM entries + live interactive prototypes
     await page.getByTestId('nav-releases').click()
     await expect(page.getByTestId('releases-page')).toBeVisible()
+    await expect(page.getByTestId('release-card-v0.4.4')).toBeVisible()
+    await expect(page.getByTestId('release-demo-v0.4.4')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.4.3')).toBeVisible()
     await expect(page.getByTestId('release-demo-v0.4.3')).toBeVisible()
     await expect(page.getByTestId('release-card-v0.4.1')).toBeVisible()
@@ -389,15 +395,15 @@ test.describe('Fi/o Landing Page', () => {
     })
     expect(badLicRes.status()).toBe(400)
 
-    const licRes = await request.post(`${BASE}/api/licenses`, {
+    // Public-repo dev_seed keys must be rejected cleanly when no production pubkey is provisioned
+    const devSeedLicRes = await request.post(`${BASE}/api/licenses`, {
       data: {
         licenseKey:
           'FILO-PRO-UFJPOkVBUkxZMjY6MjAyNjEyMzE.4Tl70te7GcYMzUig_k-599mGkDIhM1m4PPThFYxZB6MQ8A0BHCv0kBBSIm5cJAjovIzqhUqf-T2FIMJL2tQCAQ',
       },
     })
-    expect(licRes.ok()).toBeTruthy()
-    const licJson = await licRes.json()
-    expect(licJson.active).toBe(true)
-    expect(licJson.pricing.globalUsd).toBe('$12/mo')
+    expect(devSeedLicRes.status()).toBe(400)
+    const devSeedJson = await devSeedLicRes.json()
+    expect(devSeedJson.active).toBe(false)
   })
 })

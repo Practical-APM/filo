@@ -489,6 +489,7 @@ fn collect_metadata(
 
     let metadata = std::fs::metadata(path).ok()?;
     let size_bytes = metadata.len();
+    let is_cloud_stub = is_cloud_only_stub(&metadata);
     let modified_at = metadata
         .modified()
         .ok()
@@ -511,10 +512,52 @@ fn collect_metadata(
             extension,
             size_bytes,
             modified_at,
-            content_hash: None,
+            content_hash: if is_cloud_stub {
+                Some("cloud-stub".to_string())
+            } else {
+                None
+            },
             local_cache_path: None,
         },
     ))
+}
+
+/// Detect evicted macOS FileProvider / iCloud (`SF_DATALESS`) or Windows OneDrive/Dropbox
+/// online-only stubs strictly via filesystem metadata (`stat`) so indexing never triggers
+/// background cloud downloads or violates local-only zero-egress guarantees.
+fn is_cloud_only_stub(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const SF_DATALESS: u32 = 0x4000_0000;
+        let flags = metadata.st_flags();
+        if (flags & SF_DATALESS) != 0 || (metadata.len() > 0 && metadata.st_blocks() == 0) {
+            return true;
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+        const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+        const FILE_ATTRIBUTE_UNPINNED: u32 = 0x0010_0000;
+        const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+        let attrs = metadata.file_attributes();
+        if (attrs
+            & (FILE_ATTRIBUTE_OFFLINE
+                | FILE_ATTRIBUTE_RECALL_ON_OPEN
+                | FILE_ATTRIBUTE_UNPINNED
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
+            != 0
+        {
+            return true;
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = metadata;
+    }
+    false
 }
 
 fn index_file_content(
@@ -525,8 +568,12 @@ fn index_file_content(
     deep_parse: bool,
     ocr_enabled: bool,
 ) -> (bool, bool) {
+    let is_cloud_stub = meta.content_hash.as_deref() == Some("cloud-stub");
+    if is_cloud_stub {
+        meta.content_hash = None;
+    }
     let fmt = classify_extension(path);
-    let ocr_active = deep_parse && ocr_enabled;
+    let ocr_active = deep_parse && ocr_enabled && !is_cloud_stub;
     let ocr_pending_for_format =
         ocr_active && matches!(fmt, SupportedFormat::Image | SupportedFormat::Pdf);
 
@@ -540,6 +587,13 @@ fn index_file_content(
         .unwrap_or(true)
     {
         return (false, false);
+    }
+
+    if is_cloud_stub || matches!(fmt, SupportedFormat::MetadataOnly) {
+        let stored = db
+            .upsert_indexed_file_with_ocr(&meta, &crate::parsers::ParsedDocument::default(), true)
+            .is_ok();
+        return (stored, false);
     }
 
     meta.content_hash = file_content_hash(path, meta.size_bytes);

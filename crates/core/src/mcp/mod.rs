@@ -111,11 +111,30 @@ pub struct McpHttpSharedState {
     pub pending_handoff: Mutex<Option<StagedHandoffBatch>>,
 }
 
+pub fn generate_ephemeral_token() -> String {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut bytes = [0u8; 16];
+    let rng = SystemRandom::new();
+    if rng.fill(&mut bytes).is_err() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        return format!("filo-{nanos:032x}");
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 impl McpHttpSharedState {
     pub fn new(policy: McpPolicy, bridge_token: String) -> Self {
+        let token = if bridge_token.trim().is_empty() {
+            generate_ephemeral_token()
+        } else {
+            bridge_token.trim().to_string()
+        };
         Self {
             policy: Mutex::new(policy),
-            bridge_token,
+            bridge_token: token,
             pending_handoff: Mutex::new(None),
         }
     }
@@ -1156,6 +1175,10 @@ impl McpHttpHandle {
         })
     }
 
+    pub fn bridge_token(&self) -> &str {
+        &self.shared.bridge_token
+    }
+
     pub fn update_policy(&self, policy: McpPolicy) {
         if let Ok(mut g) = self.shared.policy.lock() {
             *g = policy;
@@ -1178,14 +1201,67 @@ impl Drop for McpHttpHandle {
     }
 }
 
+fn is_allowed_loopback_host(host: &str) -> bool {
+    let clean = host.trim().to_ascii_lowercase();
+    if clean.is_empty() {
+        return true;
+    }
+    let without_port = if clean.starts_with('[') {
+        clean.split(']').next().unwrap_or("")
+    } else {
+        clean.split(':').next().unwrap_or("")
+    };
+    matches!(without_port, "127.0.0.1" | "localhost" | "[::1" | "::1")
+}
+
+fn validated_extension_origin(origin: &str) -> Option<&str> {
+    let trimmed = origin.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("chrome-extension://")
+        || lower.starts_with("moz-extension://")
+        || lower.starts_with("safari-web-extension://")
+        || lower.starts_with("tauri://")
+        || lower == "http://tauri.localhost"
+        || lower == "https://tauri.localhost"
+    {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() || ab.is_empty() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn write_http_response(
     stream: &mut TcpStream,
     status: &str,
     content_type: &str,
     body: &str,
+    allowed_origin: Option<&str>,
 ) -> std::io::Result<()> {
+    let cors_headers = if let Some(origin) = allowed_origin {
+        format!(
+            "Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\nAccess-Control-Allow-Headers: Content-Type, X-Filo-Token, Authorization\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+        )
+    } else {
+        "Vary: Origin\r\n".to_string()
+    };
     let resp = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, X-Filo-Token\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n{cors_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
         body
     );
@@ -1209,6 +1285,8 @@ fn handle_http_connection(
 
     let mut content_length = 0usize;
     let mut provided_token = String::new();
+    let mut host_header = String::new();
+    let mut origin_header = String::new();
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header)? == 0 {
@@ -1223,12 +1301,54 @@ fn handle_http_connection(
                 content_length = v.trim().parse().unwrap_or(0);
             } else if k.eq_ignore_ascii_case("x-filo-token") {
                 provided_token = v.trim().to_string();
+            } else if k.eq_ignore_ascii_case("authorization") && provided_token.is_empty() {
+                if let Some(bearer) = v
+                    .trim()
+                    .strip_prefix("Bearer ")
+                    .or_else(|| v.trim().strip_prefix("bearer "))
+                {
+                    provided_token = bearer.trim().to_string();
+                }
+            } else if k.eq_ignore_ascii_case("host") {
+                host_header = v.trim().to_string();
+            } else if k.eq_ignore_ascii_case("origin") {
+                origin_header = v.trim().to_string();
             }
         }
     }
 
+    if !is_allowed_loopback_host(&host_header) {
+        return write_http_response(
+            &mut stream,
+            "403 Forbidden",
+            "application/json",
+            r#"{"error":"invalid loopback Host header"}"#,
+            None,
+        );
+    }
+
+    let validated_origin = if origin_header.is_empty() {
+        None
+    } else if let Some(allowed) = validated_extension_origin(&origin_header) {
+        Some(allowed)
+    } else {
+        return write_http_response(
+            &mut stream,
+            "403 Forbidden",
+            "application/json",
+            r#"{"error":"browser origin not permitted"}"#,
+            None,
+        );
+    };
+
     if request_line.starts_with("OPTIONS ") {
-        return write_http_response(&mut stream, "204 No Content", "text/plain", "");
+        return write_http_response(
+            &mut stream,
+            "204 No Content",
+            "text/plain",
+            "",
+            validated_origin,
+        );
     }
 
     let path = request_line
@@ -1244,26 +1364,41 @@ fn handle_http_connection(
             "status": "ok",
             "server": "filo-mcp",
             "version": env!("CARGO_PKG_VERSION"),
+            "authRequired": true,
             "toolsCount": 7
         })
         .to_string();
-        return write_http_response(&mut stream, "200 OK", "application/json", &body);
+        return write_http_response(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            &body,
+            validated_origin,
+        );
+    }
+
+    if !constant_time_eq(&provided_token, &shared.bridge_token) {
+        return write_http_response(
+            &mut stream,
+            "401 Unauthorized",
+            "application/json",
+            r#"{"error":"valid X-Filo-Token header required"}"#,
+            validated_origin,
+        );
     }
 
     if request_line.starts_with("GET ") && path == "/manifest.json" {
         let body = mcp_manifest(port).to_string();
-        return write_http_response(&mut stream, "200 OK", "application/json", &body);
+        return write_http_response(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            &body,
+            validated_origin,
+        );
     }
 
     if path == "/v1/handoff/latest" || path == "/v1/handoff/consume" {
-        if !shared.bridge_token.is_empty() && provided_token != shared.bridge_token {
-            return write_http_response(
-                &mut stream,
-                "401 Unauthorized",
-                "application/json",
-                r#"{"error":"invalid X-Filo-Token"}"#,
-            );
-        }
         if request_line.starts_with("POST ") && path == "/v1/handoff/consume" {
             if let Ok(mut g) = shared.pending_handoff.lock() {
                 *g = None;
@@ -1273,6 +1408,7 @@ fn handle_http_connection(
                 "200 OK",
                 "application/json",
                 r#"{"ok":true}"#,
+                validated_origin,
             );
         }
         let batch_opt = shared.pending_handoff.lock().ok().and_then(|g| g.clone());
@@ -1282,6 +1418,7 @@ fn handle_http_connection(
                 "200 OK",
                 "application/json",
                 r#"{"pending":false,"files":[]}"#,
+                validated_origin,
             );
         };
         let mut encoded_files = Vec::new();
@@ -1311,7 +1448,13 @@ fn handle_http_connection(
             "files": encoded_files,
         })
         .to_string();
-        return write_http_response(&mut stream, "200 OK", "application/json", &body);
+        return write_http_response(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            &body,
+            validated_origin,
+        );
     }
 
     let mut body_buf = vec![0u8; content_length.min(1024 * 1024)];
@@ -1342,12 +1485,24 @@ fn handle_http_connection(
         .to_string();
         let reply = handle_mcp_request_with_policy(&rpc_wrap, db, Some(embedder), &policy)
             .unwrap_or_else(|| "{}".to_string());
-        return write_http_response(&mut stream, "200 OK", "application/json", &reply);
+        return write_http_response(
+            &mut stream,
+            "200 OK",
+            "application/json",
+            &reply,
+            validated_origin,
+        );
     }
 
     let reply = handle_mcp_request_with_policy(body_str.trim(), db, Some(embedder), &policy)
         .unwrap_or_else(|| "{}".to_string());
-    write_http_response(&mut stream, "200 OK", "application/json", &reply)
+    write_http_response(
+        &mut stream,
+        "200 OK",
+        "application/json",
+        &reply,
+        validated_origin,
+    )
 }
 
 #[cfg(test)]
@@ -1520,5 +1675,91 @@ mod tests {
         let m = mcp_manifest(3791);
         assert_eq!(m["tools"].as_array().map_or(0, Vec::len), 7);
         assert_eq!(m["transports"]["http"]["restCall"], "/v1/call");
+    }
+
+    #[test]
+    fn http_bridge_enforces_token_origin_and_host_on_all_data_routes() {
+        let tmp_dir = tempfile::tempdir().expect("tempdir");
+        let db_path = tmp_dir.path().join("mcp_auth.db");
+        {
+            let mut db = Database::open(&db_path).expect("init db");
+            let meta = FileMetadata {
+                source_type: SourceType::Local,
+                external_id: None,
+                uri: "/Users/sakar/Work/Q4_Roadmap.txt".to_string(),
+                filename: "Q4_Roadmap.txt".to_string(),
+                extension: "txt".to_string(),
+                size_bytes: 64,
+                modified_at: 1_700_000_000,
+                content_hash: None,
+                local_cache_path: None,
+            };
+            let _ = db.upsert_indexed_file(&meta, &ParsedDocument::default());
+        }
+
+        let probe = TcpListener::bind(("127.0.0.1", 0)).expect("bind port");
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+
+        let handle = McpHttpHandle::start(db_path, tmp_dir.path().to_path_buf(), port)
+            .expect("start http handle");
+        let token = handle.bridge_token().to_string();
+        assert!(
+            !token.is_empty(),
+            "empty bridge_token must auto-generate random token"
+        );
+
+        let send_raw = |req: &str| -> String {
+            let mut conn = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+            conn.write_all(req.as_bytes()).expect("write");
+            let mut resp = String::new();
+            let _ = conn.read_to_string(&mut resp);
+            resp
+        };
+
+        let mut health = String::new();
+        for _ in 0..20 {
+            let r = send_raw(&format!(
+                "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+            ));
+            if r.contains("200 OK") {
+                health = r;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(health.contains("200 OK"));
+        assert!(!health.contains("Access-Control-Allow-Origin: *"));
+
+        let body = r#"{"name":"list_recent_files","arguments":{"limit":5}}"#;
+        let unauth = send_raw(&format!(
+            "POST /v1/call HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ));
+        assert!(unauth.starts_with("HTTP/1.1 401 Unauthorized"));
+
+        let unauth_manifest = send_raw(&format!(
+            "GET /manifest.json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        ));
+        assert!(unauth_manifest.starts_with("HTTP/1.1 401 Unauthorized"));
+
+        let bad_origin = send_raw(&format!(
+            "POST /v1/call HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\nX-Filo-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ));
+        assert!(bad_origin.starts_with("HTTP/1.1 403 Forbidden"));
+
+        let bad_host = send_raw(&format!(
+            "GET /health HTTP/1.1\r\nHost: evil.rebind.example:{port}\r\nConnection: close\r\n\r\n"
+        ));
+        assert!(bad_host.starts_with("HTTP/1.1 403 Forbidden"));
+
+        let auth_ok = send_raw(&format!(
+            "POST /v1/call HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: chrome-extension://abcdef\r\nX-Filo-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ));
+        assert!(auth_ok.starts_with("HTTP/1.1 200 OK"));
+        assert!(auth_ok.contains("Access-Control-Allow-Origin: chrome-extension://abcdef"));
+        assert!(auth_ok.contains("Q4_Roadmap.txt"));
     }
 }

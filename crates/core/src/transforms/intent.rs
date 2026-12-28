@@ -751,7 +751,7 @@ pub fn resolve_transform_for_file(
         CommandActionHint::ConvertPdfToTxt
             if matches!(
                 ext.as_str(),
-                "docx" | "doc" | "md" | "markdown" | "txt" | "log" | "html" | "htm"
+                "docx" | "md" | "markdown" | "txt" | "log" | "html" | "htm"
             ) =>
         {
             Some(TransformAction::DocToText)
@@ -763,10 +763,7 @@ pub fn resolve_transform_for_file(
             Some(TransformAction::PdfPagesToPngZip)
         }
         CommandActionHint::ConvertPdfToPng
-            if matches!(
-                ext.as_str(),
-                "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif"
-            ) =>
+            if matches!(ext.as_str(), "jpg" | "jpeg" | "webp") =>
         {
             Some(TransformAction::ImageConvert {
                 format: ImageOutputFormat::Png,
@@ -774,9 +771,7 @@ pub fn resolve_transform_for_file(
             })
         }
         CommandActionHint::CompressPdf if ext == "pdf" => Some(TransformAction::PdfCompress),
-        CommandActionHint::CompressPdf
-            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp") =>
-        {
+        CommandActionHint::CompressPdf if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") => {
             Some(TransformAction::ImageConvert {
                 format: ImageOutputFormat::Jpg,
                 quality: 76,
@@ -791,7 +786,6 @@ pub fn resolve_transform_for_file(
             if matches!(
                 ext.as_str(),
                 "docx"
-                    | "doc"
                     | "md"
                     | "markdown"
                     | "txt"
@@ -812,10 +806,7 @@ pub fn resolve_transform_for_file(
         CommandActionHint::ConvertDocToPdf
         | CommandActionHint::ConvertImageToPdf
         | CommandActionHint::ImagesToPdf
-            if matches!(
-                ext.as_str(),
-                "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif"
-            ) =>
+            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") =>
         {
             Some(TransformAction::ImageToPdf)
         }

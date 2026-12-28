@@ -21,6 +21,41 @@ interface ReleaseEntry {
 
 const RELEASES: ReleaseEntry[] = [
   {
+    id: 'v0.4.4',
+    version: 'v0.4.4',
+    kind: 'Major Update',
+    date: 'Privacy Lock, Safe File Prep & Honest Fixes',
+    headline: 'Locks down local privacy, fixes PDF compression & Word exports, skips cloud-only files, and protects your clipboard.',
+    pmStory:
+      'Before chasing new features, we audited every corner of Fi/o for rough edges and safety gaps. Version 0.4.4 closes critical privacy holes, ensures long PDFs never lose pages when compressed, cleans up Word and accented PDF exports, stops indexing from downloading cloud files, and keeps every label honest across Mac, Windows, and Linux.',
+    highlights: [
+      {
+        badge: 'Fixed',
+        title: 'Safe multi-file uploads, locked local AI access & stricter license checks',
+        detail:
+          'Selecting 2+ files in the same folder now stages only the files you picked before opening an upload window—never surrounding files in Downloads. Your local AI connection requires a secret key on every request, blocks random websites from reading files, and fixes a bug where valid Pro license keys broke right after activation.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Compresses long PDFs cleanly, removes duplicate text & keeps photos upright',
+        detail:
+          'Compressing a PDF now keeps every single page (instead of stopping at 20) and keeps the smaller original if a file is already compact. PDF-to-Word and clean-text exports no longer repeat lines between paragraphs, accented letters stay readable in exported PDFs, portrait phone photos stay upright, and broken format buttons are hidden.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Zero accidental cloud downloads & opt-in clipboard screenshot saving',
+        detail:
+          'Indexing now skips online-only iCloud and OneDrive placeholders so your computer never downloads cloud files behind your back. Saving copied screenshots from your clipboard is now opt-in, auto-deletes temporary captures after 24 hours, and automatically ignores password managers and private browser windows.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Honest Beta labels, accurate screen hints & reliable recent-tray actions',
+        detail:
+          'Hands-Free Wake (now requiring at least 1 saved voice sample first) and Screen Context are clearly marked Beta, Fi/o no longer says it is reading an app when only the app name is visible, Actions now work cleanly on Just-Landed tray items, and Linux clearly notes its experimental status.',
+      },
+    ],
+  },
+  {
     id: 'v0.4.3',
     version: 'v0.4.3',
     kind: 'Major Update',
@@ -31,15 +66,15 @@ const RELEASES: ReleaseEntry[] = [
     highlights: [
       {
         badge: 'New',
-        title: 'Optional "Hey Fi/o" hands-free mode tuned to your voice',
+        title: 'Optional "Hey Fi/o" hands-free mode (Beta)',
         detail:
-          'Turn on Hands-Free Mode in Command Center and record three quick samples of "Hey Fi/o." Filo listens silently using under 2 MB of extra memory, only wakes up for your voice, and waits for one quick spoken follow-up if you adjust your request.',
+          'Turn on Hands-Free Mode (Beta) in Command Center after recording three quick samples of "Hey Fi/o." Filo listens silently using under 2 MB of extra memory and lets you speak a quick request.',
       },
       {
         badge: 'New',
-        title: 'Understands the email, chat, or document you have open',
+        title: 'Screen Context hints for your active window (Beta)',
         detail:
-          'When Fi/o wakes up, it glances only at the active window title and subject on your screen—and forgets it the moment you close Fi/o. Saying "send the latest contract" ranks the file matching that person or company straight to #1, and you can dismiss or block any app in one click.',
+          'When Fi/o wakes up, it checks only your active window title in RAM (plus deeper text when Accessibility is granted) and clears it when Fi/o closes. Saying "send the latest contract" boosts files matching that subject—and you can dismiss or pause any app in one click.',
       },
       {
         badge: 'New',

@@ -209,13 +209,9 @@ pub fn build_screen_context_snapshot(
             let ellipsis = if title.chars().count() > 34 { "…" } else { "" };
             Some(format!("{app} · {short_title}{ellipsis}"))
         }
-        (Some(app), None) => {
-            if let Some(first_ent) = entities.first() {
-                Some(format!("{app} · {first_ent}"))
-            } else {
-                Some(app.to_string())
-            }
-        }
+        (Some(app), None) => entities
+            .first()
+            .map(|first_ent| format!("{app} · {first_ent}")),
         (None, Some(title)) => Some(title.chars().take(36).collect()),
         (None, None) => None,
     };

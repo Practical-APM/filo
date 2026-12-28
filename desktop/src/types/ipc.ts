@@ -60,6 +60,7 @@ export interface AppSettings {
   confirmBeforeInsert?: boolean
   singleKeyTrigger?: 'right_option' | 'left_option' | 'right_command' | 'disabled' | string
   ambientPillEnabled?: boolean
+  clipboardOcrCapture?: boolean
   ideAtPathEnabled?: boolean
   screenContextEnabled?: boolean
   screenContextBlockedApps?: string[]

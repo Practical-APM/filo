@@ -395,6 +395,13 @@ export function App() {
     () => (results.length > 0 ? results : isShelfMode ? shelfItems : []),
     [results, isShelfMode, shelfItems],
   )
+  const findHitById = useCallback(
+    (fileId: string) =>
+      activeList.find((r) => r.fileId === fileId) ??
+      shelfItems.find((r) => r.fileId === fileId) ??
+      results.find((r) => r.fileId === fileId),
+    [activeList, results, shelfItems],
+  )
   const ideAtPathActive =
     ideAtPathEnabled && isIdeTargetApp(targetContext.targetApp) && !targetContext.isFileDialog
 
@@ -1785,7 +1792,8 @@ export function App() {
               >
                 <Sparkles className="h-3 w-3 shrink-0 text-[#1D4ED8]" />
                 <span className="truncate">
-                  Reading <strong className="font-medium text-[#141413]">{targetContext.screenContextLabel}</strong>
+                  {targetContext.screenContextEntities.length > 0 ? 'Reading' : 'Open window:'}{' '}
+                  <strong className="font-medium text-[#141413]">{targetContext.screenContextLabel}</strong>
                 </span>
               </span>
               <span className="flex shrink-0 items-center gap-2">
@@ -2243,7 +2251,7 @@ export function App() {
                 data-testid="overlay-copy-full-text"
                 disabled={copyingFullText}
                 onClick={() => {
-                  const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                  const hit = findHitById(previewInfo.fileId)
                   if (hit) void handleCopyFullText(hit)
                 }}
                 title="Copy full extracted text or sheet rows without staging a file"
@@ -2270,7 +2278,7 @@ export function App() {
                   type="button"
                   data-testid="overlay-confirm-insert-btn"
                   onClick={() => {
-                    const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                    const hit = findHitById(previewInfo.fileId)
                     if (!hit) return
                     if (
                       targetContext.directHandoffEnabled &&
@@ -2312,7 +2320,7 @@ export function App() {
                     } else if (e.key === 'Enter' && filteredActions[paletteIndex]) {
                       e.preventDefault()
                       e.stopPropagation()
-                      const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                      const hit = findHitById(previewInfo.fileId)
                       if (hit) {
                         void handleRunTransform(
                           hit,
@@ -2335,7 +2343,7 @@ export function App() {
                     type="button"
                     data-testid="overlay-palette-run-copy"
                     onClick={() => {
-                      const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                      const hit = findHitById(previewInfo.fileId)
                       if (hit) {
                         void handleRunTransform(hit, filteredActions[paletteIndex], true)
                       }
@@ -2349,7 +2357,7 @@ export function App() {
               </div>
               <div className="flex max-h-[84px] flex-wrap items-center gap-1.5 overflow-y-auto py-0.5">
                 {filteredActions.map((spec, idx) => {
-                  const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                  const hit = findHitById(previewInfo.fileId)
                   const busy = transformingId === spec.id
                   const isHighlighted = idx === paletteIndex
                   return (
@@ -2391,7 +2399,7 @@ export function App() {
                         if (e.key === 'Enter') {
                           e.preventDefault()
                           e.stopPropagation()
-                          const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                          const hit = findHitById(previewInfo.fileId)
                           if (!hit) return
                           void handleRunTransform(hit, {
                             id: 'pdf_split_custom',
@@ -2413,7 +2421,7 @@ export function App() {
                       type="button"
                       data-testid="overlay-split-range-btn"
                       onClick={() => {
-                        const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                        const hit = findHitById(previewInfo.fileId)
                         if (!hit) return
                         void handleRunTransform(hit, {
                           id: 'pdf_split_custom',
@@ -2439,7 +2447,7 @@ export function App() {
                       if (e.key === 'Enter') {
                         e.preventDefault()
                         e.stopPropagation()
-                        const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                        const hit = findHitById(previewInfo.fileId)
                         if (!hit || !renameDraft.trim()) return
                         void handleRunTransform(hit, {
                           id: 'stage_rename',
@@ -2461,7 +2469,7 @@ export function App() {
                     type="button"
                     data-testid="overlay-rename-copy-btn"
                     onClick={() => {
-                      const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                      const hit = findHitById(previewInfo.fileId)
                       if (!hit || !renameDraft.trim()) return
                       void handleRunTransform(hit, {
                         id: 'stage_rename',
@@ -2512,7 +2520,7 @@ export function App() {
                 if (e.key === 'Enter') {
                   e.preventDefault()
                   e.stopPropagation()
-                  const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                  const hit = findHitById(previewInfo.fileId)
                   if (hit) void handleSaveAlias(hit)
                 } else if (e.key === 'Escape') {
                   e.preventDefault()
@@ -2527,7 +2535,7 @@ export function App() {
               type="button"
               data-testid="overlay-alias-save"
               onClick={() => {
-                const hit = results.find((r) => r.fileId === previewInfo.fileId)
+                const hit = findHitById(previewInfo.fileId)
                 if (hit) void handleSaveAlias(hit)
               }}
               className="rounded-full bg-white border border-[rgba(20,20,19,0.12)] px-2.5 py-0.5 text-[11px] font-medium text-[#141413] hover:bg-[#FAF8F5]"

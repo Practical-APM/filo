@@ -27,21 +27,21 @@ function resolveVisitorDownload(): {
     if (sig.includes('win')) {
       return {
         href: WIN_DOWNLOAD_PATH,
-        filename: 'Filo_0.4.3_x64-setup.exe',
+        filename: 'Filo_0.4.4_x64-setup.exe',
         caption: 'Windows 10/11 · Single & multi-file drop · Folder access by your choice',
       }
     }
     if (sig.includes('linux') && !sig.includes('android')) {
       return {
         href: LINUX_DOWNLOAD_PATH,
-        filename: 'Filo_0.4.3_amd64.AppImage',
+        filename: 'Filo_0.4.4_amd64.AppImage',
         caption: 'Linux x64 (.AppImage) · Single & multi-file drop · Folder access by your choice',
       }
     }
   }
   return {
     href: DMG_DOWNLOAD_PATH,
-    filename: 'Filo_0.4.3_aarch64.dmg',
+    filename: 'Filo_0.4.4_aarch64.dmg',
     caption: 'Apple Silicon · Single & multi-file drop · Folder access by your choice',
   }
 }

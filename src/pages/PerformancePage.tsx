@@ -16,7 +16,7 @@ import {
   TrendingUp,
 } from 'lucide-react'
 
-type VersionId = 'v0.4.3' | 'v0.4.1' | 'v0.4' | 'v0.3.6' | 'v0.3' | 'v0.2'
+type VersionId = 'v0.4.4' | 'v0.4.3' | 'v0.4.1' | 'v0.4' | 'v0.3.6' | 'v0.3' | 'v0.2'
 type PlatformId = 'macos' | 'windows' | 'linux'
 
 interface UploadedBenchmarkReport {
@@ -195,9 +195,122 @@ const LOG_MATRIX: Record<
     }
   >
 > = {
+  'v0.4.4': {
+    macos: {
+      badge: 'Measured on Apple Silicon · Dec 28 (v0.4.4 Hardening Build)',
+      measured: true,
+      summarySpeed: '0.02 ms screen read · 0.49 ms wake check · 0.33 ms sheet · 22.6 ms meaning',
+      summaryMemory: '1.77 MB hands-free extra · 210.7 MB shared peak · 23.0 MB download',
+      summaryAccuracy: '100/100 wake phrase matches · 0/100 false wakes · 100% #1 picks',
+      rows: [
+        {
+          area: 'Hands-free background memory',
+          currentResult: '1.77 MB extra · 11.86 MB worker peak',
+          northStar: 'Under 20 MB extra',
+          status: 'Beats Goal',
+          whyItMatters: 'Requires saving at least one voice sample first so uncalibrated room noise never wakes the speech engine.',
+        },
+        {
+          area: 'Quiet-room CPU usage (per minute)',
+          currentResult: '8.48 ms per 60 seconds',
+          northStar: 'Under 50 ms / min',
+          status: 'Beats Goal',
+          whyItMatters: 'Skips heavy audio processing during silence so your battery lasts cleanly all day.',
+        },
+        {
+          area: 'Wake phrase check ("Hey Fi/o")',
+          currentResult: '0.49 ms typical · 100/100 match · 0 false wakes',
+          northStar: 'Under 10 ms · 0 false wakes',
+          status: 'Beats Goal',
+          whyItMatters: 'Lab score on voice samples (Beta in live rooms — calibrating 3 samples first keeps false wakes down).',
+        },
+        {
+          area: 'Screen context & voice commands',
+          currentResult: '0.02 ms screen read · 0.001 ms command',
+          northStar: 'Under 2 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Only displays a banner when an open window title or hint was actually read in RAM.',
+        },
+        {
+          area: 'Peak memory (shared test process)',
+          currentResult: '210.7 MB peak · 120.5 MB reading scans',
+          northStar: 'Under 200 MB',
+          status: 'Close',
+          whyItMatters: '15.4 MB heavier in the combined sequential test process; the live desktop app isolates AI search into a separate worker that unloads when idle.',
+        },
+        {
+          area: 'Scanning 322 files & 60,000 rows',
+          currentResult: '0.40 s total · 5.18 MB DB',
+          northStar: 'Under 1 s',
+          status: 'Beats Goal',
+          whyItMatters: 'Indexes a starter folder fast while skipping iCloud/OneDrive online-only files so nothing downloads.',
+        },
+        {
+          area: 'Spreadsheet & misspelled lookups',
+          currentResult: '0.33 ms sheet · 3.23 ms typo (100% found)',
+          northStar: 'Under 2 ms · 100%',
+          status: 'Beats Goal',
+          whyItMatters: 'Finds exact invoice rows and misspelled filenames immediately as you type or speak.',
+        },
+        {
+          area: 'Searching by meaning',
+          currentResult: '22.6 ms · 100% found',
+          northStar: 'Under 25 ms',
+          status: 'On Target',
+          whyItMatters: 'Finds what you meant even when zero words match the filename.',
+        },
+        {
+          area: 'Reading words inside scans & photos',
+          currentResult: '289.7 ms / page · 746.5 ms photo',
+          northStar: 'Under 500 ms / page',
+          status: 'On Target',
+          whyItMatters: 'Reads printed text inside PDFs and screenshots offline without internet or extra downloads.',
+        },
+        {
+          area: 'Safe file prep, AI bridge & guardrails',
+          currentResult: '0.19 ms AI bridge · 10.7 ms WebP · 0.32 ms doc PDF',
+          northStar: 'Under 3 ms AI bridge',
+          status: 'Beats Goal',
+          whyItMatters: 'Compresses all PDF pages without dropping any, avoids duplicate paragraphs, and locks local AI access behind a password token.',
+        },
+      ],
+    },
+    windows: {
+      badge: 'Hardened for Windows · Ready for community PC tests',
+      measured: false,
+      summarySpeed: 'All search, cloud-stub protection, and PDF fixes apply to Windows builds too',
+      summaryMemory: 'Target: under 70 MB at rest · light modern installer',
+      summaryAccuracy: 'Skips OneDrive online-only files automatically and isolates multi-file uploads safely',
+      rows: [
+        {
+          area: 'Keyword, Excel & Phase A Safety Fixes',
+          currentResult: 'Pending Windows check',
+          northStar: 'Under 2 ms search',
+          status: 'Pending',
+          whyItMatters: 'Shares the exact hardened core engine; live PC numbers appear once community Windows tests are uploaded.',
+        },
+      ],
+    },
+    linux: {
+      badge: 'Experimental on Linux (Best on X11) · Ready for community tests',
+      measured: false,
+      summarySpeed: 'Hardened search & file prep · Wayland global paste remains experimental',
+      summaryMemory: 'Target: under 70 MB at rest',
+      summaryAccuracy: 'Locks local AI access by token and protects multi-file folder handoffs',
+      rows: [
+        {
+          area: 'Keyword, Excel & Linux Experimental Status',
+          currentResult: 'Pending Linux check',
+          northStar: 'Under 2 ms search',
+          status: 'Pending',
+          whyItMatters: 'Core search and safety fixes are shared; live Linux hardware timing appears once community runs are shared.',
+        },
+      ],
+    },
+  },
   'v0.4.3': {
     macos: {
-      badge: 'Measured on Apple Silicon · Dec 28 (Current Build)',
+      badge: 'Measured on Apple Silicon · Dec 28 (v0.4.3 Tag)',
       measured: true,
       summarySpeed: '0.02 ms screen read · 0.50 ms wake check · 0.32 ms sheet · 21.9 ms meaning',
       summaryMemory: '1.84 MB hands-free extra · 195.3 MB shared peak · 23.0 MB download',
@@ -851,6 +964,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': 98.95,
       'v0.4.1': 98.95,
       'v0.4.3': 98.95,
+      'v0.4.4': 98.95,
     },
     values: {
       'v0.2': '97.89%',
@@ -859,6 +973,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': '98.95%',
       'v0.4.1': '98.95%',
       'v0.4.3': '98.95%',
+      'v0.4.4': '98.95%',
     },
     deltaLabel: (from, to) => {
       const score: Record<VersionId, number> = {
@@ -868,6 +983,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4': 98.95,
         'v0.4.1': 98.95,
         'v0.4.3': 98.95,
+        'v0.4.4': 98.95,
       }
       const d = Number((score[to] - score[from]).toFixed(2))
       if (d > 0) return { text: `+${d}% accuracy`, tone: 'better' }
@@ -887,6 +1003,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': 138.6,
       'v0.4.1': 152.7,
       'v0.4.3': 152.7,
+      'v0.4.4': 152.7,
     },
     values: {
       'v0.2': '130.0 ms',
@@ -895,6 +1012,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': '138.6 ms',
       'v0.4.1': '152.7 ms',
       'v0.4.3': '152.7 ms',
+      'v0.4.4': '152.7 ms',
     },
     deltaLabel: (from, to) => {
       const ms: Record<VersionId, number> = {
@@ -904,6 +1022,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4': 138.6,
         'v0.4.1': 152.7,
         'v0.4.3': 152.7,
+        'v0.4.4': 152.7,
       }
       const d = Number((ms[to] - ms[from]).toFixed(1))
       if (d < -3) return { text: `${Math.abs(d)} ms faster`, tone: 'better' }
@@ -923,6 +1042,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': 336.6,
       'v0.4.1': 281.6,
       'v0.4.3': 292.9,
+      'v0.4.4': 289.7,
     },
     values: {
       'v0.2': '282.0 ms',
@@ -931,6 +1051,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': '336.6 ms',
       'v0.4.1': '281.6 ms',
       'v0.4.3': '292.9 ms',
+      'v0.4.4': '289.7 ms',
     },
     deltaLabel: (from, to) => {
       const ms: Record<VersionId, number> = {
@@ -940,6 +1061,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4': 336.6,
         'v0.4.1': 281.6,
         'v0.4.3': 292.9,
+        'v0.4.4': 289.7,
       }
       const d = Number((ms[to] - ms[from]).toFixed(1))
       if (d < -5) return { text: `${Math.abs(d)} ms faster`, tone: 'better' }
@@ -959,6 +1081,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': 22.69,
       'v0.4.1': 22.63,
       'v0.4.3': 21.92,
+      'v0.4.4': 22.56,
     },
     values: {
       'v0.2': '22.4 ms',
@@ -967,6 +1090,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': '22.7 ms',
       'v0.4.1': '22.6 ms',
       'v0.4.3': '21.9 ms',
+      'v0.4.4': '22.6 ms',
     },
     deltaLabel: (from, to) => {
       const ms: Record<VersionId, number> = {
@@ -976,6 +1100,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4': 22.69,
         'v0.4.1': 22.63,
         'v0.4.3': 21.92,
+        'v0.4.4': 22.56,
       }
       const d = Number((ms[to] - ms[from]).toFixed(2))
       if (d < -0.5) return { text: `${Math.abs(d)} ms faster`, tone: 'better' }
@@ -995,6 +1120,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': 192.1,
       'v0.4.1': 190.4,
       'v0.4.3': 195.3,
+      'v0.4.4': 210.7,
     },
     values: {
       'v0.2': '176.0 MB',
@@ -1003,6 +1129,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': '192.1 MB',
       'v0.4.1': '190.4 MB',
       'v0.4.3': '195.3 MB',
+      'v0.4.4': '210.7 MB',
     },
     deltaLabel: (from, to) => {
       const mb: Record<VersionId, number> = {
@@ -1012,6 +1139,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4': 192.1,
         'v0.4.1': 190.4,
         'v0.4.3': 195.3,
+        'v0.4.4': 210.7,
       }
       const d = Number((mb[to] - mb[from]).toFixed(1))
       if (d < -5) return { text: `${Math.abs(d)} MB lighter`, tone: 'better' }
@@ -1031,6 +1159,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': 22.0,
       'v0.4.1': 23.0,
       'v0.4.3': 23.0,
+      'v0.4.4': 23.0,
     },
     values: {
       'v0.2': '20.1 MB',
@@ -1039,6 +1168,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4': '22.0 MB',
       'v0.4.1': '23.0 MB',
       'v0.4.3': '23.0 MB',
+      'v0.4.4': '23.0 MB',
     },
     deltaLabel: (from, to) => {
       const mb: Record<VersionId, number> = {
@@ -1048,6 +1178,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4': 22.0,
         'v0.4.1': 23.0,
         'v0.4.3': 23.0,
+        'v0.4.4': 23.0,
       }
       const d = Number((mb[to] - mb[from]).toFixed(1))
       if (d < 0) return { text: `${Math.abs(d)} MB smaller`, tone: 'better' }
@@ -1060,9 +1191,9 @@ const COMPARE_METRICS: CompareRow[] = [
 const BENCH_COMMAND = './scripts/benchmark_my_rig.sh'
 
 export default function PerformancePage() {
-  const [version, setVersion] = useState<VersionId>('v0.4.3')
-  const [compareFrom, setCompareFrom] = useState<VersionId>('v0.4.1')
-  const [compareTo, setCompareTo] = useState<VersionId>('v0.4.3')
+  const [version, setVersion] = useState<VersionId>('v0.4.4')
+  const [compareFrom, setCompareFrom] = useState<VersionId>('v0.4.3')
+  const [compareTo, setCompareTo] = useState<VersionId>('v0.4.4')
   const [platform, setPlatform] = useState<PlatformId>('macos')
   const [copiedCmd, setCopiedCmd] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -1138,7 +1269,7 @@ export default function PerformancePage() {
           <span className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#8C877E]">
             Version Log:
           </span>
-          {(['v0.4.3', 'v0.4.1', 'v0.4', 'v0.3.6', 'v0.3', 'v0.2'] as VersionId[]).map((v) => (
+          {(['v0.4.4', 'v0.4.3', 'v0.4.1', 'v0.4', 'v0.3.6', 'v0.3', 'v0.2'] as VersionId[]).map((v) => (
             <button
               key={v}
               type="button"
@@ -1150,7 +1281,7 @@ export default function PerformancePage() {
                   : 'border border-[rgba(20,20,19,0.12)] bg-white text-[#57534E] hover:text-[#141413]'
               }`}
             >
-              {v === 'v0.4.3' ? 'v0.4.3 (Current)' : v}
+              {v === 'v0.4.4' ? 'v0.4.4 (Current)' : v}
             </button>
           ))}
         </div>
@@ -1342,7 +1473,7 @@ export default function PerformancePage() {
                 onChange={(e) => setCompareFrom(e.target.value as VersionId)}
                 className="rounded-full border border-[rgba(20,20,19,0.14)] bg-[#FAF8F5] px-3 py-1 font-medium text-[#141413]"
               >
-                {(['v0.2', 'v0.3', 'v0.3.6', 'v0.4', 'v0.4.1', 'v0.4.3'] as VersionId[]).map((v) => (
+                {(['v0.2', 'v0.3', 'v0.3.6', 'v0.4', 'v0.4.1', 'v0.4.3', 'v0.4.4'] as VersionId[]).map((v) => (
                   <option key={v} value={v}>
                     {v}
                   </option>
@@ -1358,9 +1489,9 @@ export default function PerformancePage() {
                 onChange={(e) => setCompareTo(e.target.value as VersionId)}
                 className="rounded-full border border-[rgba(20,20,19,0.14)] bg-[#FAF8F5] px-3 py-1 font-medium text-[#1D4ED8]"
               >
-                {(['v0.4.3', 'v0.4.1', 'v0.4', 'v0.3.6', 'v0.3', 'v0.2'] as VersionId[]).map((v) => (
+                {(['v0.4.4', 'v0.4.3', 'v0.4.1', 'v0.4', 'v0.3.6', 'v0.3', 'v0.2'] as VersionId[]).map((v) => (
                   <option key={v} value={v}>
-                    {v === 'v0.4.3' ? 'v0.4.3 (Current)' : v}
+                    {v === 'v0.4.4' ? 'v0.4.4 (Current)' : v}
                   </option>
                 ))}
               </select>

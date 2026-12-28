@@ -37,7 +37,6 @@ pub struct HandoffOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialogInjectionTarget {
     SingleFile(PathBuf),
-    SameFolder { dir: PathBuf, count: usize },
     StagedBatch { dir: PathBuf, count: usize },
 }
 
@@ -163,21 +162,8 @@ pub fn resolve_dialog_injection_target(paths: &[PathBuf]) -> Result<DialogInject
         return Ok(DialogInjectionTarget::SingleFile(abs));
     }
 
-    let parents: BTreeSet<PathBuf> = paths
-        .iter()
-        .filter_map(|p| fs::canonicalize(p).ok().or_else(|| Some(p.clone())))
-        .filter_map(|p| p.parent().map(Path::to_path_buf))
-        .collect();
-
-    if parents.len() == 1 {
-        if let Some(dir) = parents.into_iter().next() {
-            return Ok(DialogInjectionTarget::SameFolder {
-                dir,
-                count: paths.len(),
-            });
-        }
-    }
-
+    // Always isolate multi-file selections in an exclusive batch directory so Cmd+A / Ctrl+A
+    // never selects unrelated sibling files inside shared folders like Downloads or Desktop.
     let batch_dir = stage_multi_folder_batch_in(&filo_core::default_cache_dir(), paths)?;
     Ok(DialogInjectionTarget::StagedBatch {
         dir: batch_dir,
@@ -456,8 +442,7 @@ mod macos_handoff {
                     DialogInjectionTarget::SingleFile(p) => {
                         (p.to_string_lossy().to_string(), false)
                     }
-                    DialogInjectionTarget::SameFolder { dir, .. }
-                    | DialogInjectionTarget::StagedBatch { dir, .. } => {
+                    DialogInjectionTarget::StagedBatch { dir, .. } => {
                         (dir.to_string_lossy().to_string(), true)
                     }
                 };
@@ -771,8 +756,7 @@ mod linux_handoff {
                     DialogInjectionTarget::SingleFile(p) => {
                         (p.to_string_lossy().to_string(), false)
                     }
-                    DialogInjectionTarget::SameFolder { dir, .. }
-                    | DialogInjectionTarget::StagedBatch { dir, .. } => {
+                    DialogInjectionTarget::StagedBatch { dir, .. } => {
                         (dir.to_string_lossy().to_string(), true)
                     }
                 };
@@ -916,6 +900,25 @@ mod tests {
         );
         assert_eq!(fs::read(&f1).unwrap(), b"alpha invoice");
         assert_eq!(fs::read(&f2).unwrap(), b"beta invoice");
+
+        // Same-folder multi-file picks with sibling secrets must also stage exclusively (never SameFolder).
+        let picked_1 = dir_a.join("pick1.pdf");
+        let picked_2 = dir_a.join("pick2.pdf");
+        let sibling_secret = dir_a.join("private_passwords.pdf");
+        fs::write(&picked_1, b"p1").unwrap();
+        fs::write(&picked_2, b"p2").unwrap();
+        fs::write(&sibling_secret, b"secret").unwrap();
+        let target = resolve_dialog_injection_target(&[picked_1, picked_2]).unwrap();
+        match target {
+            DialogInjectionTarget::StagedBatch { dir, count } => {
+                assert_eq!(count, 2);
+                assert!(dir.join("pick1.pdf").exists());
+                assert!(dir.join("pick2.pdf").exists());
+                assert!(!dir.join("private_passwords.pdf").exists());
+                let _ = fs::remove_dir_all(&dir);
+            }
+            DialogInjectionTarget::SingleFile(_) => panic!("expected isolated StagedBatch"),
+        }
 
         let _ = fs::remove_dir_all(&base);
     }

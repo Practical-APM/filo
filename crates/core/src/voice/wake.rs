@@ -407,6 +407,11 @@ impl HandsFreeListener {
     where
         F: Fn(WakeVerificationOutcome) + Send + Sync + 'static,
     {
+        if profile.templates.is_empty() {
+            return Err(FiloError::Audio(
+                "Record at least 1 'Hey Fi/o' sample before starting Hands-Free Wake".to_string(),
+            ));
+        }
         let device = select_hands_free_input_device(preferred_mic.as_deref())?;
         let supported = device
             .default_input_config()
@@ -545,14 +550,9 @@ impl HandsFreeListener {
                                 voiced_frames = 0;
                                 silence_frames = 0;
 
-                                if burst_16k.len() >= 4_800 {
+                                if burst_16k.len() >= 4_800 && !profile.templates.is_empty() {
                                     let score = match_wake_profile(&profile, &burst_16k);
-                                    let allow_stage2 = if profile.templates.is_empty() {
-                                        burst_16k.len() <= SAMPLE_RATE_16K as usize * 3
-                                    } else {
-                                        score >= 0.62
-                                    };
-                                    if allow_stage2 {
+                                    if score >= 0.62 {
                                         let outcome = if score >= 0.86
                                             && burst_16k.len() <= SAMPLE_RATE_16K as usize + 3_200
                                         {

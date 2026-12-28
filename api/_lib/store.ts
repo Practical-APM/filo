@@ -1243,9 +1243,6 @@ export async function handleReferralsPost(req: NodeReq, res: NodeRes): Promise<v
   }
 }
 
-const DEFAULT_ED25519_PUBKEY_HEX =
-  '26cd0998970732efd808ad81555fe993aa27e2f9defbb831c1a4b3462cea7450'
-
 function decodeBase64UrlNoPad(input: string): Buffer | null {
   if (!input || !/^[A-Za-z0-9_-]+$/.test(input)) return null
   try {
@@ -1261,6 +1258,7 @@ function verifyEd25519OfflineProKey(rawKey: string): boolean {
   const clean = rawKey.trim()
   const prefix = clean.slice(0, 9).toUpperCase()
   if (prefix !== 'FILO-PRO-' && prefix !== 'FILO-REF-') return false
+  const expectedKind = prefix === 'FILO-REF-' ? 'REF' : 'PRO'
   const rest = clean.slice(9)
   const dotIdx = rest.indexOf('.')
   if (dotIdx <= 0) return false
@@ -1273,7 +1271,19 @@ function verifyEd25519OfflineProKey(rawKey: string): boolean {
   if (!payloadBytes || payloadBytes.length === 0 || payloadBytes.length > 128) return false
   if (!sigBytes || sigBytes.length !== 64) return false
 
-  const rawHex = (process.env.FILO_PRO_ED25519_PUBKEY_HEX ?? DEFAULT_ED25519_PUBKEY_HEX).trim()
+  const payloadParts = payloadBytes.toString('utf8').split(':')
+  if (
+    payloadParts.length !== 3 ||
+    payloadParts[0] !== expectedKind ||
+    !payloadParts[1]?.trim() ||
+    !/^\d{8}$/.test(payloadParts[2] ?? '')
+  ) {
+    return false
+  }
+  const todayUtc = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+  if (Number(payloadParts[2]) < Number(todayUtc)) return false
+
+  const rawHex = (process.env.FILO_PRO_ED25519_PUBKEY_HEX ?? '').trim()
   if (!/^[0-9a-fA-F]{64}$/.test(rawHex)) return false
   try {
     const spkiDer = Buffer.concat([

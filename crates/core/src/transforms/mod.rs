@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
-use crate::parsers::{acquire_pdfium, parse_file};
+use crate::parsers::{acquire_pdfium, extract_clean_document_lines};
 use crate::{default_cache_dir, FiloError, Result};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -221,11 +221,11 @@ pub fn supported_actions_for_extension(
                 },
             },
         ],
-        "docx" | "doc" => vec![
+        "docx" => vec![
             TransformActionSpec {
                 id: "doc_to_pdf".to_string(),
                 label: "-> PDF (.pdf)".to_string(),
-                hint: "Export clean formatted PDF copy into staging".to_string(),
+                hint: "Export clean PDF copy into staging".to_string(),
                 target_extension: "pdf".to_string(),
                 action: TransformAction::DocToPdf,
             },
@@ -242,7 +242,7 @@ pub fn supported_actions_for_extension(
             TransformActionSpec {
                 id: "doc_to_pdf".to_string(),
                 label: "-> PDF (.pdf)".to_string(),
-                hint: "Export clean formatted PDF copy into staging".to_string(),
+                hint: "Export clean PDF copy into staging".to_string(),
                 target_extension: "pdf".to_string(),
                 action: TransformAction::DocToPdf,
             },
@@ -261,7 +261,7 @@ pub fn supported_actions_for_extension(
                 action: TransformAction::DocToText,
             },
         ],
-        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif" | "heic" => vec![
+        "png" | "jpg" | "jpeg" | "webp" => vec![
             TransformActionSpec {
                 id: "img_to_pdf".to_string(),
                 label: "-> PDF (.pdf)".to_string(),
@@ -474,7 +474,7 @@ pub fn execute_transform_in_dir(
         TransformAction::PdfCompress => {
             let out_name = format!("{stem}_compact_{ts_ms}.pdf");
             let out_path = output_dir.join(&out_name);
-            let pages = build_compact_pdf(source_path, pdfium_dir, &out_path)?;
+            let (pages, kept_original) = build_compact_pdf(source_path, pdfium_dir, &out_path)?;
             let size_bytes = fs::metadata(&out_path)?.len();
             Ok(TransformOutput {
                 source_path: source_path.to_string_lossy().to_string(),
@@ -483,11 +483,18 @@ pub fn execute_transform_in_dir(
                 extension: "pdf".to_string(),
                 size_bytes,
                 action_label: "Compact PDF".to_string(),
-                summary: format!(
-                    "Packaged {pages} page(s) ({} -> {})",
-                    human_bytes(source_size),
-                    human_bytes(size_bytes)
-                ),
+                summary: if kept_original {
+                    format!(
+                        "Already compact ({pages} page(s)) — kept lossless original ({})",
+                        human_bytes(size_bytes)
+                    )
+                } else {
+                    format!(
+                        "Compressed {pages} page(s) ({} -> {})",
+                        human_bytes(source_size),
+                        human_bytes(size_bytes)
+                    )
+                },
             })
         }
         TransformAction::ImageResize { max_dimension } => {
@@ -949,10 +956,7 @@ pub fn inspect_file_media_meta(
                 meta.page_count = Some(doc.pages().len() as usize);
             }
         }
-    } else if matches!(
-        ext.as_str(),
-        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
-    ) {
+    } else if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
         if let Ok((w, h)) = image::image_dimensions(path) {
             meta.dimensions = Some((w, h));
         }
@@ -1009,12 +1013,93 @@ fn prune_old_staged_transforms(dir: &Path) {
     }
 }
 
+fn read_jpeg_exif_orientation(bytes: &[u8]) -> u16 {
+    if bytes.len() < 12 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return 1;
+    }
+    let mut i = 2usize;
+    while i + 4 < bytes.len() {
+        if bytes[i] != 0xFF {
+            break;
+        }
+        let marker = bytes[i + 1];
+        i += 2;
+        if marker == 0xDA || marker == 0xD9 {
+            break;
+        }
+        if (0xD0..=0xD8).contains(&marker) || marker == 0x01 {
+            continue;
+        }
+        let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            break;
+        }
+        if marker == 0xE1 && seg_len >= 16 && &bytes[i + 2..i + 8] == b"Exif\0\0" {
+            let tiff = &bytes[i + 8..i + seg_len];
+            if tiff.len() < 8 {
+                return 1;
+            }
+            let le = match &tiff[0..2] {
+                b"II" => true,
+                b"MM" => false,
+                _ => return 1,
+            };
+            let u16_at = |off: usize| -> u16 {
+                if le {
+                    u16::from_le_bytes([tiff[off], tiff[off + 1]])
+                } else {
+                    u16::from_be_bytes([tiff[off], tiff[off + 1]])
+                }
+            };
+            let u32_at = |off: usize| -> usize {
+                if le {
+                    u32::from_le_bytes([tiff[off], tiff[off + 1], tiff[off + 2], tiff[off + 3]])
+                        as usize
+                } else {
+                    u32::from_be_bytes([tiff[off], tiff[off + 1], tiff[off + 2], tiff[off + 3]])
+                        as usize
+                }
+            };
+            let ifd0 = u32_at(4);
+            if ifd0 + 2 <= tiff.len() {
+                let entries = u16_at(ifd0) as usize;
+                for e in 0..entries {
+                    let off = ifd0 + 2 + e * 12;
+                    if off + 12 > tiff.len() {
+                        break;
+                    }
+                    if u16_at(off) == 0x0112 && u16_at(off + 2) == 3 {
+                        return u16_at(off + 8);
+                    }
+                }
+            }
+        }
+        i += seg_len;
+    }
+    1
+}
+
+fn apply_exif_orientation(img: DynamicImage, orientation: u16) -> DynamicImage {
+    match orientation {
+        2 => img.fliph(),
+        3 => img.rotate180(),
+        4 => img.flipv(),
+        5 => img.rotate90().fliph(),
+        6 => img.rotate90(),
+        7 => img.rotate270().fliph(),
+        8 => img.rotate270(),
+        _ => img,
+    }
+}
+
 fn load_image_read_only(path: &Path) -> Result<DynamicImage> {
     let mut file = File::open(path)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    image::load_from_memory(&bytes)
-        .map_err(|e| FiloError::InvalidArgument(format!("could not decode image: {e}")))
+    let orientation = read_jpeg_exif_orientation(&bytes);
+    let img = image::load_from_memory(&bytes)
+        .map_err(|e| FiloError::InvalidArgument(format!("could not decode image: {e}")))?;
+    Ok(apply_exif_orientation(img, orientation))
 }
 
 fn resize_if_needed(img: DynamicImage, max_dim: u32) -> DynamicImage {
@@ -1059,25 +1144,7 @@ fn extract_text_lines_from_doc(
     size_bytes: u64,
     pdfium_dir: Option<&Path>,
 ) -> Result<Vec<String>> {
-    let parsed = parse_file(path, size_bytes, pdfium_dir)?;
-    let mut lines: Vec<String> = Vec::new();
-    for chunk in parsed.chunks {
-        for raw_line in chunk.lines() {
-            let trimmed = raw_line.trim();
-            if !trimmed.is_empty() {
-                lines.push(trimmed.to_string());
-            }
-        }
-    }
-    if lines.is_empty() {
-        lines.push(format!(
-            "Exported cleanly from {}",
-            path.file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("document")
-        ));
-    }
-    Ok(lines)
+    extract_clean_document_lines(path, size_bytes, pdfium_dir)
 }
 
 fn write_docx_from_paragraphs(paragraphs: &[String], out_path: &Path) -> Result<usize> {
@@ -1301,7 +1368,7 @@ fn encode_image_to_page_jpeg(img: &DynamicImage, max_dim: u32, quality: u8) -> R
     Ok(PageJpeg { w, h, jpeg_bytes })
 }
 
-fn write_jpeg_pages_to_pdf(rendered_pages: &[PageJpeg], out_path: &Path) -> Result<usize> {
+fn encode_jpeg_pages_to_pdf_bytes(rendered_pages: &[PageJpeg]) -> Result<(Vec<u8>, usize)> {
     if rendered_pages.is_empty() {
         return Err(FiloError::InvalidArgument(
             "PDF contains zero pages".to_string(),
@@ -1377,14 +1444,23 @@ fn write_jpeg_pages_to_pdf(rendered_pages: &[PageJpeg], out_path: &Path) -> Resu
         format!("trailer\n<< /Size {total_objs} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n")
             .as_bytes(),
     );
+    Ok((pdf, page_count))
+}
 
+fn write_jpeg_pages_to_pdf(rendered_pages: &[PageJpeg], out_path: &Path) -> Result<usize> {
+    let (pdf, page_count) = encode_jpeg_pages_to_pdf_bytes(rendered_pages)?;
     fs::write(out_path, pdf)?;
     Ok(page_count)
 }
 
-fn build_compact_pdf(pdf_path: &Path, pdfium_dir: Option<&Path>, out_path: &Path) -> Result<usize> {
+fn build_compact_pdf(
+    pdf_path: &Path,
+    pdfium_dir: Option<&Path>,
+    out_path: &Path,
+) -> Result<(usize, bool)> {
     use pdfium_render::prelude::{PdfBitmapFormat, PdfRenderConfig};
 
+    let source_bytes = fs::metadata(pdf_path)?.len();
     let pdfium = acquire_pdfium(pdfium_dir).ok_or_else(|| {
         FiloError::InvalidArgument(
             "PDF renderer (libpdfium) is not available on this host".to_string(),
@@ -1393,15 +1469,27 @@ fn build_compact_pdf(pdf_path: &Path, pdfium_dir: Option<&Path>, out_path: &Path
     let document = pdfium
         .load_pdf_from_file(pdf_path, None)
         .map_err(|e| FiloError::InvalidArgument(format!("could not open PDF: {e}")))?;
+    let total_pages = document.pages().len() as usize;
+    if total_pages == 0 {
+        return Err(FiloError::InvalidArgument(
+            "PDF contains zero pages".to_string(),
+        ));
+    }
 
+    let (max_w, max_h, quality) = if total_pages > 40 {
+        (960, 1400, 66)
+    } else {
+        (1100, 1600, 72)
+    };
     let cfg = PdfRenderConfig::new()
-        .set_target_width(1100)
-        .set_maximum_width(1100)
-        .set_maximum_height(1600)
+        .set_target_width(max_w)
+        .set_maximum_width(max_w)
+        .set_maximum_height(max_h)
         .set_format(PdfBitmapFormat::BGRA);
 
-    let mut rendered_pages = Vec::new();
-    for page in document.pages().iter().take(20) {
+    // Always process ALL pages (never drop pages silently).
+    let mut rendered_pages = Vec::with_capacity(total_pages);
+    for page in document.pages().iter() {
         let bitmap = page
             .render_with_config(&cfg)
             .map_err(|e| FiloError::InvalidArgument(format!("PDF render failed: {e}")))?;
@@ -1414,13 +1502,23 @@ fn build_compact_pdf(pdf_path: &Path, pdfium_dir: Option<&Path>, out_path: &Path
             .ok_or_else(|| FiloError::InvalidArgument("PDF bitmap buffer mismatch".to_string()))?;
         let rgb = DynamicImage::ImageRgba8(rgba_img).to_rgb8();
         let mut jpeg_bytes = Vec::new();
-        JpegEncoder::new_with_quality(&mut jpeg_bytes, 72)
+        JpegEncoder::new_with_quality(&mut jpeg_bytes, quality)
             .encode_image(&rgb)
             .map_err(|e| FiloError::InvalidArgument(format!("jpeg pack failed: {e}")))?;
         rendered_pages.push(PageJpeg { w, h, jpeg_bytes });
     }
 
-    write_jpeg_pages_to_pdf(&rendered_pages, out_path)
+    let (compact_pdf, pages_written) = encode_jpeg_pages_to_pdf_bytes(&rendered_pages)?;
+    // Size-regression guard: never bloat an already-compact PDF or discard vector text unnecessarily.
+    if (compact_pdf.len() as u64) >= source_bytes {
+        let mut src_file = File::open(pdf_path)?;
+        let mut out_file = File::create(out_path)?;
+        std::io::copy(&mut src_file, &mut out_file)?;
+        return Ok((total_pages, true));
+    }
+
+    fs::write(out_path, compact_pdf)?;
+    Ok((pages_written, false))
 }
 
 fn collect_tabular_rows(
@@ -1707,15 +1805,27 @@ fn escape_pdf_literal(s: &str) -> String {
             ')' => out.push_str("\\)"),
             '\\' => out.push_str("\\\\"),
             c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
-            '·' | '•' | '–' | '—' => out.push('-'),
+            '·' | '•' => out.push_str("\\225"),
+            '–' => out.push_str("\\226"),
+            '—' => out.push_str("\\227"),
             '“' | '”' => out.push('"'),
             '‘' | '’' => out.push('\''),
+            '…' => out.push_str("\\205"),
             '→' => out.push_str("->"),
             '€' => out.push_str("EUR "),
-            '£' => out.push_str("GBP "),
             '₹' => out.push_str("INR "),
-            '¥' => out.push_str("JPY "),
-            '×' => out.push('x'),
+            '™' => out.push_str("\\231"),
+            // WinAnsi Latin-1 range (U+00A0..=U+00FF): encode exact WinAnsi octal bytes so
+            // accented European text (café, résumé, München, São Paulo) stays selectable.
+            c if (0x00A1..=0x00FF).contains(&(c as u32)) => {
+                out.push_str(&format!("\\{:03o}", c as u32));
+            }
+            'Ā' | 'ā' | 'Ă' | 'ă' | 'Ą' | 'ą' => out.push(if ch.is_uppercase() { 'A' } else { 'a' }),
+            'Ć' | 'ć' | 'Č' | 'č' => out.push(if ch.is_uppercase() { 'C' } else { 'c' }),
+            'Ł' | 'ł' => out.push(if ch.is_uppercase() { 'L' } else { 'l' }),
+            'Ń' | 'ń' | 'Ň' | 'ň' => out.push(if ch.is_uppercase() { 'N' } else { 'n' }),
+            'Ś' | 'ś' | 'Š' | 'š' => out.push(if ch.is_uppercase() { 'S' } else { 's' }),
+            'Ź' | 'ź' | 'Ż' | 'ż' | 'Ž' | 'ž' => out.push(if ch.is_uppercase() { 'Z' } else { 'z' }),
             _ => out.push(' '),
         }
     }
@@ -1819,7 +1929,7 @@ fn write_text_lines_to_pdf(
 
     offsets.push(pdf.len());
     pdf.extend_from_slice(
-        b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n",
     );
 
     for (idx, page_lines) in pages.iter().enumerate() {
@@ -2317,6 +2427,88 @@ mod tests {
         }));
         let (out_img, pct) = strip_solid_border_background(&transparent, 30);
         assert_eq!(pct, 0.0);
-        assert_eq!(out_img.to_rgba8().get_pixel(8, 8).0[3], 255);
+        assert!(out_img.to_rgba8().get_pixel(8, 8).0[3] == 255);
+    }
+
+    #[test]
+    fn phase_a_prevents_overlap_duplication_fake_doc_success_and_preserves_winansi_text() {
+        let tmp = TempDir::new().expect("tempdir");
+        let out_dir = tmp.path().join("staged");
+
+        // 1. Long plain-text -> Word (.docx) must NOT duplicate 96-char overlaps across chunk boundaries
+        let long_txt = tmp.path().join("long_contract.md");
+        let body: String = (1..=35)
+            .map(|i| format!("Clause {i:02}: Horizon Vendor confidentiality covenant line number {i:02}."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&long_txt, &body).unwrap();
+        let docx_res = execute_transform_in_dir(
+            &long_txt,
+            &TransformAction::TextToDocx,
+            &out_dir,
+            None,
+        )
+        .expect("long text to docx");
+        let back_txt = execute_transform_in_dir(
+            &PathBuf::from(&docx_res.staged_path),
+            &TransformAction::DocToText,
+            &out_dir,
+            None,
+        )
+        .expect("docx back to txt");
+        let roundtrip = fs::read_to_string(&back_txt.staged_path).unwrap();
+        assert_eq!(roundtrip.matches("Clause 14:").count(), 1);
+        assert_eq!(roundtrip.matches("Clause 35:").count(), 1);
+
+        // 2. WinAnsi Latin-1 accents in DocToPdf are encoded cleanly (never turned into blank spaces)
+        let accented = tmp.path().join("resume_cafe.txt");
+        fs::write(&accented, "Café résumé — München").unwrap();
+        let acc_pdf = execute_transform_in_dir(&accented, &TransformAction::DocToPdf, &out_dir, None)
+            .expect("accented pdf");
+        let pdf_bytes = fs::read(&acc_pdf.staged_path).unwrap();
+        let pdf_str = String::from_utf8_lossy(&pdf_bytes);
+        assert!(pdf_str.contains("/WinAnsiEncoding"));
+        assert!(pdf_str.contains("\\351")); // 'é' octal in WinAnsi
+
+        // 3. Unsupported binary .doc returns clear error instead of fake 1-line placeholder, and lists no actions
+        assert!(supported_actions_for_extension("doc", None).is_empty());
+        assert!(supported_actions_for_extension("heic", None).is_empty());
+        let legacy_doc = tmp.path().join("old_memo.doc");
+        fs::write(&legacy_doc, b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1fake doc").unwrap();
+        assert!(execute_transform_in_dir(&legacy_doc, &TransformAction::DocToText, &out_dir, None).is_err());
+
+        // 4. PdfCompress preserves ALL pages (25 pages > old 20-page truncation) & never bloats small text PDFs
+        let pdfium_dir =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../desktop/src-tauri/resources");
+        if pdfium_dir.join("libpdfium.dylib").exists() {
+            // Small vector PDF stays smaller than JPEG rasterization -> keeps lossless original
+            let tiny_compressed = execute_transform_in_dir(
+                &PathBuf::from(&acc_pdf.staged_path),
+                &TransformAction::PdfCompress,
+                &out_dir,
+                Some(&pdfium_dir),
+            )
+            .expect("tiny pdf compress");
+            assert_eq!(tiny_compressed.size_bytes, fs::metadata(&acc_pdf.staged_path).unwrap().len());
+            assert!(tiny_compressed.summary.contains("kept lossless original"));
+
+            // 25-page PDF preserves all 25 pages (never truncated at 20!)
+            let lines_25: Vec<String> = (0..(25 * 48))
+                .map(|i| format!("Row {i:04} section text for compression verification"))
+                .collect();
+            let big_text_pdf = out_dir.join("doc_25_pages.pdf");
+            let written_pages = write_text_lines_to_pdf(&lines_25, 30, 10.5, &big_text_pdf).unwrap();
+            assert_eq!(written_pages, 25);
+            let comp_25 = execute_transform_in_dir(
+                &big_text_pdf,
+                &TransformAction::PdfCompress,
+                &out_dir,
+                Some(&pdfium_dir),
+            )
+            .expect("25-page pdf compress");
+            let pdfium = acquire_pdfium(Some(&pdfium_dir)).unwrap();
+            let reopened = pdfium.load_pdf_from_file(&comp_25.staged_path, None).unwrap();
+            assert_eq!(reopened.pages().len(), 25);
+        }
     }
 }

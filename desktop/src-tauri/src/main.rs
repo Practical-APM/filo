@@ -3,7 +3,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use filo_core::mcp::{mcp_manifest, run_mcp_http_blocking, run_mcp_stdio_with_policy, McpPolicy};
+use filo_core::mcp::{
+    generate_ephemeral_token, mcp_manifest, run_mcp_http_blocking, run_mcp_stdio_with_policy,
+    McpPolicy,
+};
 use filo_core::{BUNDLE_ID, DB_FILENAME};
 use serde::Deserialize;
 
@@ -103,9 +106,15 @@ fn main() {
         let policy = load_cli_mcp_policy(&app_dir, parse_scope_flags(&args));
 
         if let Some(port) = parse_http_port(&args) {
-            eprintln!("Fi/o MCP listening on http://127.0.0.1:{port} (POST /mcp, POST /v1/call)");
+            let cli_token = fs::read_to_string(app_dir.join("settings.json"))
+                .ok()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                .and_then(|v| v.get("mcpBridgeToken").and_then(|t| t.as_str()).map(str::to_string))
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(generate_ephemeral_token);
+            eprintln!("Fi/o MCP listening on http://127.0.0.1:{port} (X-Filo-Token: {cli_token})");
             if let Err(err) =
-                run_mcp_http_blocking(db_path, models_dir, port, policy, String::new())
+                run_mcp_http_blocking(db_path, models_dir, port, policy, cli_token)
             {
                 eprintln!("filo --mcp --http exited with error: {err}");
                 std::process::exit(1);

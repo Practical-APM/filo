@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 
 export type ReleaseDemoId =
+  | 'v0.4.4'
   | 'v0.4.3'
   | 'v0.4.1'
   | 'v0.4.0'
@@ -36,6 +37,20 @@ interface ReleaseStepMeta {
 }
 
 const DEMO_STEPS: Record<ReleaseDemoId, ReleaseStepMeta[]> = {
+  'v0.4.4': [
+    {
+      label: '1. Lock privacy & folder picks',
+      caption: 'Locks local AI connections with a secret key, isolates multi-file uploads safely, and skips cloud-only iCloud/OneDrive placeholders.',
+    },
+    {
+      label: '2. Clean PDF & doc prep',
+      caption: 'Compresses PDFs of any length without dropping pages, stops repeated paragraphs in Word exports, and keeps portrait phone photos upright.',
+    },
+    {
+      label: '3. Private clipboard & honest UI',
+      caption: 'Skips password managers automatically, makes screenshot saving opt-in (24h auto-clean), and clearly marks Beta features.',
+    },
+  ],
   'v0.4.3': [
     {
       label: '1. Say "Hey Fi/o" & Screen Context',
@@ -251,6 +266,7 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
 
       {/* Live Visual Stage Canvas */}
       <div className="relative min-h-[248px] bg-gradient-to-br from-[#201F1D] via-[#191816] to-[#121211] p-3.5 sm:min-h-[264px] sm:p-5">
+        {releaseId === 'v0.4.4' && <DemoV044 step={stepIdx} />}
         {releaseId === 'v0.4.3' && <DemoV043 step={stepIdx} />}
         {releaseId === 'v0.4.1' && <DemoV041 step={stepIdx} />}
         {releaseId === 'v0.4.0' && <DemoV040 step={stepIdx} />}
@@ -290,6 +306,66 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
         </div>
         <p className="mt-2 text-[12.5px] leading-[1.5] text-[#D6D1C7]">{activeMeta.caption}</p>
       </div>
+    </div>
+  )
+}
+
+function DemoV044({ step }: { step: number }) {
+  return (
+    <div className="space-y-3">
+      {step === 0 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/8 pb-2">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#15803D]" />
+              2 files selected from Downloads
+            </span>
+            <span className="rounded-full bg-[#EEF5F0] px-2.5 py-0.5 text-[10.5px] font-medium text-[#15803D]">
+              Isolated batch · 0 siblings exposed
+            </span>
+          </div>
+          <div className="mt-2.5 space-y-1.5 rounded-[10px] border border-black/10 bg-white px-3 py-2 text-[11.5px] text-[#57534E]">
+            <div>• Stages only the 2 chosen files cleanly before opening upload dialogs</div>
+            <div>• Skips evicted iCloud/OneDrive placeholders so indexing never triggers downloads</div>
+          </div>
+        </div>
+      )}
+
+      {step === 1 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/8 pb-2">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold">
+              <FileText className="h-3.5 w-3.5 text-[#1D4ED8]" />
+              25-Page Contract · Compress &amp; Export
+            </span>
+            <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+              25 / 25 pages kept
+            </span>
+          </div>
+          <div className="mt-2.5 space-y-1.5 rounded-[10px] border border-black/10 bg-white px-3 py-2 text-[11.5px] text-[#57534E]">
+            <div>• Never cuts long PDFs at page 20 or inflates already-small PDFs</div>
+            <div>• Word &amp; PDF exports keep accents cleanly with zero repeated lines</div>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="rounded-[14px] border border-black/10 bg-[#FAF8F5] p-3.5 text-[#141413] shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/8 pb-2">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold">
+              <Sparkles className="h-3.5 w-3.5 text-[#B45309]" />
+              Privacy-First Controls &amp; Beta Labels
+            </span>
+            <span className="rounded-full bg-[#FEF6E8] px-2.5 py-0.5 text-[10.5px] font-medium text-[#B45309]">
+              2FA &amp; Vaults skipped
+            </span>
+          </div>
+          <div className="mt-2.5 space-y-1.5 rounded-[10px] border border-black/10 bg-white px-3 py-2 text-[11.5px] text-[#57534E]">
+            <div>• Clipboard screenshot capture is opt-in and auto-deletes after 24 hours</div>
+            <div>• Hands-Free Wake &amp; Screen Context are marked clearly as Beta</div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
