@@ -225,6 +225,44 @@ fn strip_action_clauses(raw: &str, extra_strips: &[&str]) -> String {
     }
 }
 
+fn contains_whole_word(lower: &str, needle: &str) -> bool {
+    let mut start = 0usize;
+    while let Some(rel) = lower[start..].find(needle) {
+        let idx = start + rel;
+        let end = idx + needle.len();
+        let left_ok = idx == 0
+            || !lower[..idx]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+        let right_ok = end == lower.len()
+            || !lower[end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+        if left_ok && right_ok {
+            return true;
+        }
+        start = idx + needle.len();
+    }
+    false
+}
+
+fn contains_zip_bundle_intent(lower: &str) -> bool {
+    if lower.contains("zip code")
+        || lower.contains("zip codes")
+        || lower.contains("postal zip")
+        || lower.contains("zipcode")
+    {
+        return false;
+    }
+    (lower.contains("bundle") && contains_whole_word(lower, "zip"))
+        || lower.starts_with("zip ")
+        || lower.contains(" zip ")
+        || lower.contains("as zip")
+        || lower.contains("to zip")
+}
+
 /// Extract optional Phase 4 transform/batch action intent alongside a clean file-search query.
 pub fn parse_command_intent(raw_query: &str) -> ParsedCommandIntent {
     let trimmed = raw_query.trim();
@@ -268,12 +306,7 @@ pub fn parse_command_intent(raw_query: &str) -> ParsedCommandIntent {
         };
     }
 
-    if lower.contains("bundle") && lower.contains("zip")
-        || lower.starts_with("zip ")
-        || lower.contains(" zip ")
-        || lower.contains("as zip")
-        || lower.contains("to zip")
-    {
+    if contains_zip_bundle_intent(&lower) {
         let clean = strip_action_clauses(trimmed, &["zip"]);
         return ParsedCommandIntent {
             raw_query: trimmed.to_string(),
@@ -320,8 +353,10 @@ pub fn parse_command_intent(raw_query: &str) -> ParsedCommandIntent {
             raw_query: trimmed.to_string(),
             clean_search_query: clean,
             action_hint: Some(CommandActionHint::ConvertPdfToDocx),
-            action_label: Some("Convert -> Word (.docx)".to_string()),
-            action_summary: Some("Extract or package text to Word in /tmp/filo-cache".to_string()),
+            action_label: Some("Extract text to Word (.docx)".to_string()),
+            action_summary: Some(
+                "Extract readable text paragraphs into an editable Word file".to_string(),
+            ),
         };
     }
 
@@ -413,10 +448,11 @@ pub fn parse_command_intent(raw_query: &str) -> ParsedCommandIntent {
         }
     }
 
-    if lower.contains("compress")
-        || lower.contains("shrink")
-        || lower.contains("make smaller")
-        || lower.contains("make it smaller")
+    if !lower.contains("compressed air")
+        && (contains_whole_word(&lower, "compress")
+            || contains_whole_word(&lower, "shrink")
+            || lower.contains("make smaller")
+            || lower.contains("make it smaller"))
     {
         let clean = strip_action_clauses(trimmed, &[]);
         return ParsedCommandIntent {
@@ -524,8 +560,8 @@ fn parse_slash_command(raw: &str) -> Option<ParsedCommandIntent> {
         ),
         "/docx" | "/word" => (
             CommandActionHint::ConvertPdfToDocx,
-            "Convert -> Word (.docx)",
-            "Convert PDF or notes into an editable .docx",
+            "Extract text to Word (.docx)",
+            "Extract readable paragraphs into an editable .docx",
         ),
         "/txt" | "/text" => (
             CommandActionHint::ConvertPdfToTxt,
@@ -742,7 +778,7 @@ pub fn resolve_transform_for_file(
         CommandActionHint::ConvertPdfToDocx | CommandActionHint::ConvertTextToDocx
             if matches!(
                 ext.as_str(),
-                "md" | "markdown" | "txt" | "log" | "json" | "html" | "htm"
+                "md" | "markdown" | "txt" | "log" | "json" | "html" | "htm" | "xml"
             ) =>
         {
             Some(TransformAction::TextToDocx)
@@ -751,7 +787,7 @@ pub fn resolve_transform_for_file(
         CommandActionHint::ConvertPdfToTxt
             if matches!(
                 ext.as_str(),
-                "docx" | "md" | "markdown" | "txt" | "log" | "html" | "htm"
+                "docx" | "md" | "markdown" | "txt" | "log" | "html" | "htm" | "xml"
             ) =>
         {
             Some(TransformAction::DocToText)
@@ -762,16 +798,16 @@ pub fn resolve_transform_for_file(
         CommandActionHint::RenderAllPdfPagesPng if ext == "pdf" => {
             Some(TransformAction::PdfPagesToPngZip)
         }
-        CommandActionHint::ConvertPdfToPng
-            if matches!(ext.as_str(), "jpg" | "jpeg" | "webp") =>
-        {
+        CommandActionHint::ConvertPdfToPng if matches!(ext.as_str(), "jpg" | "jpeg" | "webp") => {
             Some(TransformAction::ImageConvert {
                 format: ImageOutputFormat::Png,
                 quality: 90,
             })
         }
         CommandActionHint::CompressPdf if ext == "pdf" => Some(TransformAction::PdfCompress),
-        CommandActionHint::CompressPdf if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") => {
+        CommandActionHint::CompressPdf
+            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") =>
+        {
             Some(TransformAction::ImageConvert {
                 format: ImageOutputFormat::Jpg,
                 quality: 76,
@@ -810,14 +846,16 @@ pub fn resolve_transform_for_file(
         {
             Some(TransformAction::ImageToPdf)
         }
-        CommandActionHint::ConvertDocToPdf if matches!(ext.as_str(), "csv" | "xlsx" | "xls") => {
+        CommandActionHint::ConvertDocToPdf
+            if matches!(ext.as_str(), "csv" | "tsv" | "xlsx" | "xls" | "ods") =>
+        {
             Some(TransformAction::SpreadsheetToPdf {
                 filter_query: active_query.trim().to_string(),
                 max_rows: 160,
             })
         }
         CommandActionHint::ConvertSpreadsheetToPdf { filter_query }
-            if matches!(ext.as_str(), "csv" | "xlsx" | "xls") =>
+            if matches!(ext.as_str(), "csv" | "tsv" | "xlsx" | "xls" | "ods") =>
         {
             let q = if filter_query.trim().is_empty() {
                 active_query.trim().to_string()
@@ -830,14 +868,14 @@ pub fn resolve_transform_for_file(
             })
         }
         CommandActionHint::ResizeImage { max_dimension }
-            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp") =>
+            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") =>
         {
             Some(TransformAction::ImageResize {
                 max_dimension: *max_dimension,
             })
         }
         CommandActionHint::ConvertImage { format }
-            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp") =>
+            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") =>
         {
             Some(TransformAction::ImageConvert {
                 format: *format,
@@ -845,12 +883,12 @@ pub fn resolve_transform_for_file(
             })
         }
         CommandActionHint::StripBackground
-            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp") =>
+            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") =>
         {
             Some(TransformAction::ImageStripBackground { tolerance: 36 })
         }
         CommandActionHint::SliceSpreadsheet { filter_query }
-            if matches!(ext.as_str(), "csv" | "xlsx" | "xls") =>
+            if matches!(ext.as_str(), "csv" | "tsv" | "xlsx" | "xls" | "ods") =>
         {
             let q = if filter_query.trim().is_empty() {
                 active_query.trim().to_string()
@@ -936,5 +974,12 @@ mod tests {
         let s5 = parse_command_intent("extract text from vendor invoice");
         assert_eq!(s5.clean_search_query, "vendor invoice");
         assert_eq!(s5.action_hint, Some(CommandActionHint::ConvertPdfToTxt));
+
+        let g1 = parse_command_intent("customer zip code table california");
+        assert_eq!(g1.action_hint, None);
+        assert_eq!(g1.clean_search_query, "customer zip code table california");
+
+        let g2 = parse_command_intent("compressed air compressor maintenance manual");
+        assert_eq!(g2.action_hint, None);
     }
 }

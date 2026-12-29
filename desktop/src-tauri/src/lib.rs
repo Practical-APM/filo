@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use auth::{open_external_url, OAuthCapabilities};
+use auth::open_external_url;
 use filo_core::db::{Database, FileAliasRecord, FileMetadata};
 use filo_core::embeddings::EmbeddingEngine;
 use filo_core::entitlements::{Entitlements, LocalReflexStats};
@@ -32,10 +32,11 @@ use filo_core::search::{
     VoiceOverlayCommand,
 };
 use filo_core::transforms::{
-    execute_batch_transform_to_cache, execute_transform_to_cache, inspect_file_media_meta,
-    parse_command_intent, resolve_transform_for_file, supported_actions_for_extension,
-    BatchTransformAction, BatchTransformOutput, CommandActionHint, ParsedCommandIntent,
-    TransformAction, TransformActionSpec, TransformOutput,
+    execute_batch_transform_to_cache, execute_transform_to_cache_with_models,
+    inspect_file_media_meta, maybe_unload_idle_matting, parse_command_intent,
+    resolve_transform_for_file, supported_actions_for_extension, BatchTransformAction,
+    BatchTransformOutput, CommandActionHint, ParsedCommandIntent, TransformAction,
+    TransformActionSpec, TransformOutput,
 };
 use filo_core::voice::wake::{
     enroll_wake_sample, has_non_bluetooth_input_device, HandsFreeListener, WakeVerificationOutcome,
@@ -50,14 +51,14 @@ use handoff::{HandoffOutcome, TargetAppContext};
 use macos_native::PermissionStatus;
 use serde::Serialize;
 use settings::{
-    default_search_hotkey, default_voice_hotkey, parse_hotkey_shortcut, to_accelerator, AppSettings,
-    UserIdentity, CURRENT_ONBOARDING_VERSION,
+    default_search_hotkey, default_voice_hotkey, parse_hotkey_shortcut, to_accelerator,
+    AppSettings, CURRENT_ONBOARDING_VERSION,
 };
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::TrayIconBuilder;
 #[cfg(not(target_os = "macos"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
-use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
@@ -89,6 +90,7 @@ pub struct DesktopState {
     pub asr: Arc<MoonshineAsrEngine>,
     pub voice_session: Mutex<Option<ActiveVoiceSession>>,
     pub hands_free_listener: Mutex<Option<HandsFreeListener>>,
+    pub pending_wake_preroll: Mutex<Option<(Vec<f32>, Instant)>>,
     pub hands_free_menu_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     pub hands_free_pause_reason: Mutex<Option<String>>,
     pub calibration_capture: Mutex<Option<FallbackCaptureSession>>,
@@ -347,10 +349,19 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
                 sc_blocked,
             )
         })
-        .unwrap_or((handoff::has_accessibility_permission(), false, false, true, Vec::new()));
+        .unwrap_or((
+            handoff::has_accessibility_permission(),
+            false,
+            false,
+            true,
+            Vec::new(),
+        ));
 
-    let captured_screen =
-        screen_context::capture_screen_context(captured_target.as_ref(), screen_ctx_on, &screen_blocked_apps);
+    let captured_screen = screen_context::capture_screen_context(
+        captured_target.as_ref(),
+        screen_ctx_on,
+        &screen_blocked_apps,
+    );
     let (screen_context_label, screen_context_entities, screen_context_suppressed) =
         match captured_screen.as_ref() {
             Some(sc) => (
@@ -361,9 +372,7 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
             None => (None, Vec::new(), None),
         };
     if let Some(st) = app.try_state::<DesktopState>() {
-        if let Ok(mut guard) = st.hands_free_listener.lock() {
-            *guard = None;
-        }
+        detach_hands_free_listener(&st);
         if let Ok(mut g) = st.screen_context.lock() {
             *g = captured_screen;
         }
@@ -575,15 +584,6 @@ fn spawn_record_selection_and_learn(state: &DesktopState, file_ids: Vec<String>)
     });
 }
 
-fn record_deep_action(state: &DesktopState) {
-    let now = filo_core::entitlements::now_unix_secs();
-    if let Ok(mut stats) = state.reflex_stats.lock() {
-        filo_core::entitlements::sync_week_window(&mut stats, now);
-        stats.deep_actions_used = stats.deep_actions_used.saturating_add(1);
-        save_reflex_stats(&stats);
-    }
-}
-
 fn classify_app_bucket(app_name: Option<&str>) -> String {
     use filo_core::search::context::AppContextCategory;
     match filo_core::search::context::classify_target_app(app_name) {
@@ -609,11 +609,7 @@ fn build_search_options(state: &DesktopState) -> SearchOptions {
         .lock()
         .ok()
         .and_then(|g| g.as_ref().and_then(|ctx| ctx.app_name.clone()));
-    let screen_context = state
-        .screen_context
-        .lock()
-        .ok()
-        .and_then(|g| g.clone());
+    let screen_context = state.screen_context.lock().ok().and_then(|g| g.clone());
     let (guardrail, blocked) = state
         .settings
         .lock()
@@ -938,6 +934,17 @@ fn wake_voiceprint_path() -> PathBuf {
     AppSettings::app_support_dir().join("wake_voiceprint.json")
 }
 
+fn detach_hands_free_listener(state: &DesktopState) {
+    let stale = state
+        .hands_free_listener
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take());
+    if let Some(listener) = stale {
+        std::thread::spawn(move || drop(listener));
+    }
+}
+
 fn build_hands_free_status(state: &DesktopState) -> HandsFreeStatusPayload {
     let (enabled, wake_phrase) = state
         .settings
@@ -947,7 +954,7 @@ fn build_hands_free_status(state: &DesktopState) -> HandsFreeStatusPayload {
     let active = state
         .hands_free_listener
         .lock()
-        .map(|g| g.is_some())
+        .map(|g| g.as_ref().is_some_and(|l| l.is_alive()))
         .unwrap_or(false);
     let pause_reason = state
         .hands_free_pause_reason
@@ -994,7 +1001,16 @@ fn sync_hands_free_state(app: &AppHandle) {
                 s.hands_free_chime_enabled,
             )
         })
-        .unwrap_or((false, true, true, "auto".to_string(), "auto".to_string(), true, true, true));
+        .unwrap_or((
+            false,
+            true,
+            true,
+            "auto".to_string(),
+            "auto".to_string(),
+            true,
+            true,
+            true,
+        ));
 
     let overlay_visible = app
         .get_webview_window("overlay")
@@ -1010,10 +1026,14 @@ fn sync_hands_free_state(app: &AppHandle) {
             .map(|g| g.is_some())
             .unwrap_or(false);
 
-    if !enabled || !voice_enabled || needs_setup || overlay_visible || voice_busy || !state.asr.is_available() {
-        if let Ok(mut guard) = state.hands_free_listener.lock() {
-            *guard = None;
-        }
+    if !enabled
+        || !voice_enabled
+        || needs_setup
+        || overlay_visible
+        || voice_busy
+        || !state.asr.is_available()
+    {
+        detach_hands_free_listener(&state);
         let reason = if !enabled {
             None
         } else if !state.asr.is_available() {
@@ -1044,9 +1064,7 @@ fn sync_hands_free_state(app: &AppHandle) {
     let has_non_bt = has_non_bluetooth_input_device(pref_opt);
     let pause_check = voice_guard::should_pause_hands_free(pause_calls, battery_saver, has_non_bt);
     if pause_check != voice_guard::HandsFreePauseReason::Active {
-        if let Ok(mut guard) = state.hands_free_listener.lock() {
-            *guard = None;
-        }
+        detach_hands_free_listener(&state);
         let notice = pause_check.as_notice();
         let changed = state
             .hands_free_pause_reason
@@ -1066,8 +1084,11 @@ fn sync_hands_free_state(app: &AppHandle) {
     let already_listening = state
         .hands_free_listener
         .lock()
-        .map(|g| g.is_some())
+        .map(|g| g.as_ref().is_some_and(|l| l.is_alive()))
         .unwrap_or(false);
+    if !already_listening {
+        detach_hands_free_listener(&state);
+    }
     if already_listening {
         if let Ok(mut pr) = state.hands_free_pause_reason.lock() {
             if pr.is_some() {
@@ -1078,7 +1099,13 @@ fn sync_hands_free_state(app: &AppHandle) {
         return;
     }
 
-    let profile = WakeVoiceprintProfile::load(&wake_voiceprint_path());
+    let mut profile = WakeVoiceprintProfile::load(&wake_voiceprint_path());
+    if let Ok(s) = state.settings.lock() {
+        let custom = s.hands_free_wake_phrase.trim();
+        if !custom.is_empty() {
+            profile.wake_phrase = custom.to_string();
+        }
+    }
     let hints = state
         .read_db
         .lock()
@@ -1094,20 +1121,24 @@ fn sync_hands_free_state(app: &AppHandle) {
         move |outcome| {
             let app_ref = wake_app.clone();
             if let Some(st) = app_ref.try_state::<DesktopState>() {
-                if let Ok(mut hf) = st.hands_free_listener.lock() {
-                    if let Some(ref l) = *hf {
-                        l.suppress_echo_for(350);
-                    }
-                    *hf = None;
-                }
+                detach_hands_free_listener(&st);
             }
             voice_guard::play_soft_earcon("wake", chime_on);
             match outcome {
-                WakeVerificationOutcome::WakeAndListen => {
+                WakeVerificationOutcome::WakeAndListen(trailing_16k) => {
+                    if let Some(st) = app_ref.try_state::<DesktopState>() {
+                        if let Ok(mut pre) = st.pending_wake_preroll.lock() {
+                            *pre = if trailing_16k.is_empty() {
+                                None
+                            } else {
+                                Some((trailing_16k, Instant::now()))
+                            };
+                        }
+                    }
                     let _ = app_ref.run_on_main_thread({
                         let wake_inner = app_ref.clone();
                         move || {
-                            wake_overlay(&wake_inner, "voice", false);
+                            wake_overlay(&wake_inner, "hands_free_listen", false);
                         }
                     });
                 }
@@ -1116,7 +1147,8 @@ fn sync_hands_free_state(app: &AppHandle) {
                         let wake_inner = app_ref.clone();
                         move || {
                             wake_overlay(&wake_inner, "hands_free", false);
-                            let _ = wake_inner.emit("voice:final", VoiceFinalPayload { transcript: q });
+                            let _ =
+                                wake_inner.emit("voice:final", VoiceFinalPayload { transcript: q });
                         }
                     });
                 }
@@ -1268,9 +1300,7 @@ fn start_voice_capture(
     state: State<'_, DesktopState>,
     auto_stop: Option<bool>,
 ) -> Result<(), String> {
-    if let Ok(mut hf) = state.hands_free_listener.lock() {
-        *hf = None;
-    }
+    detach_hands_free_listener(&state);
     let mut guard = state
         .voice_session
         .lock()
@@ -1303,9 +1333,8 @@ fn start_voice_capture(
             ));
 
     if !voice_enabled {
-        return Err("Voice dictation is disabled in Command Center → Voice & AI".to_string());
+        return Err("Voice search is turned off in Settings -> Voice & Safety".to_string());
     }
-    record_deep_action(&state);
 
     let mut perms = macos_native::check_permissions(folders_ok);
     if perms.microphone_status == "not_determined" {
@@ -1318,7 +1347,9 @@ fn start_voice_capture(
         #[cfg(target_os = "macos")]
         return Err("Allow microphone access in the macOS prompt, then click Retry".to_string());
         #[cfg(target_os = "windows")]
-        return Err("Allow microphone access in Windows Privacy Settings, then click Retry".to_string());
+        return Err(
+            "Allow microphone access in Windows Privacy Settings, then click Retry".to_string(),
+        );
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         return Err("Allow microphone access in system settings, then click Retry".to_string());
     }
@@ -1419,18 +1450,27 @@ fn start_voice_capture(
         .read_db
         .lock()
         .map(|db| {
-            filo_core::search::top_voice_context_hints_with_screen(
-                db.conn(),
-                &screen_entities,
-                80,
-            )
+            filo_core::search::top_voice_context_hints_with_screen(db.conn(), &screen_entities, 80)
         })
         .unwrap_or_default();
     let auto_hints = voice_hints.clone();
     let auto_noise_mode = noise_mode.clone();
-    let session = FallbackCaptureSession::start_for_device(
+    let preroll_16k = state
+        .pending_wake_preroll
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+        .and_then(|(pcm, captured_at)| {
+            if captured_at.elapsed() < Duration::from_millis(2_500) {
+                Some(pcm)
+            } else {
+                None
+            }
+        });
+    let session = FallbackCaptureSession::start_for_device_with_preroll(
         Some(&preferred_mic),
         use_auto_stop,
+        preroll_16k.as_deref(),
         make_level_emitter(),
         move |audio| {
             let _ = auto_app.emit("voice:processing", ());
@@ -1800,7 +1840,6 @@ fn copy_extracted_file_text(
     macos_native::copy_text_to_pasteboard(&cleaned)?;
     spawn_record_selection_and_learn(&state, vec![file_id]);
     let target = state.target_context.lock().ok().and_then(|g| g.clone());
-    record_deep_action(&state);
     record_drop_metric_with_action(&state, "copy_text", 1);
     if let Some(window) = app.get_webview_window("overlay") {
         macos_native::hide_overlay(&app, &window);
@@ -2543,60 +2582,6 @@ fn remove_watched_folder(
 }
 
 #[tauri::command]
-fn get_oauth_capabilities() -> OAuthCapabilities {
-    auth::oauth_capabilities()
-}
-
-#[tauri::command]
-fn sign_in_local_profile(
-    state: State<'_, DesktopState>,
-    name: String,
-    email: Option<String>,
-) -> Result<UserIdentity, String> {
-    let identity = auth::sign_in_local_profile(&name, email.as_deref())?;
-    let mut guard = state
-        .settings
-        .lock()
-        .map_err(|_| "settings lock poisoned".to_string())?;
-    guard.account = Some(identity.clone());
-    guard.save()?;
-    Ok(identity)
-}
-
-#[tauri::command]
-fn start_oauth_login(app: AppHandle, provider: String) -> Result<(), String> {
-    std::thread::Builder::new()
-        .name(format!("filo-oauth-{provider}"))
-        .spawn(move || match auth::run_oauth_flow(&app, &provider) {
-            Ok(identity) => {
-                if let Some(st) = app.try_state::<DesktopState>() {
-                    if let Ok(mut guard) = st.settings.lock() {
-                        guard.account = Some(identity.clone());
-                        let _ = guard.save();
-                    }
-                }
-                let _ = app.emit("auth:complete", identity);
-            }
-            Err(err) => {
-                let _ = app.emit("auth:error", err);
-            }
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-#[tauri::command]
-fn sign_out_account(state: State<'_, DesktopState>) -> Result<(), String> {
-    let mut settings = state
-        .settings
-        .lock()
-        .map_err(|_| "settings lock poisoned".to_string())?;
-    settings.account = None;
-    settings.save()?;
-    Ok(())
-}
-
-#[tauri::command]
 fn open_preferences_window(app: AppHandle, tab: Option<String>) {
     open_window_by_label(&app, "preferences");
     if let Some(tab_id) = tab {
@@ -3269,9 +3254,13 @@ fn transform_and_stage_file(
     let path =
         resolve_file_path(&state, &file_id).ok_or_else(|| format!("unknown file id: {file_id}"))?;
     let pdfium_dir = resolve_pdfium_dir(&app);
-    let out = execute_transform_to_cache(&path, &action, pdfium_dir.as_deref())
-        .map_err(|e| e.to_string())?;
-    record_deep_action(&state);
+    let out = execute_transform_to_cache_with_models(
+        &path,
+        &action,
+        pdfium_dir.as_deref(),
+        Some(&state.models_dir),
+    )
+    .map_err(|e| e.to_string())?;
     spawn_record_selection_and_learn(&state, vec![file_id]);
     Ok(out)
 }
@@ -3294,9 +3283,13 @@ fn execute_action_hint_on_file(
     let action = resolve_transform_for_file(&hint, &ext, active_query.as_deref().unwrap_or(""))
         .ok_or_else(|| format!("that action is not available for .{ext} files"))?;
     let pdfium_dir = resolve_pdfium_dir(&app);
-    let out = execute_transform_to_cache(&path, &action, pdfium_dir.as_deref())
-        .map_err(|e| e.to_string())?;
-    record_deep_action(&state);
+    let out = execute_transform_to_cache_with_models(
+        &path,
+        &action,
+        pdfium_dir.as_deref(),
+        Some(&state.models_dir),
+    )
+    .map_err(|e| e.to_string())?;
     spawn_record_selection_and_learn(&state, vec![file_id]);
     Ok(out)
 }
@@ -3316,7 +3309,6 @@ fn batch_transform_and_stage(
     let pdfium_dir = resolve_pdfium_dir(&app);
     let out = execute_batch_transform_to_cache(&paths, &action, pdfium_dir.as_deref())
         .map_err(|e| e.to_string())?;
-    record_deep_action(&state);
     spawn_record_selection_and_learn(&state, file_ids);
     Ok(out)
 }
@@ -3625,33 +3617,31 @@ fn run_quick_hotkey_transform(
     let action = match preset.as_str() {
         "1" | "compress" => match ext.as_str() {
             "pdf" => TransformAction::PdfCompress,
-            "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" => {
-                TransformAction::ImageResize {
-                    max_dimension: 1280,
-                }
-            }
+            "png" | "jpg" | "jpeg" | "webp" => TransformAction::ImageResize {
+                max_dimension: 1280,
+            },
             _ => TransformAction::DocToPdf,
         },
         "2" | "pdf" => match ext.as_str() {
             "pdf" => TransformAction::PdfSplit {
                 page_range: "1-2".to_string(),
             },
-            "xlsx" | "xls" | "csv" => TransformAction::SpreadsheetToPdf {
+            "xlsx" | "xls" | "ods" | "csv" | "tsv" => TransformAction::SpreadsheetToPdf {
                 filter_query: String::new(),
                 max_rows: 100,
             },
-            "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" => TransformAction::ImageToPdf,
+            "png" | "jpg" | "jpeg" | "webp" => TransformAction::ImageToPdf,
             _ => TransformAction::DocToPdf,
         },
         "3" | "portable" => match ext.as_str() {
             "pdf" => TransformAction::PdfToDocx,
-            "png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff" => TransformAction::ImageConvert {
+            "png" | "jpg" | "jpeg" | "webp" => TransformAction::ImageConvert {
                 format: filo_core::transforms::ImageOutputFormat::Webp,
                 quality: 86,
             },
-            "docx" | "doc" => TransformAction::DocToText,
+            "docx" => TransformAction::DocToText,
             "txt" | "md" | "markdown" => TransformAction::TextToDocx,
-            "xlsx" | "xls" | "csv" => TransformAction::SpreadsheetSlice {
+            "xlsx" | "xls" | "ods" | "csv" | "tsv" => TransformAction::SpreadsheetSlice {
                 filter_query: String::new(),
                 max_rows: 100,
             },
@@ -3660,9 +3650,13 @@ fn run_quick_hotkey_transform(
         _ => return Err("unknown quick hotkey transform preset".to_string()),
     };
     let pdfium_dir = resolve_pdfium_dir(&app);
-    let out = execute_transform_to_cache(&path, &action, pdfium_dir.as_deref())
-        .map_err(|e| e.to_string())?;
-    record_deep_action(&state);
+    let out = execute_transform_to_cache_with_models(
+        &path,
+        &action,
+        pdfium_dir.as_deref(),
+        Some(&state.models_dir),
+    )
+    .map_err(|e| e.to_string())?;
     spawn_record_selection_and_learn(&state, vec![file_id]);
     Ok(out)
 }
@@ -3851,19 +3845,6 @@ fn import_team_alias_pack_json(
 }
 
 #[tauri::command]
-fn get_quota_status(state: State<'_, DesktopState>) -> filo_core::entitlements::QuotaStatus {
-    let now = filo_core::entitlements::now_unix_secs();
-    if let Ok(mut stats) = state.reflex_stats.lock() {
-        let rotated = filo_core::entitlements::sync_week_window(&mut stats, now);
-        if rotated {
-            save_reflex_stats(&stats);
-        }
-        return filo_core::entitlements::compute_quota_status(&stats, now);
-    }
-    filo_core::entitlements::compute_quota_status(&LocalReflexStats::default(), now)
-}
-
-#[tauri::command]
 fn get_impact_summary(state: State<'_, DesktopState>) -> filo_core::entitlements::ImpactSummary {
     let now = filo_core::entitlements::now_unix_secs();
     if let Ok(mut stats) = state.reflex_stats.lock() {
@@ -3877,61 +3858,29 @@ fn get_impact_summary(state: State<'_, DesktopState>) -> filo_core::entitlements
 }
 
 #[tauri::command]
-fn activate_offline_pro_key(
-    state: State<'_, DesktopState>,
-    key: String,
-) -> Result<filo_core::entitlements::QuotaStatus, String> {
-    if !filo_core::entitlements::verify_offline_pro_key(&key) {
-        return Err(
-            "Invalid Pro license key. Check the FILO-PRO-... key format and try again.".to_string(),
-        );
-    }
-    let now = filo_core::entitlements::now_unix_secs();
-    let mut stats = state
-        .reflex_stats
-        .lock()
-        .map_err(|_| "stats lock poisoned".to_string())?;
-    filo_core::entitlements::sync_week_window(&mut stats, now);
-    stats.offline_license_key = Some(key.trim().to_string());
-    save_reflex_stats(&stats);
-    Ok(filo_core::entitlements::compute_quota_status(&stats, now))
-}
+async fn save_text_file(
+    app: AppHandle,
+    default_filename: String,
+    content: String,
+) -> Result<bool, String> {
+    let app_clone = app.clone();
+    let name_clone = default_filename.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app_clone
+            .dialog()
+            .file()
+            .set_file_name(&name_clone)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
 
-#[tauri::command]
-fn claim_activation_referral(
-    state: State<'_, DesktopState>,
-    friend_code: Option<String>,
-) -> Result<filo_core::entitlements::QuotaStatus, String> {
-    let now = filo_core::entitlements::now_unix_secs();
-    let mut stats = state
-        .reflex_stats
-        .lock()
-        .map_err(|_| "stats lock poisoned".to_string())?;
-    filo_core::entitlements::sync_week_window(&mut stats, now);
-    let target = filo_core::entitlements::REFERRAL_ACTIVATION_TARGET;
-    if stats.drop_count < target {
-        let remaining = target - stats.drop_count;
-        return Err(format!(
-            "Drag or copy {remaining} more real files with Fi/o to unlock your 1-month Pro referral reward."
-        ));
+    if let Some(target) = picked {
+        let dest = target.into_path().map_err(|e| e.to_string())?;
+        std::fs::write(&dest, content.as_bytes()).map_err(|e| e.to_string())?;
+        return Ok(true);
     }
-    if stats.referral_claimed {
-        return Ok(filo_core::entitlements::compute_quota_status(&stats, now));
-    }
-    stats.referral_claimed = true;
-    stats.bonus_pro_until_unix = now + 30 * 86_400;
-    let referral_code = stats.referral_code.clone();
-    let drop_count = stats.drop_count;
-    save_reflex_stats(&stats);
-    let install_id = state
-        .settings
-        .lock()
-        .ok()
-        .map(|s| s.telemetry_install_id.clone())
-        .filter(|id| !id.trim().is_empty())
-        .unwrap_or_else(|| referral_code.clone());
-    telemetry::sync_referral_claim_async(referral_code, install_id, friend_code, drop_count);
-    Ok(filo_core::entitlements::compute_quota_status(&stats, now))
+    Ok(false)
 }
 
 #[tauri::command]
@@ -4284,12 +4233,68 @@ mod win_single_instance {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod linux_single_instance {
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::PathBuf;
+    use tauri::{AppHandle, Manager};
+
+    fn socket_path() -> PathBuf {
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("com.filo.app.sock")
+    }
+
+    pub fn try_acquire_or_wake_existing() -> Option<UnixListener> {
+        let sock = socket_path();
+        if let Ok(mut conn) = UnixStream::connect(&sock) {
+            let _ = conn.write_all(b"wake");
+            return None;
+        }
+        let _ = std::fs::remove_file(&sock);
+        UnixListener::bind(&sock).ok()
+    }
+
+    pub fn spawn_wake_listener(listener: Option<UnixListener>, app: AppHandle) {
+        let Some(listener) = listener else {
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("filo-linux-single-instance".to_string())
+            .spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let mut buf = [0u8; 8];
+                    let _ = stream.read(&mut buf);
+                    let wake_app = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        let onboarding_pending = wake_app
+                            .try_state::<DesktopState>()
+                            .and_then(|st| st.settings.lock().ok().map(|s| s.needs_onboarding()))
+                            .unwrap_or(false);
+                        if onboarding_pending {
+                            crate::open_window_by_label(&wake_app, "onboarding");
+                        } else {
+                            crate::wake_overlay(&wake_app, "search", false);
+                        }
+                    });
+                }
+            });
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "windows")]
     if win_single_instance::try_acquire_or_wake_existing() {
         return;
     }
+    #[cfg(target_os = "linux")]
+    let linux_instance_listener = match linux_single_instance::try_acquire_or_wake_existing() {
+        Some(l) => Some(l),
+        None => return,
+    };
 
     let initial_settings = AppSettings::load();
     let (initial_search_accel, initial_search_sc) = parse_hotkey_shortcut(&initial_settings.hotkey)
@@ -4756,6 +4761,7 @@ pub fn run() {
                     std::thread::sleep(Duration::from_secs(30));
                     reaper_embedder.maybe_unload_idle();
                     reaper_asr.maybe_unload_idle();
+                    maybe_unload_idle_matting();
                 })?;
 
             app.manage(DesktopState {
@@ -4765,6 +4771,7 @@ pub fn run() {
                 asr,
                 voice_session: Mutex::new(None),
                 hands_free_listener: Mutex::new(None),
+                pending_wake_preroll: Mutex::new(None),
                 hands_free_menu_item: Mutex::new(None),
                 hands_free_pause_reason: Mutex::new(None),
                 calibration_capture: Mutex::new(None),
@@ -4896,15 +4903,18 @@ pub fn run() {
                         std::thread::sleep(Duration::from_millis(1500));
                     } else {
                         if let Some(st) = hf_watch_app.try_state::<DesktopState>() {
-                            if let Ok(mut hf) = st.hands_free_listener.lock() {
-                                *hf = None;
-                            }
+                            detach_hands_free_listener(&st);
                         }
                         std::thread::sleep(Duration::from_secs(5));
                     }
                 })?;
             #[cfg(target_os = "windows")]
             win_single_instance::spawn_wake_listener(app.handle().clone());
+            #[cfg(target_os = "linux")]
+            linux_single_instance::spawn_wake_listener(
+                linux_instance_listener,
+                app.handle().clone(),
+            );
 
             if show_onboarding {
                 open_window_by_label(app.handle(), "onboarding");
@@ -4971,10 +4981,6 @@ pub fn run() {
             get_watched_folders,
             pick_watched_folder,
             remove_watched_folder,
-            get_oauth_capabilities,
-            sign_in_local_profile,
-            start_oauth_login,
-            sign_out_account,
             open_preferences_window,
             open_onboarding_window,
             get_app_version,
@@ -5026,10 +5032,8 @@ pub fn run() {
             clear_voice_corrections,
             export_team_alias_pack_json,
             import_team_alias_pack_json,
-            get_quota_status,
             get_impact_summary,
-            activate_offline_pro_key,
-            claim_activation_referral,
+            save_text_file,
             dismiss_overlay,
         ])
         .build(tauri::generate_context!())

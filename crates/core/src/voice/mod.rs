@@ -8,7 +8,7 @@ use std::f32::consts::PI;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -239,7 +239,9 @@ impl RnnoiseFrontend {
                 *dst = (src * 32768.0).clamp(-32768.0, 32767.0);
             }
             let prob = self.denoise.process_frame(&mut self.out_480, &self.in_480);
-            let valid_16k = (rem_final * SAMPLE_RATE_16K as usize) / RNN_SAMPLE_RATE as usize;
+            let prior_48k = self.from_48k.pending_len();
+            let valid_16k = ((rem_final + prior_48k) * SAMPLE_RATE_16K as usize)
+                .div_ceil(RNN_SAMPLE_RATE as usize);
             let partial_48k: Vec<f32> = self.out_480[..rem_final]
                 .iter()
                 .map(|&s| (s / 32768.0).clamp(-1.0, 1.0))
@@ -412,6 +414,10 @@ impl StreamingResampler {
         }
     }
 
+    pub fn pending_len(&self) -> usize {
+        self.pending.len()
+    }
+
     /// Push mono samples at `src_rate` and return continuous resampled audio at `dst_rate`.
     pub fn push_mono(&mut self, mono: &[f32]) -> Vec<f32> {
         if mono.is_empty() || self.src_rate == 0 || self.dst_rate == 0 {
@@ -431,11 +437,13 @@ impl StreamingResampler {
                     let needed = fft.input_frames_next().min(*chunk_in);
                     in_buf[0][..needed].copy_from_slice(&self.pending[..needed]);
                     let in_slices = [&in_buf[0][..needed]];
-                    if let Ok((_used, written)) = fft.process_into_buffer(&in_slices, out_buf, None)
+                    if let Ok((used, written)) = fft.process_into_buffer(&in_slices, out_buf, None)
                     {
                         total_out.extend_from_slice(&out_buf[0][..written]);
+                        self.pending.drain(..used.min(self.pending.len()));
+                    } else {
+                        break;
                     }
-                    self.pending.drain(..needed);
                 }
                 total_out
             }
@@ -776,27 +784,44 @@ impl VoiceEndpointer {
                     self.ambient_floor_rms * (1.0 - weight) + frame_rms.min(0.025) * weight;
             }
 
+            let quiet_room = self.ambient_floor_rms <= 0.008;
+            let whisper_mode_rms = self.speech_started
+                && quiet_room
+                && self.foreground_peak_rms < self.ambient_floor_rms * 2.6;
             let fg_thresh = if self.speech_started {
-                (self.foreground_peak_rms * 0.25)
-                    .max(self.ambient_floor_rms * 1.85)
-                    .clamp(0.00028, 0.060)
+                if whisper_mode_rms {
+                    (self.foreground_peak_rms * 0.22)
+                        .max(self.ambient_floor_rms * 1.15)
+                        .clamp(0.00028, 0.045)
+                } else {
+                    (self.foreground_peak_rms * 0.25)
+                        .max(self.ambient_floor_rms * 1.75)
+                        .clamp(0.00028, 0.060)
+                }
             } else if self.ambient_floor_rms <= 0.0015 {
                 // In calm quiet rooms, unlock whisper-level voice onset without false-triggering air.
-                (self.ambient_floor_rms * 1.75).clamp(0.00028, 0.045)
+                (self.ambient_floor_rms * 1.65).clamp(0.00028, 0.045)
+            } else if quiet_room {
+                // In typical bedroom/office laptop rooms (<=0.008 RMS), whispering adds modest excess power.
+                (self.ambient_floor_rms * 1.24).clamp(0.00055, 0.025)
             } else {
-                (self.ambient_floor_rms * 1.95).clamp(0.0006, 0.045)
+                // In louder/busy rooms (>0.008 RMS), require clear speaker foreground to prevent false cutoffs.
+                (self.ambient_floor_rms * 1.65).clamp(0.0008, 0.045)
             };
 
             let detector_ok = if self.speech_started {
-                earshot_score >= 0.35 || rnn_vad >= 0.45
+                earshot_score >= 0.30 || rnn_vad >= 0.42
             } else if self.ambient_floor_rms <= 0.0015 {
-                (earshot_score >= 0.38 && rnn_vad >= 0.32)
-                    || earshot_score >= 0.72
-                    || rnn_vad >= 0.58
+                (earshot_score >= 0.35 && rnn_vad >= 0.28)
+                    || earshot_score >= 0.65
+                    || rnn_vad >= 0.55
+            } else if quiet_room {
+                // Allow WebRTC subband detection alone when clear (covers unvoiced whispers lacking
+                // periodic pitch), or joint Earshot + soft RNNoise agreement.
+                (earshot_score >= 0.44 && rnn_vad >= 0.24) || earshot_score >= 0.58
             } else {
-                // Before latching speech onset, require Earshot + RNNoise agreement or high-confidence
-                // Earshot so empty-room fan/air noise never triggers premature auto-stop.
-                (earshot_score >= 0.45 && rnn_vad >= 0.35) || earshot_score >= 0.80
+                // Loud/chaotic rooms (>0.008 RMS) require dual-VAD consensus so background bursts don't latch early.
+                (earshot_score >= 0.48 && rnn_vad >= 0.38) || earshot_score >= 0.80
             };
 
             let is_foreground_speech = detector_ok && frame_rms >= fg_thresh;
@@ -874,23 +899,161 @@ pub fn resample_to_16k_mono(input: &[f32], channels: usize, src_rate: u32) -> Ve
     out
 }
 
-/// Trim excessive leading/trailing room silence, gently attenuate distant background crosstalk
-/// using percentile-robust foreground gating (immune to mechanical key-click spikes), and
-/// normalize active foreground speech toward healthy ASR RMS (~0.10).
+struct SpectralCleanerCache {
+    fwd: Arc<dyn realfft::RealToComplex<f32>>,
+    inv: Arc<dyn realfft::ComplexToReal<f32>>,
+    hann: Vec<f32>,
+}
+
+fn spectral_cleaner_cache() -> &'static SpectralCleanerCache {
+    static CACHE: OnceLock<SpectralCleanerCache> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        const FFT_LEN: usize = 512;
+        const WIN_LEN: usize = 400;
+        let mut planner = RealFftPlanner::<f32>::new();
+        let fwd = planner.plan_fft_forward(FFT_LEN);
+        let inv = planner.plan_fft_inverse(FFT_LEN);
+        let hann = (0..WIN_LEN)
+            .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / WIN_LEN as f32).cos())
+            .collect();
+        SpectralCleanerCache { fwd, inv, hann }
+    })
+}
+
+/// Gentle pitch-agnostic Wiener floor reduction (~max -7.5 dB stationary hum attenuation)
+/// preserving unvoiced whisper formants while keeping low-energy speech above laptop noise.
+fn spectral_floor_clean_16k(samples: &[f32]) -> Vec<f32> {
+    const WIN_LEN: usize = 400;
+    const HOP: usize = 160;
+    const FFT_LEN: usize = 512;
+    const BINS: usize = FFT_LEN / 2 + 1;
+    if samples.len() < WIN_LEN + HOP {
+        return samples.to_vec();
+    }
+
+    let cache = spectral_cleaner_cache();
+    let num_frames = 1 + (samples.len() - WIN_LEN) / HOP;
+    if num_frames < 5 {
+        return samples.to_vec();
+    }
+
+    let mut time_buf = cache.fwd.make_input_vec();
+    let mut freq_buf = cache.fwd.make_output_vec();
+    let mut fwd_scratch = cache.fwd.make_scratch_vec();
+    let mut inv_scratch = cache.inv.make_scratch_vec();
+
+    let mut spectra = Vec::with_capacity(num_frames * BINS);
+    let mut bin_pows = (0..BINS)
+        .map(|_| Vec::<f32>::with_capacity(num_frames))
+        .collect::<Vec<_>>();
+
+    for f_idx in 0..num_frames {
+        let start = f_idx * HOP;
+        time_buf.fill(0.0);
+        for i in 0..WIN_LEN {
+            time_buf[i] = samples[start + i] * cache.hann[i];
+        }
+        if cache
+            .fwd
+            .process_with_scratch(&mut time_buf, &mut freq_buf, &mut fwd_scratch)
+            .is_err()
+        {
+            return samples.to_vec();
+        }
+        for (b, c) in freq_buf.iter().enumerate() {
+            spectra.push(*c);
+            bin_pows[b].push(c.re * c.re + c.im * c.im);
+        }
+    }
+
+    let mut noise_pow = [0.0_f32; BINS];
+    for (b, col) in bin_pows.iter_mut().enumerate() {
+        col.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        noise_pow[b] = col[((col.len() - 1) * 20) / 100];
+    }
+
+    let mut out = vec![0.0_f32; samples.len()];
+    let mut ola = vec![0.0_f32; samples.len()];
+    let mut raw_gain = [1.0_f32; BINS];
+    let mut smooth_gain = [1.0_f32; BINS];
+    let inv_fft_scale = 1.0 / FFT_LEN as f32;
+
+    for f_idx in 0..num_frames {
+        let frame_spec = &spectra[f_idx * BINS..(f_idx + 1) * BINS];
+        for b in 0..BINS {
+            let c = frame_spec[b];
+            let p = c.re * c.re + c.im * c.im;
+            raw_gain[b] = if p > 1e-12 {
+                ((p - 0.80 * noise_pow[b]) / p).clamp(0.42, 1.0)
+            } else {
+                0.42
+            };
+        }
+        for b in 0..BINS {
+            let prev = raw_gain[b.saturating_sub(1)];
+            let next = raw_gain[(b + 1).min(BINS - 1)];
+            smooth_gain[b] = 0.2 * prev + 0.6 * raw_gain[b] + 0.2 * next;
+            freq_buf[b] = frame_spec[b] * smooth_gain[b];
+        }
+        freq_buf[0].im = 0.0;
+        freq_buf[BINS - 1].im = 0.0;
+        if cache
+            .inv
+            .process_with_scratch(&mut freq_buf, &mut time_buf, &mut inv_scratch)
+            .is_err()
+        {
+            return samples.to_vec();
+        }
+        let start = f_idx * HOP;
+        for i in 0..WIN_LEN {
+            let w = cache.hann[i];
+            out[start + i] += time_buf[i] * inv_fft_scale * w;
+            ola[start + i] += w * w;
+        }
+    }
+
+    for (dst, (&src, &w2)) in out.iter_mut().zip(samples.iter().zip(ola.iter())) {
+        *dst = if w2 > 1e-5 { *dst / w2 } else { src };
+    }
+    out
+}
+
+/// Trim excessive leading/trailing room silence, gently clean stationary laptop hum without harming
+/// unvoiced whispers, and normalize active foreground speech toward healthy ASR RMS (~0.10).
 pub fn trim_and_normalize_speech(samples: &[f32]) -> Vec<f32> {
     if samples.is_empty() {
         return Vec::new();
     }
     const WIN: usize = 160; // 10 ms at 16 kHz
-    const MARGIN_START: usize = 3_200; // 200 ms preserves leading fricatives (/f/, /s/)
-    const MARGIN_END: usize = 4_000; // 250 ms preserves final consonants (-ed, -t)
+    const MARGIN_START: usize = 2_400; // 150 ms preserves leading fricatives cleanly
+    const MARGIN_END: usize = 2_880; // 180 ms preserves final consonants cleanly
 
-    let win_rms: Vec<f32> = samples
+    let pre_rms: Vec<f32> = samples
+        .chunks(WIN)
+        .map(|chunk| (chunk.iter().map(|&s| s * s).sum::<f32>() / chunk.len() as f32).sqrt())
+        .filter(|&r| r > 1e-5)
+        .collect();
+    let pre_p20 = if pre_rms.is_empty() {
+        0.0
+    } else {
+        let mut s_rms = pre_rms;
+        s_rms.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        s_rms[((s_rms.len() - 1) * 20) / 100]
+    };
+    let cleaned_owned;
+    let working = if pre_p20 >= 0.0014 && samples.len() >= 1_600 {
+        cleaned_owned = spectral_floor_clean_16k(samples);
+        &cleaned_owned[..]
+    } else {
+        samples
+    };
+
+    let win_rms: Vec<f32> = working
         .chunks(WIN)
         .map(|chunk| (chunk.iter().map(|&s| s * s).sum::<f32>() / chunk.len() as f32).sqrt())
         .collect();
     if win_rms.is_empty() {
-        return samples.to_vec();
+        return working.to_vec();
     }
 
     let mut non_zero: Vec<f32> = win_rms.iter().copied().filter(|&r| r > 1e-5).collect();
@@ -904,19 +1067,29 @@ pub fn trim_and_normalize_speech(samples: &[f32]) -> Vec<f32> {
     };
 
     // Guard against both noisy rooms (elevated ambient_rms) and spike-contaminated buffers,
-    // while keeping quiet whisper speech above floor when the room is calm.
+    // while keeping soft / whispered speech intact instead of crushing unvoiced formants.
     let quiet_floor = if ambient_rms <= 0.0012 {
         0.00028
     } else {
-        0.0018
+        0.0014
+    };
+    let snr_contrast = if ambient_rms > 1e-5 {
+        speech_ref_rms / ambient_rms
+    } else {
+        10.0
     };
     let fg_thresh = if speech_ref_rms <= 1e-5 {
         quiet_floor
-    } else {
+    } else if snr_contrast >= 3.2 {
         (speech_ref_rms * 0.13)
-            .max(ambient_rms * 1.75)
+            .max(ambient_rms * 1.65)
             .max(quiet_floor)
             .min(speech_ref_rms * 0.42)
+    } else {
+        // Soft/whisper contrast: keep trim gentle so weak fricatives and breath vowels stay intact.
+        (ambient_rms * 1.15)
+            .max(quiet_floor)
+            .min(speech_ref_rms * 0.65)
     };
 
     // Hold short pauses (~200ms) inside foreground speech so weak unstressed syllables stay intact
@@ -941,11 +1114,11 @@ pub fn trim_and_normalize_speech(samples: &[f32]) -> Vec<f32> {
     let (lo, hi) = match (first_active, last_active) {
         (Some(s), Some(e)) => (
             s.saturating_sub(MARGIN_START),
-            (e + MARGIN_END).min(samples.len()),
+            (e + MARGIN_END).min(working.len()),
         ),
-        _ => (0, samples.len()),
+        _ => (0, working.len()),
     };
-    let sliced = &samples[lo..hi];
+    let sliced = &working[lo..hi];
     let lo_win = lo / WIN;
     let hi_win = hi.div_ceil(WIN).min(num_w);
 
@@ -972,18 +1145,19 @@ pub fn trim_and_normalize_speech(samples: &[f32]) -> Vec<f32> {
         return sliced.to_vec();
     }
 
-    let max_gain = if ambient_rms <= 0.0012 { 28.0 } else { 14.0 };
+    let max_gain = if ambient_rms <= 0.0075 { 28.0 } else { 16.0 };
     let gain = (0.10 / active_rms)
         .clamp(1.0, max_gain)
         .min(0.90 / robust_peak);
 
-    // Apply smooth -15 dB attenuation to non-foreground background segments (never zero-clipping
-    // so log-mel per-feature standardization stays well conditioned).
+    // Apply strong (-15 dB) attenuation only when foreground clearly stands above loud chatter;
+    // keep a gentle -4 dB floor for soft speech / whispers so breathy syllables are never erased.
+    let bg_floor_gate = if snr_contrast >= 3.2 { 0.22 } else { 0.62 };
     let mut out = Vec::with_capacity(sliced.len());
     let mut env_gain = 1.0_f32;
     for (rel_idx, &s) in sliced.iter().enumerate() {
         let abs_win = ((lo + rel_idx) / WIN).min(num_w - 1);
-        let target_gate = if fg_mask[abs_win] { 1.0 } else { 0.18 };
+        let target_gate = if fg_mask[abs_win] { 1.0 } else { bg_floor_gate };
         env_gain = env_gain * 0.992 + target_gate * 0.008;
         let scaled = s * gain * env_gain;
         let limited = if scaled.abs() > 0.92 {
@@ -1116,21 +1290,23 @@ fn compute_nemo_fbank80(
     const FFT_LEN: usize = 512;
     const NUM_BINS: usize = 80;
     const LOG_ZERO_GUARD: f32 = 5.960_464_5e-8; // 2^-24 matching NeMo AudioToMelSpectrogramPreprocessor
+    const PAD_EDGE: usize = FFT_LEN / 2;
 
     if samples.len() < FRAME_LEN {
         return (Vec::new(), 0);
     }
 
-    // Continuous signal preemphasis (matching NeMo `preemph = 0.97`).
-    let mut preemph = Vec::with_capacity(samples.len());
+    // Continuous signal preemphasis (matching NeMo `preemph = 0.97`) + center=True zero padding.
+    let mut preemph = Vec::with_capacity(samples.len() + PAD_EDGE * 2);
+    preemph.resize(PAD_EDGE, 0.0);
     preemph.push(samples[0] * (1.0 - 0.97));
     for i in 1..samples.len() {
         preemph.push(samples[i] - 0.97 * samples[i - 1]);
     }
+    preemph.resize(preemph.len() + PAD_EDGE, 0.0);
 
-    let num_frames = 1 + (preemph.len() - FRAME_LEN) / FRAME_SHIFT;
-    let mut planner = RealFftPlanner::<f32>::new();
-    let rfft = planner.plan_fft_forward(FFT_LEN);
+    let num_frames = 1 + (preemph.len() - FFT_LEN) / FRAME_SHIFT;
+    let rfft = &spectral_cleaner_cache().fwd;
     let mut time_buf = rfft.make_input_vec();
     let mut freq_buf = rfft.make_output_vec();
     let mut scratch = rfft.make_scratch_vec();
@@ -1141,7 +1317,8 @@ fn compute_nemo_fbank80(
 
     for frame_idx in 0..num_frames {
         let start = frame_idx * FRAME_SHIFT;
-        let win_slice = &preemph[start..start + FRAME_LEN];
+        let win_slice = &preemph
+            [start + (FFT_LEN - FRAME_LEN) / 2..start + (FFT_LEN - FRAME_LEN) / 2 + FRAME_LEN];
         time_buf.fill(0.0);
         for i in 0..FRAME_LEN {
             time_buf[i] = win_slice[i] * hann_window[i];
@@ -1197,7 +1374,6 @@ impl DomainVoiceLexicon {
             "spreadsheet",
             "spreadsheets",
             "markdown",
-            "guardrails",
             "pdf",
             "pdfs",
             "csv",
@@ -1241,6 +1417,14 @@ impl DomainVoiceLexicon {
             "resume",
             "monday",
             "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+            "txt",
+            "pptx",
+            "json",
         ];
 
         let mut core_words = HashSet::with_capacity(CORE_DOMAIN_TERMS.len());
@@ -1261,10 +1445,10 @@ impl DomainVoiceLexicon {
             insert_prefixes(w);
         }
 
-        for hint in context_hints.iter().take(80) {
+        for hint in context_hints.iter().take(120) {
             for tok in hint.split(|c: char| !c.is_alphanumeric()) {
                 let lower = tok.trim().to_ascii_lowercase();
-                if lower.len() >= 3 && !core_words.contains(&lower) && hint_words.len() < 160 {
+                if lower.len() >= 2 && !core_words.contains(&lower) && hint_words.len() < 260 {
                     insert_prefixes(&lower);
                     hint_words.insert(lower);
                 }
@@ -1284,13 +1468,13 @@ impl DomainVoiceLexicon {
         }
         if matches!(
             word_lower,
-            "excel" | "xlsx" | "markdown" | "guardrails" | "pdf" | "csv" | "docx"
+            "excel" | "xlsx" | "markdown" | "pdf" | "csv" | "docx"
         ) {
-            1.75
-        } else if self.core_words.contains(word_lower) {
-            1.25
+            1.45
         } else if self.hint_words.contains(word_lower) {
             1.15
+        } else if self.core_words.contains(word_lower) {
+            1.10
         } else {
             0.0
         }
@@ -1298,7 +1482,7 @@ impl DomainVoiceLexicon {
 
     fn prefix_hold_bonus(&self, partial_lower: &str) -> f32 {
         if partial_lower.len() >= 2 && self.prefixes.contains(partial_lower) {
-            0.38
+            0.30
         } else {
             0.0
         }
@@ -1356,8 +1540,8 @@ fn ctc_prefix_beam_decode(
     blank_idx: usize,
     lexicon: &DomainVoiceLexicon,
 ) -> String {
-    const BEAM_WIDTH: usize = 8;
-    const TOP_K_NON_BLANK: usize = 6;
+    const BEAM_WIDTH: usize = 16;
+    const TOP_K_NON_BLANK: usize = 10;
 
     let mut row_logp = vec![0.0_f32; vocab_sz];
     let mut top_tokens: Vec<(usize, f32)> = Vec::with_capacity(TOP_K_NON_BLANK + 2);
@@ -1674,7 +1858,7 @@ impl LocalAsrEngine {
 
         let tokens_raw = fs::read_to_string(&tokens_path)?;
         let mut vocab_pairs: Vec<(usize, String)> = Vec::new();
-        let mut blank_idx = 1024usize;
+        let mut blank_idx_opt = None;
         for line in tokens_raw.lines() {
             if line.trim().is_empty() {
                 continue;
@@ -1682,26 +1866,32 @@ impl LocalAsrEngine {
             if let Some((tok, id_str)) = line.rsplit_once(' ') {
                 if let Ok(id) = id_str.trim().parse::<usize>() {
                     if tok == "<blk>" {
-                        blank_idx = id;
+                        blank_idx_opt = Some(id);
                     }
                     vocab_pairs.push((id, tok.replace('\u{2581}', " ")));
                 }
             }
         }
+        let blank_idx = blank_idx_opt.ok_or_else(|| {
+            FiloError::Model("Parakeet tokens.txt missing mandatory <blk> token".to_string())
+        })?;
         let max_id = vocab_pairs.iter().map(|(id, _)| *id).max().unwrap_or(0);
         let mut vocab = vec![String::new(); max_id + 1];
         for (id, tok) in vocab_pairs {
             vocab[id] = tok;
         }
 
+        let intra_threads = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 4))
+            .unwrap_or(2);
         let env = shared_ort_env()?;
         let session = Session::builder(env)
             .map_err(|e| FiloError::Model(e.to_string()))?
-            .with_optimization_level(GraphOptimizationLevel::Level1)
+            .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| FiloError::Model(e.to_string()))?
             .with_memory_pattern(true)
             .map_err(|e| FiloError::Model(e.to_string()))?
-            .with_intra_threads(2)
+            .with_intra_threads(intra_threads)
             .map_err(|e| FiloError::Model(e.to_string()))?
             .commit_from_file(&model_path)
             .map_err(|e| FiloError::Model(format!("Parakeet 110M load failed: {e}")))?;
@@ -1830,22 +2020,27 @@ impl LocalAsrEngine {
             } else if mode == "always" {
                 true
             } else {
-                // "auto": engage neural RNNoise only when genuine room/crowd noise floor exists
-                // so quiet clean rooms keep 100% unmodified crisp consonants (-ed, -s, /f/).
+                // "auto": preserve clean 80 Hz HPF + whisper-safe normalization across normal laptop rooms
+                // (~0.001..0.0085 RMS) and all soft/whispered speech (raw_p90 < 0.032) where RNNoise
+                // damages unvoiced breath formants. Engage RNNoise when genuine loud chatter/room noise
+                // (>0.0085 RMS) co-occurs with clear spoken foreground (>=0.032 RMS).
                 let mut win_rms: Vec<f32> = audio_16k
                     .chunks(160)
                     .map(|c| (c.iter().map(|&s| s * s).sum::<f32>() / c.len() as f32).sqrt())
                     .filter(|&r| r > 1e-5)
                     .collect();
-                let raw_p20 = if win_rms.is_empty() {
-                    0.0
+                let (raw_p20, raw_p90) = if win_rms.is_empty() {
+                    (0.0, 0.0)
                 } else {
                     win_rms.sort_unstable_by(|a, b| {
                         a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
                     });
-                    win_rms[((win_rms.len() - 1) * 20) / 100]
+                    let p20 = win_rms[((win_rms.len() - 1) * 20) / 100];
+                    let p90 = win_rms[((win_rms.len() - 1) * 90) / 100];
+                    (p20, p90)
                 };
-                raw_p20 >= 0.0015
+                raw_p20 >= 0.028
+                    || (raw_p20 >= 0.0085 && raw_p90 >= 0.032 && raw_p90 >= raw_p20 * 2.2)
             };
             if engage_denoise {
                 let denoised = denoise_16k_audio(audio_16k);
@@ -1944,6 +2139,12 @@ impl LocalAsrEngine {
             .unwrap_or(&outputs[0])
             .try_extract_tensor::<f32>()
             .map_err(|e| FiloError::Model(e.to_string()))?;
+        if shape.len() < 3 || shape[1] <= 0 || shape[2] <= 0 {
+            return Err(FiloError::Model(format!(
+                "Parakeet output tensor shape unexpected: {:?}",
+                &shape[..]
+            )));
+        }
         let t_out = shape[1] as usize;
         let vocab_sz = shape[2] as usize;
 
@@ -2349,7 +2550,10 @@ impl AudioCaptureStream {
                                     &mut native_mono,
                                 );
                                 leftover.drain(..aligned);
-                                let (mono_16k, vad_step) = ep.push_mono(&native_mono);
+                                let (mut mono_16k, vad_step) = ep.push_mono(&native_mono);
+                                if vad_step.end_of_utterance {
+                                    mono_16k.extend_from_slice(&ep.flush_16k());
+                                }
                                 on_chunk(&native_mono, src_rate, &mono_16k, vad_step);
                             }
                         } else if worker_stop.load(Ordering::Acquire) {
@@ -2389,6 +2593,54 @@ impl AudioCaptureStream {
                         for chunk in data.chunks(scratch.len()) {
                             for (dst, &src) in scratch[..chunk.len()].iter_mut().zip(chunk.iter()) {
                                 *dst = src as f32 / 32768.0;
+                            }
+                            let _ = producer.push_slice(&scratch[..chunk.len()]);
+                        }
+                    },
+                    |err| eprintln!("Fi/o audio input error: {err}"),
+                    None,
+                )
+            }
+            cpal::SampleFormat::I32 => {
+                let mut scratch = [0.0_f32; 4096];
+                device.build_input_stream(
+                    config.into(),
+                    move |data: &[i32], _| {
+                        for chunk in data.chunks(scratch.len()) {
+                            for (dst, &src) in scratch[..chunk.len()].iter_mut().zip(chunk.iter()) {
+                                *dst = (src as f64 / i32::MAX as f64) as f32;
+                            }
+                            let _ = producer.push_slice(&scratch[..chunk.len()]);
+                        }
+                    },
+                    |err| eprintln!("Fi/o audio input error: {err}"),
+                    None,
+                )
+            }
+            cpal::SampleFormat::U16 => {
+                let mut scratch = [0.0_f32; 4096];
+                device.build_input_stream(
+                    config.into(),
+                    move |data: &[u16], _| {
+                        for chunk in data.chunks(scratch.len()) {
+                            for (dst, &src) in scratch[..chunk.len()].iter_mut().zip(chunk.iter()) {
+                                *dst = (src as f32 - 32768.0) / 32768.0;
+                            }
+                            let _ = producer.push_slice(&scratch[..chunk.len()]);
+                        }
+                    },
+                    |err| eprintln!("Fi/o audio input error: {err}"),
+                    None,
+                )
+            }
+            cpal::SampleFormat::F64 => {
+                let mut scratch = [0.0_f32; 4096];
+                device.build_input_stream(
+                    config.into(),
+                    move |data: &[f64], _| {
+                        for chunk in data.chunks(scratch.len()) {
+                            for (dst, &src) in scratch[..chunk.len()].iter_mut().zip(chunk.iter()) {
+                                *dst = src as f32;
                             }
                             let _ = producer.push_slice(&scratch[..chunk.len()]);
                         }
@@ -2447,7 +2699,9 @@ impl AudioCaptureStream {
         drop(self.stream.take());
         self.stop_flag.store(true, Ordering::Release);
         if let Some(handle) = self.worker.take() {
-            let _ = handle.join();
+            if handle.thread().id() != std::thread::current().id() {
+                let _ = handle.join();
+            }
         }
     }
 }
@@ -2458,10 +2712,11 @@ impl Drop for AudioCaptureStream {
     }
 }
 
-/// Active lock-free `cpal` microphone capture with `earshot` VAD auto-stop.
+/// Active lock-free `cpal` microphone capture with `earshot` VAD auto-stop and optional zero-gap pre-roll.
 pub struct FallbackCaptureSession {
     buffer: Arc<Mutex<Vec<f32>>>,
     capture: AudioCaptureStream,
+    completed: Arc<AtomicBool>,
 }
 
 impl FallbackCaptureSession {
@@ -2491,10 +2746,29 @@ impl FallbackCaptureSession {
         L: FnMut(f32) + Send + 'static,
         A: FnMut(Vec<f32>) + Send + 'static,
     {
-        let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(
-            SAMPLE_RATE_16K as usize * 10,
-        )));
-        let auto_stopped = Arc::new(AtomicBool::new(false));
+        Self::start_for_device_with_preroll(preferred_mic, auto_stop, None, on_level, on_auto_stop)
+    }
+
+    pub fn start_for_device_with_preroll<L, A>(
+        preferred_mic: Option<&str>,
+        auto_stop: bool,
+        preroll_16k: Option<&[f32]>,
+        on_level: L,
+        on_auto_stop: A,
+    ) -> Result<Self>
+    where
+        L: FnMut(f32) + Send + 'static,
+        A: FnMut(Vec<f32>) + Send + 'static,
+    {
+        const MAX_PTT_SAMPLES: usize = SAMPLE_RATE_16K as usize * 30;
+        let mut initial = Vec::<f32>::with_capacity(SAMPLE_RATE_16K as usize * 10);
+        if let Some(pre) = preroll_16k {
+            let start = pre.len().saturating_sub(MAX_PTT_SAMPLES);
+            initial.extend_from_slice(&pre[start..]);
+        }
+        let buffer = Arc::new(Mutex::new(initial));
+        let completed = Arc::new(AtomicBool::new(false));
+        let auto_completed = Arc::clone(&completed);
         let mut on_level = on_level;
         let on_auto_stop = Arc::new(Mutex::new(on_auto_stop));
         let buf_ref = Arc::clone(&buffer);
@@ -2505,11 +2779,14 @@ impl FallbackCaptureSession {
             move |_native, _rate, mono_16k, vad_step| {
                 if !mono_16k.is_empty() {
                     if let Ok(mut buf) = buf_ref.lock() {
-                        buf.extend_from_slice(mono_16k);
+                        let remaining = MAX_PTT_SAMPLES.saturating_sub(buf.len());
+                        if remaining > 0 {
+                            buf.extend_from_slice(&mono_16k[..mono_16k.len().min(remaining)]);
+                        }
                     }
                 }
                 on_level(vad_step.level);
-                if vad_step.end_of_utterance && !auto_stopped.swap(true, Ordering::SeqCst) {
+                if vad_step.end_of_utterance && !auto_completed.swap(true, Ordering::SeqCst) {
                     let audio = buf_ref.lock().map(|g| g.clone()).unwrap_or_default();
                     let cb_arc = Arc::clone(&on_auto_stop);
                     std::thread::spawn(move || {
@@ -2521,7 +2798,11 @@ impl FallbackCaptureSession {
             },
         )?;
 
-        Ok(Self { buffer, capture })
+        Ok(Self {
+            buffer,
+            capture,
+            completed,
+        })
     }
 
     pub fn device_name(&self) -> &str {
@@ -2534,6 +2815,9 @@ impl FallbackCaptureSession {
 
     pub fn stop(mut self) -> Vec<f32> {
         self.capture.stop();
+        if self.completed.swap(true, Ordering::SeqCst) {
+            return Vec::new();
+        }
         self.buffer.lock().map(|g| g.clone()).unwrap_or_default()
     }
 }
@@ -3696,5 +3980,151 @@ mod tests {
             *clipped.last().expect("non-empty"),
             (SAMPLE_RATE_16K as usize * 15 - 1) as f32
         );
+    }
+
+    #[test]
+    fn unvoiced_whisper_over_laptop_room_noise_preserves_syllables() {
+        // Simulate unvoiced whispered syllables (~0.0045 breath formant bursts over 0.0045 laptop air)
+        let mut seed: u32 = 0x3344_5566;
+        let mut frames = Vec::with_capacity(48_000 * 2);
+        let mut lp = 0.0_f32;
+        for i in 0..48_000 * 2 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let white = ((seed >> 9) as f32 / ((1u32 << 23) as f32)) * 2.0 - 1.0;
+            // Band-shape breath without any periodic fundamental pitch
+            lp = lp * 0.65 + white * 0.35;
+            let ambient = white * 0.0042;
+            let in_whisper = (24_000..67_200).contains(&i);
+            let syllable_env = if in_whisper {
+                let syll = ((i - 24_000) as f32 / 9_600.0 * std::f32::consts::PI)
+                    .sin()
+                    .abs();
+                0.002 + 0.011 * syll
+            } else {
+                0.0
+            };
+            frames.push(ambient + (white - lp) * syllable_env);
+        }
+
+        let clean_16k = resample_to_16k_mono(&frames, 1, 48_000);
+        let norm = trim_and_normalize_speech(&clean_16k);
+        assert!(norm.len() >= 1_800, "normalized whisper buffer too short");
+        let norm_rms = (norm.iter().map(|s| s * s).sum::<f32>() / norm.len().max(1) as f32).sqrt();
+        assert!(
+            norm_rms > 0.04,
+            "normalized unvoiced whisper in real laptop room noise should stay rich for ASR, got rms={norm_rms:.4}"
+        );
+    }
+
+    #[test]
+    #[ignore = "benchmarks live Parakeet ASR on quiet/whisper speech + real MacBook Air ambient air"]
+    fn live_whisper_pipeline_audit() {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+        let models_dir =
+            std::path::PathBuf::from(home).join("Library/Application Support/com.filo.app/models");
+        let engine = LocalAsrEngine::new(models_dir);
+        if !engine.is_available() || !std::path::Path::new("/usr/bin/say").exists() {
+            eprintln!("Skipping live_whisper_pipeline_audit: models or say missing");
+            return;
+        }
+        // Capture real ambient noise from MacBook Air Microphone
+        let mut ambient_16k = Vec::new();
+        let host = cpal::default_host();
+        if let Some(dev) = host.default_input_device() {
+            if let Ok(cfg) = dev.default_input_config() {
+                let rate = cfg.sample_rate();
+                let ch = cfg.channels() as usize;
+                let stream_cfg: cpal::StreamConfig = cfg.into();
+                let buf = Arc::new(Mutex::new(Vec::<f32>::new()));
+                let b2 = Arc::clone(&buf);
+                if let Ok(st) = dev.build_input_stream(
+                    stream_cfg,
+                    move |data: &[f32], _| {
+                        if let Ok(mut g) = b2.lock() {
+                            for f in data.chunks(ch.max(1)) {
+                                g.push(f.iter().copied().sum::<f32>() / ch.max(1) as f32);
+                            }
+                        }
+                    },
+                    |_| {},
+                    None,
+                ) {
+                    let _ = st.play();
+                    std::thread::sleep(Duration::from_millis(1_500));
+                    drop(st);
+                    let mono = buf.lock().unwrap().clone();
+                    ambient_16k = resample_to_16k_mono(&mono, 1, rate);
+                }
+            }
+        }
+        let amb_rms = (ambient_16k.iter().map(|s| s * s).sum::<f32>()
+            / ambient_16k.len().max(1) as f32)
+            .sqrt();
+        eprintln!(
+            "LIVE AMBIENT SAMPLES={} rms={amb_rms:.5}",
+            ambient_16k.len()
+        );
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        for (phrase, scale) in [
+            ("Find the latest budget report PDF", 0.012_f32),
+            ("Find the latest budget report PDF", 0.025_f32),
+            ("Open the invoice from last Tuesday", 0.015_f32),
+            ("Open the invoice from last Tuesday", 0.045_f32),
+        ] {
+            let aiff = tmp.path().join("w.aiff");
+            let wav = tmp.path().join("w.wav");
+            assert!(std::process::Command::new("/usr/bin/say")
+                .args(["-o", aiff.to_str().unwrap(), phrase])
+                .status()
+                .expect("say")
+                .success());
+            assert!(std::process::Command::new("/usr/bin/afconvert")
+                .args([
+                    "-f",
+                    "WAVE",
+                    "-d",
+                    "LEF32@16000",
+                    "-c",
+                    "1",
+                    aiff.to_str().unwrap(),
+                    wav.to_str().unwrap()
+                ])
+                .status()
+                .expect("afconvert")
+                .success());
+            let bytes = std::fs::read(&wav).unwrap();
+            let pos = bytes.windows(4).position(|w| w == b"data").unwrap();
+            let speech: Vec<f32> = bytes[pos + 8..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c) * scale)
+                .collect();
+            let lead = 8_000usize;
+            let trail = 8_000usize;
+            let total = lead + speech.len() + trail;
+            let mut mix = vec![0.0_f32; total];
+            for (i, slot) in mix.iter_mut().enumerate() {
+                let amb = if ambient_16k.is_empty() {
+                    0.0
+                } else {
+                    ambient_16k[i % ambient_16k.len()]
+                };
+                let sp = if i >= lead && i < lead + speech.len() {
+                    speech[i - lead]
+                } else {
+                    0.0
+                };
+                *slot = amb + sp;
+            }
+            let tx_auto = engine
+                .transcribe_with_hints_and_mode(&mix, &[], "auto")
+                .unwrap_or_default();
+            let tx_rnn = engine
+                .transcribe_with_hints_and_mode(&mix, &[], "always")
+                .unwrap_or_default();
+            eprintln!("  scale={scale:.3} ref='{phrase}' | AUTO='{tx_auto}' | RNN='{tx_rnn}'");
+        }
     }
 }

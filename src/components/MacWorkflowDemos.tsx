@@ -65,7 +65,7 @@ const WORKFLOW_DEMOS: WorkflowDemoSpec[] = [
     subtitle: 'Run `filo --mcp` over stdio or localhost for instant read-only handles.',
     hotkeyLabel: 'filo --mcp',
     steps: [
-      'Copy the 1-click MCP JSON snippet inside Fi/o Command Center.',
+      'Copy the 1-click MCP JSON snippet inside Fi/o Settings.',
       'Ask Claude or Cursor to call search_local_files("design_fundamentals").',
       'Receive deterministic local paths via get_file_handle with zero cloud upload.',
     ],

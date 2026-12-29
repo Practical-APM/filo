@@ -27,8 +27,8 @@ const PLATFORM_META: Record<
     hotkey: '⌥ Space',
     pasteHotkey: '⌘ ↵',
     downloadLabel: 'Download for macOS (.dmg)',
-    downloadHref: '/downloads/Filo_0.4.4_aarch64.dmg',
-    downloadName: 'Filo_0.4.4_aarch64.dmg',
+    downloadHref: '/downloads/Filo_0.5.0_aarch64.dmg',
+    downloadName: 'Filo_0.5.0_aarch64.dmg',
     note: 'Built for Apple Silicon Macs · Reads documents & screenshots privately · Fast drag & paste anywhere',
   },
   windows: {
@@ -37,27 +37,27 @@ const PLATFORM_META: Record<
     pasteHotkey: 'Ctrl + ↵',
     downloadLabel: 'Download for Windows (.exe)',
     downloadHref:
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.4/Filo_0.4.4_x64-setup.exe',
-    downloadName: 'Filo_0.4.4_x64-setup.exe',
-    note: 'Windows 10 & 11 (64-bit) · Simple .exe setup · Offline scan reading, screen context & Ctrl+Enter paste',
+      'https://github.com/Practical-APM/filo/releases/download/v0.5.0/Filo_0.5.0_x64-setup.exe',
+    downloadName: 'Filo_0.5.0_x64-setup.exe',
+    note: 'Windows 10 & 11 (64-bit) · Simple .exe setup · Full parity with macOS on voice, OCR & Ctrl+Enter paste',
   },
   linux: {
-    label: 'Linux',
+    label: 'Linux (Beta · X11)',
     hotkey: 'Alt + Space',
     pasteHotkey: 'Ctrl + ↵',
     downloadLabel: 'Download for Linux (.AppImage)',
     downloadHref:
-      'https://github.com/Practical-APM/filo/releases/download/v0.4.4/Filo_0.4.4_amd64.AppImage',
-    downloadName: 'Filo_0.4.4_amd64.AppImage',
-    note: 'Ubuntu, Debian, Fedora & Arch · Prebuilt .AppImage & .deb · Wayland & X11 ready',
+      'https://github.com/Practical-APM/filo/releases/download/v0.5.0/Filo_0.5.0_amd64.AppImage',
+    downloadName: 'Filo_0.5.0_amd64.AppImage',
+    note: 'Beta on Ubuntu & Debian X11 · Prebuilt .AppImage & .deb · Global X11 hotkeys & local search',
   },
   extension: {
     label: 'Chrome & Edge Extension',
     hotkey: '⌥ Space / Alt+Space',
     pasteHotkey: '1-Click Attach',
     downloadLabel: 'Download Browser Extension (.zip)',
-    downloadHref: '/downloads/Filo_Chrome_Edge_Extension_v0.3.0.zip',
-    downloadName: 'Filo_Chrome_Edge_Extension_v0.3.0.zip',
+    downloadHref: '/downloads/Filo_Chrome_Edge_Extension_v0.5.0.zip',
+    downloadName: 'Filo_Chrome_Edge_Extension_v0.5.0.zip',
     note: 'Works on Mac, Windows & Linux · Sends picked files straight into web upload buttons',
   },
 }
@@ -194,10 +194,11 @@ export default function HelpPage({
                 3 · Turn on Quick Paste into Apps (Optional)
               </h3>
               <p className="text-[14px] leading-[1.6] text-[#57534E]">
-                Open <strong>Command Center → Hotkeys</strong> and flip{' '}
-                <strong>Direct App &amp; Upload Dialog Handoff</strong> on so pressing{' '}
+                Open <strong>Fi/o Settings → Voice &amp; Safety</strong> and flip{' '}
+                <strong>Auto-Paste into Active Apps</strong> on so pressing{' '}
                 <code className="font-mono text-[12.5px]">⌘↵</code> pastes files straight into your
-                open email, chat, or upload window.
+                open email, chat, or upload window. You can verify any download against{' '}
+                <code className="font-mono text-[12px]">SHA256SUMS.txt</code> on GitHub Releases.
               </p>
             </div>
 
@@ -224,21 +225,22 @@ export default function HelpPage({
               </h3>
               <p className="text-[14px] leading-[1.6] text-[#57534E]">
                 Download and run{' '}
-                <code className="font-mono text-[12.5px]">Filo_0.4.4_x64-setup.exe</code> using the
+                <code className="font-mono text-[12.5px]">Filo_0.5.0_x64-setup.exe</code> using the
                 blue button above. On first launch before Microsoft SmartScreen builds reputation,
-                click <strong>More info → Run anyway</strong> once.
+                click <strong>More info → Run anyway</strong> once. You can also verify checksums with{' '}
+                <code className="font-mono text-[12px]">SHA256SUMS.txt</code>.
               </p>
               <div className="flex flex-wrap gap-2 pt-1 text-[12.5px]">
                 <a
-                  href="https://github.com/Practical-APM/filo/releases/download/v0.4.4/Filo_0.4.4_x64_en-US.msi"
-                  download="Filo_0.4.4_x64_en-US.msi"
+                  href="https://github.com/Practical-APM/filo/releases/download/v0.5.0/Filo_0.5.0_x64_en-US.msi"
+                  download="Filo_0.5.0_x64_en-US.msi"
                   className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#141413] hover:border-[rgba(20,20,19,0.3)]"
                 >
                   Download .msi installer
                 </a>
                 <a
-                  href="/downloads/Filo_Windows_Setup_Kit_v0.3.0.zip"
-                  download="Filo_Windows_Setup_Kit_v0.3.0.zip"
+                  href="/downloads/Filo_Windows_Setup_Kit_v0.5.0.zip"
+                  download="Filo_Windows_Setup_Kit_v0.5.0.zip"
                   className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#57534E] hover:text-[#141413]"
                 >
                   Source build kit (.zip)
@@ -285,28 +287,28 @@ export default function HelpPage({
                 1 · Run AppImage or Install .deb Package
               </h3>
               <p className="text-[14px] leading-[1.6] text-[#57534E]">
-                Download <code className="font-mono text-[12.5px]">Filo_0.4.4_amd64.AppImage</code>{' '}
+                Download <code className="font-mono text-[12.5px]">Filo_0.5.0_amd64.AppImage</code>{' '}
                 above or grab the native <code className="font-mono text-[12.5px]">.deb</code>{' '}
-                installer below. For offline OCR and clipboard paste on Ubuntu/Debian, make sure{' '}
+                installer below. Global hotkeys and window paste require an <strong>X11</strong> session{' '}
+                (Wayland compositors restrict global key captures). For offline OCR and clipboard paste on Ubuntu/Debian, install{' '}
                 <code className="font-mono text-[12.5px]">tesseract-ocr</code> and{' '}
-                <code className="font-mono text-[12.5px]">wl-clipboard</code> /{' '}
-                <code className="font-mono text-[12.5px]">xclip</code> are installed.
+                <code className="font-mono text-[12.5px]">xclip</code>.
               </p>
               <pre className="overflow-x-auto rounded-[12px] bg-[#141413] p-4 font-mono text-[12px] leading-[1.6] text-[#FAF8F5]">
-{`chmod +x Filo_0.4.4_amd64.AppImage
-./Filo_0.4.4_amd64.AppImage`}
+{`chmod +x Filo_0.5.0_amd64.AppImage
+./Filo_0.5.0_amd64.AppImage`}
               </pre>
               <div className="flex flex-wrap gap-2 pt-1 text-[12.5px]">
                 <a
-                  href="https://github.com/Practical-APM/filo/releases/download/v0.4.4/Filo_0.4.4_amd64.deb"
-                  download="Filo_0.4.4_amd64.deb"
+                  href="https://github.com/Practical-APM/filo/releases/download/v0.5.0/Filo_0.5.0_amd64.deb"
+                  download="Filo_0.5.0_amd64.deb"
                   className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#141413] hover:border-[rgba(20,20,19,0.3)]"
                 >
                   Download .deb package
                 </a>
                 <a
-                  href="/downloads/Filo_Linux_Setup_Kit_v0.3.0.zip"
-                  download="Filo_Linux_Setup_Kit_v0.3.0.zip"
+                  href="/downloads/Filo_Linux_Setup_Kit_v0.5.0.zip"
+                  download="Filo_Linux_Setup_Kit_v0.5.0.zip"
                   className="rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 font-medium text-[#57534E] hover:text-[#141413]"
                 >
                   Source build kit (.zip)
@@ -315,7 +317,7 @@ export default function HelpPage({
             </div>
             <div className="space-y-3">
               <h3 className="text-[16px] font-semibold text-[#141413]">
-                2 · Experimental Support (Best on X11)
+                2 · Beta Support (X11 Sessions)
               </h3>
               <ul className="space-y-2.5 text-[14px] text-[#57534E]">
                 <li className="flex items-start gap-2">
@@ -365,9 +367,9 @@ export default function HelpPage({
                   Click <strong>Load unpacked</strong> and choose the unzipped folder.
                 </li>
                 <li>
-                  In Fi/o <strong>Command Center → MCP</strong>, switch on{' '}
-                  <strong>Localhost HTTP Listener</strong>, click <strong>Copy Token</strong>, and
-                  paste it once into the extension popup.
+                  In Fi/o <strong>Fi/o Settings → Advanced &amp; Help → AI Tools (MCP)</strong>, switch on{' '}
+                  <strong>Localhost Bridge</strong>, copy the bridge token, and paste it once into
+                  the extension popup.
                 </li>
               </ol>
             </div>
@@ -415,7 +417,11 @@ export default function HelpPage({
             <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <dt className="text-[#57534E]">Single-Key Reflex (configurable)</dt>
               <dd className="font-mono font-semibold text-[#1D4ED8]">
-                {platform === 'macos' ? 'Hold Right ⌥ Speak · Tap Type' : 'Configurable in Hotkeys'}
+                {platform === 'macos'
+                  ? 'Hold Right ⌥ Speak · Tap Type'
+                  : platform === 'windows'
+                    ? 'Hold Right Alt Speak · Tap Type'
+                    : 'Global Hotkey (Beta X11)'}
               </dd>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
@@ -471,11 +477,10 @@ export default function HelpPage({
           </dl>
           <p className="pt-1 text-[12.5px] leading-[1.55] text-[#57534E]">
             When a new screenshot or download lands, Fi/o briefly shows a 3-second corner pill so
-            you can drag it immediately. Open <strong>Command Center → Safety &amp; Aliases</strong>{' '}
-            to review auto-learned shortcuts or share a metadata-only{' '}
-            <code className="font-mono text-[#141413]">.filo-aliases.json</code> pack with your
-            team—and filename search + Just-Landed are free and unlimited forever (Early Access
-            includes soft-metered 30 deep actions/week &amp; 10-grab Pro referrals).
+            you can drag it immediately. Open <strong>Fi/o Settings → Voice &amp; Safety</strong> to
+            review auto-learned shortcuts or export a metadata-only{' '}
+            <code className="font-mono text-[#141413]">.filo-aliases.json</code> pack with your team—all
+            local search, voice, OCR, and transforms in Fi/o v0.5 are completely free.
           </p>
         </div>
 

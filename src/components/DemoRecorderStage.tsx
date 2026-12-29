@@ -378,23 +378,23 @@ export function DemoRecorderStage({
     }
 
     if (scene === 'gmail') {
-      // Scene 1: Zero-touch Hands-Free "Hey Fi/o" + Active Screen Context + Verbal Confirm
+      // Scene 1: Hero Single-Key Hold (Right ⌥) Voice + Active Screen Context + ⌘↵ Paste
       setCursorPos({ x: 890, y: 490 })
-      after(350, () => setAmbientWakePill('Listening · Say “Hey Fi/o”'))
-      after(1050, () => {
-        setAmbientWakePill('Heard “Hey Fi/o”')
+      after(350, () => setHotkeyHud('Hold Right ⌥ · Mic ready on demand'))
+      after(950, () => {
+        setAmbientWakePill('Right ⌥ Hold · Mic Active')
         setOverlayOpen(true)
         setVoiceActive(true)
       })
       after(1650, () => setQuery('send her the latest agreement'))
       after(2350, () => {
         setVoiceActive(false)
-        setAmbientWakePill('Waiting: say “paste it”')
+        setAmbientWakePill('Released · Check preview')
         setPreviewConfirmOpen(true)
       })
       after(3450, () => {
-        setAmbientWakePill('Confirmed: “paste it” ✓')
-        setHotkeyHud('Hands-Free Verified · Pasting')
+        setAmbientWakePill('⌘↵ Pasting File ✓')
+        setHotkeyHud('Confirm & Insert · Gmail Attach')
         setDropHover(true)
       })
       after(4250, () => {
@@ -574,7 +574,7 @@ export function DemoRecorderStage({
 
       {/* Edge-to-Edge Active Full-Screen App Canvas (1120 x 654) */}
       <div key={scene} className="relative h-[654px] w-full overflow-hidden">
-        {/* Scene 1: Real Full-Screen Google Chrome + Gmail (Hands-Free + Screen Context + Voice Confirm) */}
+        {/* Scene 1: Real Full-Screen Google Chrome + Gmail (Hold Right ⌥ + Screen Context + ⌘↵ Paste) */}
         {scene === 'gmail' && (
           <div className="flex h-full w-full flex-col bg-[#F6F8FC] text-[#1F1F1F]">
             <div className="flex h-[36px] items-end gap-1.5 bg-[#DDE2EB] px-3 pt-1.5">
@@ -698,7 +698,7 @@ export function DemoRecorderStage({
                 >
                   <div className="flex items-center justify-between bg-[#F2F6FC] px-4 py-2 text-[12.5px] font-semibold text-[#1F1F1F]">
                     <span>New Message</span>
-                    <span className="text-[11px] font-normal text-[#15803D]">Zero-touch mode ready</span>
+                    <span className="text-[11px] font-normal text-[#15803D]">Hold Right ⌥ · Zero 24/7 mic dot</span>
                   </div>
                   <div className="divide-y divide-[#F1F3F4] px-4 text-[12.5px]">
                     <div className="flex items-center gap-2 py-1.5 text-[#5F6368]">
@@ -719,7 +719,7 @@ export function DemoRecorderStage({
                         <div className="inline-flex items-center gap-2.5 rounded-[8px] border border-[#15803D]/25 bg-[#EEF5F0] px-3 py-1.5 text-[12.5px] font-medium text-[#141413]">
                           <FileText className="h-4 w-4 text-[#1D4ED8]" />
                           <span>{attachedFile}</span>
-                          <span className="font-mono text-[11px] text-[#15803D]">Confirmed by voice ✓</span>
+                          <span className="font-mono text-[11px] text-[#15803D]">Pasted via ⌘↵ ✓</span>
                         </div>
                       ) : (
                         <div
@@ -731,8 +731,8 @@ export function DemoRecorderStage({
                         >
                           <Mic className="h-3.5 w-3.5" />
                           {dropHover
-                            ? 'Confirming voice command → attaching Signed_Vendor_Agreement_2026.pdf'
-                            : 'Say “Hey Fi/o, send her the latest agreement”…'}
+                            ? 'Confirming preview → attaching Signed_Vendor_Agreement_2026.pdf'
+                            : 'Hold Right ⌥ to ask for “latest agreement”…'}
                         </div>
                       )}
                     </div>
@@ -1351,12 +1351,12 @@ export function DemoRecorderStage({
             </div>
           )}
 
-          {/* Scene 1 Preview Guardrail strip before voice confirm */}
+          {/* Scene 1 Preview Guardrail strip before ⌘↵ / voice confirm */}
           {scene === 'gmail' && previewConfirmOpen && (
             <div className="flex items-center justify-between border-t border-[rgba(20,20,19,0.08)] bg-[#EFF6FF]/60 px-4 py-2 text-[12px]">
               <span className="flex items-center gap-2 font-medium text-[#1E40AF]">
-                <Mic className="h-3.5 w-3.5 animate-pulse" />
-                Waiting for your say-so: say “paste it” or press ⌘↵
+                <Mic className="h-3.5 w-3.5" />
+                Preview ready: press ⌘↵ to attach (zero auto-send)
               </span>
               <span className="font-mono text-[11px] text-[#57534E]">1.4 MB · 14 pages</span>
             </div>

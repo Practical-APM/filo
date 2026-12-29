@@ -112,28 +112,30 @@ with FiloMcpClient(allowed_folders=["~/Finance"]) as filo:
   },
   http: {
     label: 'Local Web Request (REST)',
-    subtitle: 'Works standalone or inside Fi/o Command Center on your own computer',
+    subtitle: 'Runs standalone or from Fi/o Settings → Advanced & Help → AI Tools (MCP) with X-Filo-Token auth',
     filename: 'POST http://127.0.0.1:3791/v1/call',
     code: `# Start standalone headless HTTP + MCP server:
 /Applications/Filo.app/Contents/MacOS/filo --mcp --http 3791 --scope ~/Work
 
-# Call any of the 7 tools over plain HTTP JSON from any script or n8n workflow:
+# On Windows: %LOCALAPPDATA%\\Filo\\filo.exe --mcp --http 3791 --scope C:\\Users\\You\\Work
+# Set FILO_MCP_TOKEN to the Bridge Token shown in Fi/o Settings → AI Tools (MCP):
 curl -s http://127.0.0.1:3791/v1/call \\
   -H "Content-Type: application/json" \\
+  -H "X-Filo-Token: $FILO_MCP_TOKEN" \\
   -d '{"name":"search_local_files","arguments":{"query":"8849","mode":"exact"}}'`,
   },
   cli: {
     label: 'Command Line & Manifest',
-    subtitle: 'Simple flags for custom runners, Docker agents, or terminal scripts',
-    filename: 'Terminal',
+    subtitle: 'Works identically on macOS, Windows (filo.exe), and Linux (Beta X11)',
+    filename: 'Terminal / PowerShell',
     code: `# 1. Print full JSON tool list & schemas:
 filo --mcp-manifest
 
-# 2. Launch standalone server limited to Finance folders only:
+# 2. Launch standalone stdio server limited to approved folders only:
 filo --mcp --scope ~/Documents/Finance --scope ~/Downloads/Receipts
 
-# 3. Check live server health:
-curl -s http://127.0.0.1:3791/manifest.json`,
+# 3. Check local health (no token needed for /health; token required for /manifest.json):
+curl -s http://127.0.0.1:3791/health`,
   },
 }
 
@@ -169,15 +171,15 @@ export default function McpPage({ onNavigate }: McpPageProps) {
         <div className="mt-7 flex flex-col items-stretch justify-center gap-2.5 sm:mt-8 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           <a
             href={DMG_DOWNLOAD_PATH}
-            download="Filo_0.4.4_aarch64.dmg"
+            download="Filo_0.5.0_aarch64.dmg"
             className="inline-flex items-center justify-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-2.5 text-[14px] font-medium text-white shadow-[0_10px_24px_rgba(29,78,216,0.22)] transition hover:bg-[#1E40AF]"
           >
             <ArrowDownToLine className="h-4 w-4" />
             Download Fi/o with Local MCP
           </a>
           <a
-            href="/downloads/Filo_MCP_SDK_Bundle_v0.3.0.zip"
-            download="Filo_MCP_SDK_Bundle_v0.3.0.zip"
+            href="/downloads/Filo_MCP_SDK_Bundle_v0.5.0.zip"
+            download="Filo_MCP_SDK_Bundle_v0.5.0.zip"
             data-testid="mcp-download-sdk-btn"
             className="inline-flex items-center justify-center gap-2 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-5 py-2.5 text-[14px] font-medium text-[#141413] transition hover:border-[rgba(20,20,19,0.3)]"
           >
@@ -211,7 +213,8 @@ export default function McpPage({ onNavigate }: McpPageProps) {
                   1
                 </span>
                 <span>
-                  Open <strong>Fi/o Command Center → MCP</strong> from the top menu bar icon.
+                  Open <strong>Fi/o Settings → Advanced &amp; Help → AI Tools (MCP)</strong> from the
+                  top menu bar icon.
                 </span>
               </li>
               <li className="flex gap-3">
@@ -240,7 +243,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
             <div className="overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.1)] bg-[#FAF8F5] p-3">
               <img
                 src="/images/guide-mcp-center.png"
-                alt="Fi/o Command Center MCP tab showing 1-click connectors and live test controls"
+                alt="Fi/o Settings MCP panel showing 1-click connectors and live test controls"
                 className="w-full rounded-[10px] border border-[rgba(20,20,19,0.07)]"
               />
             </div>
@@ -262,8 +265,8 @@ export default function McpPage({ onNavigate }: McpPageProps) {
             </h2>
           </div>
           <a
-            href="/downloads/Filo_MCP_SDK_Bundle_v0.3.0.zip"
-            download="Filo_MCP_SDK_Bundle_v0.3.0.zip"
+            href="/downloads/Filo_MCP_SDK_Bundle_v0.5.0.zip"
+            download="Filo_MCP_SDK_Bundle_v0.5.0.zip"
             className="text-[13px] font-medium text-[#1D4ED8] hover:underline"
           >
             Download TS + Python SDKs (.zip) →
@@ -323,7 +326,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
             {(fwTab === 'typescript' || fwTab === 'python') && (
               <p className="mt-3 text-[12.5px] text-[#57534E]">
                 Unzip{' '}
-                <code className="font-mono text-[12px]">Filo_MCP_SDK_Bundle_v0.3.0.zip</code> and
+                <code className="font-mono text-[12px]">Filo_MCP_SDK_Bundle_v0.5.0.zip</code> and
                 install locally with{' '}
                 <code className="font-mono text-[12px]">
                   {fwTab === 'typescript'
@@ -403,7 +406,7 @@ export default function McpPage({ onNavigate }: McpPageProps) {
           </div>
           <a
             href={DMG_DOWNLOAD_PATH}
-            download="Filo_0.4.4_aarch64.dmg"
+            download="Filo_0.5.0_aarch64.dmg"
             className="inline-flex shrink-0 items-center gap-2 rounded-full bg-[#141413] px-5 py-2.5 text-[13.5px] font-medium text-[#FAF8F5] transition hover:bg-[#292826]"
           >
             <ArrowDownToLine className="h-4 w-4" />

@@ -10,9 +10,15 @@ async function getBridgeConfig() {
 
 async function fetchLatestHandoff() {
   const { port, token } = await getBridgeConfig()
+  if (!token) {
+    throw new Error('Paste your local bridge token from Fi/o Settings → AI Tools (MCP) first.')
+  }
   const res = await fetch(`http://127.0.0.1:${port}/v1/handoff/latest`, {
-    headers: token ? { 'X-Filo-Token': token } : {},
+    headers: { 'X-Filo-Token': token },
   })
+  if (res.status === 401) {
+    throw new Error('Invalid bridge token. Copy the current token from Fi/o Settings → AI Tools (MCP).')
+  }
   if (!res.ok) {
     throw new Error(`Fi/o bridge returned HTTP ${res.status}`)
   }

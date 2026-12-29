@@ -49,6 +49,11 @@ jobs:
           if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
             chmod +x desktop/scripts/sign-macos-adhoc.sh
             ./desktop/scripts/sign-macos-adhoc.sh target/release/bundle/macos/Filo.app
+            if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+              rm -f target/release/bundle/macos/Filo.app.tar.gz target/release/bundle/macos/Filo.app.tar.gz.sig
+              tar -czf target/release/bundle/macos/Filo.app.tar.gz -C target/release/bundle/macos Filo.app
+              (cd desktop && pnpm tauri signer sign ../target/release/bundle/macos/Filo.app.tar.gz)
+            fi
           fi
           mkdir -p target/release/bundle/dmg
           STAGE=$(mktemp -d)
@@ -157,3 +162,65 @@ jobs:
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage
             target/release/bundle/appimage/*.sig
+
+  publish-release-manifests:
+    needs: [build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    if: ${{ !cancelled() && (needs.build-macos.result == 'success' || needs.build-windows.result == 'success' || needs.build-linux.result == 'success') && startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - name: Generate unified latest.json updater manifest & SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p release-assets
+          gh release download "$TAG_NAME" --dir release-assets --pattern "*" || true
+          python3 - << 'PYEOF'
+          import datetime
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          assets_dir = Path("release-assets")
+          tag = os.environ["TAG_NAME"]
+          version = tag.lstrip("v")
+          repo = os.environ["REPO"]
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+
+          sums = []
+          for p in sorted(assets_dir.iterdir()):
+              if p.is_file() and not p.name.endswith((".sig", ".txt", ".json")):
+                  digest = hashlib.sha256(p.read_bytes()).hexdigest()
+                  sums.append(f"{digest}  {p.name}")
+          Path("SHA256SUMS.txt").write_text("\n".join(sums) + ("\n" if sums else ""), encoding="utf-8")
+
+          platforms = {}
+
+          def add_platform(plat_key: str, artifact_pred):
+              for p in sorted(assets_dir.iterdir()):
+                  if p.is_file() and artifact_pred(p.name):
+                      sig_path = assets_dir / f"{p.name}.sig"
+                      if sig_path.is_file():
+                          sig = sig_path.read_text(encoding="utf-8").strip()
+                          if sig:
+                              platforms[plat_key] = {
+                                  "signature": sig,
+                                  "url": f"{base_url}/{p.name}",
+                              }
+                              return
+
+          add_platform("darwin-aarch64", lambda n: n.endswith(".app.tar.gz"))
+          add_platform("windows-x86_64", lambda n: n.endswith("-setup.exe") or n.endswith(".msi"))
+          add_platform("linux-x86_64", lambda n: n.endswith(".AppImage"))
+
+          manifest = {
+              "version": version,
+              "notes": f"Fi/o {tag} release",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": platforms,
+          }
+          Path("latest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PYEOF
+          gh release upload "$TAG_NAME" --clobber latest.json SHA256SUMS.txt

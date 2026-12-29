@@ -6,6 +6,7 @@ Zero-dependency TypeScript / Node client for **Fi/o** (`stdio` and localhost `12
 import { FiloMcpClient } from '@filo/mcp-client'
 
 const filo = new FiloMcpClient({ allowedFolders: ['~/Documents/Finance'] })
+// Or HTTP localhost bridge: new FiloMcpClient({ transport: 'http', token: process.env.FILO_MCP_TOKEN })
 await filo.connect()
 const hits = await filo.searchLocalFiles('8849')
 console.log(hits)

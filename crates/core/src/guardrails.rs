@@ -48,14 +48,22 @@ const DEFAULT_SENSITIVE_EXACT_NAMES: &[&str] = &[
     ".env",
     ".env.local",
     ".env.production",
+    ".env.development",
+    ".env.staging",
+    ".env.test",
+    ".npmrc",
+    ".pypirc",
     ".netrc",
+    ".git-credentials",
     "known_hosts",
     "authorized_keys",
     "master.key",
+    "credentials.json",
+    "service-account.json",
 ];
 
 const DEFAULT_SENSITIVE_EXTENSIONS: &[&str] = &[
-    "pem", "key", "kdbx", "1pux", "ppk", "p12", "pfx", "jks", "keystore", "ovpn",
+    "pem", "key", "kdbx", "kdb", "1pux", "ppk", "p12", "pfx", "jks", "keystore", "ovpn", "tfvars",
 ];
 
 const DEFAULT_SENSITIVE_SCREEN_APPS: &[&str] = &[
@@ -66,6 +74,11 @@ const DEFAULT_SENSITIVE_SCREEN_APPS: &[&str] = &[
     "keepass",
     "keychain access",
     "keychain",
+    "com.apple.passwords",
+    "apple passwords",
+    "credential manager",
+    "enpass",
+    "keeper",
     "nordpass",
     "proton pass",
     "authenticator",
@@ -129,32 +142,92 @@ pub fn is_sensitive_screen_context(
 /// before screen snippets ever reach query expansion or ASR biasing.
 pub fn scrub_secrets(raw: &str) -> String {
     let mut out: Vec<String> = Vec::new();
+    let mut skip_next_auth_tok = false;
+    let mut in_pem_block = false;
     for tok in raw.split_whitespace() {
+        let upper = tok.to_ascii_uppercase();
+        if upper.contains("-----BEGIN") {
+            in_pem_block = true;
+            continue;
+        }
+        if in_pem_block {
+            if upper.contains("-----END") {
+                in_pem_block = false;
+                continue;
+            }
+            // Note: header line `-----BEGIN PRIVATE KEY-----` ends with `-----` too!
+            continue;
+        }
+        if upper.contains("-----END") || upper == "KEY-----" {
+            continue;
+        }
+        if skip_next_auth_tok {
+            skip_next_auth_tok = false;
+            continue;
+        }
+
         let trimmed = tok.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
         let lower = trimmed.to_ascii_lowercase();
+        let raw_lower = tok.to_ascii_lowercase();
 
-        // Redact well-known key/token prefixes (`sk-...`, `ghp_...`, `xoxb-...`, `AKIA...`, JWTs).
+        // Redact `Bearer <token>` / `Basic <token>` header pairs.
+        if (lower == "bearer" || lower == "basic") && raw_lower == lower {
+            skip_next_auth_tok = true;
+            continue;
+        }
+
+        // Redact database/service URLs containing inline credentials (`postgres://user:pass@host`).
+        if (raw_lower.starts_with("postgres://")
+            || raw_lower.starts_with("postgresql://")
+            || raw_lower.starts_with("mysql://")
+            || raw_lower.starts_with("mongodb://")
+            || raw_lower.starts_with("mongodb+srv://")
+            || raw_lower.starts_with("redis://")
+            || raw_lower.starts_with("amqp://"))
+            && raw_lower.contains('@')
+        {
+            continue;
+        }
+
+        // Redact well-known API/token prefixes.
         if trimmed.len() >= 16
             && (lower.starts_with("sk-")
                 || lower.starts_with("sk_")
+                || lower.starts_with("rk_live_")
                 || lower.starts_with("ghp_")
                 || lower.starts_with("gho_")
+                || lower.starts_with("ghs_")
+                || lower.starts_with("ghr_")
+                || lower.starts_with("github_pat_")
+                || lower.starts_with("glpat-")
                 || lower.starts_with("xoxb-")
                 || lower.starts_with("xoxp-")
+                || lower.starts_with("xapp-")
+                || lower.starts_with("npm_")
+                || lower.starts_with("pypi-")
+                || lower.starts_with("whsec_")
                 || trimmed.starts_with("AKIA")
+                || trimmed.starts_with("ASIA")
+                || trimmed.starts_with("AIza")
                 || lower.starts_with("eyj"))
         {
             continue;
         }
 
-        // Redact key=value secret assignments (`password=foo`, `token:bar`).
-        if lower.contains("password=")
-            || lower.contains("password:")
-            || lower.contains("secret=")
-            || lower.contains("secret:")
-            || lower.contains("token=")
-            || lower.contains("apikey=")
-            || lower.contains("api_key=")
+        // Redact key=value secret assignments (`password=foo`, `token:bar`, `authorization:`).
+        if raw_lower.contains("password=")
+            || raw_lower.contains("password:")
+            || raw_lower.contains("passwd=")
+            || raw_lower.contains("pwd=")
+            || raw_lower.contains("secret=")
+            || raw_lower.contains("secret:")
+            || raw_lower.contains("token=")
+            || raw_lower.contains("access_token=")
+            || raw_lower.contains("client_secret=")
+            || raw_lower.contains("private_key=")
+            || raw_lower.contains("apikey=")
+            || raw_lower.contains("api_key=")
+            || raw_lower.starts_with("authorization:")
         {
             continue;
         }
@@ -182,7 +255,11 @@ pub fn is_sensitive_path(uri: &str, filename: &str, custom_terms: &[String]) -> 
     let lower_uri = uri.replace('\\', "/").to_ascii_lowercase();
     let lower_name = filename.trim().to_ascii_lowercase();
 
-    if DEFAULT_SENSITIVE_EXACT_NAMES.contains(&lower_name.as_str()) {
+    if DEFAULT_SENSITIVE_EXACT_NAMES.contains(&lower_name.as_str())
+        || lower_name == ".env"
+        || lower_name.starts_with(".env.")
+        || lower_name.ends_with(".keychain-db")
+    {
         return true;
     }
 
@@ -328,13 +405,37 @@ mod tests {
         ));
 
         let cleaned = scrub_secrets(
-            "Send Horizon NDA to Sarah token=abc12345 sk-live1234567890abcdef 4111222233334444 123-45-6789",
+            "Send Horizon NDA to Sarah Bearer ghp_1234567890abcdef9999 postgres://admin:pass@db.internal:5432/prod AIzaSyD1234567890abcdef1234 glpat-1234567890abcdefghij -----BEGIN PRIVATE KEY----- MIIEvgIBADANBgk -----END PRIVATE KEY----- token=abc12345 sk-live1234567890abcdef 4111222233334444 123-45-6789",
         );
         assert!(cleaned.contains("Horizon"));
         assert!(cleaned.contains("Sarah"));
+        assert!(!cleaned.contains("Bearer"));
+        assert!(!cleaned.contains("ghp_"));
+        assert!(!cleaned.contains("postgres://"));
+        assert!(!cleaned.contains("AIza"));
+        assert!(!cleaned.contains("glpat-"));
+        assert!(!cleaned.contains("MIIEvgIBADANBgk"));
         assert!(!cleaned.contains("sk-live"));
         assert!(!cleaned.contains("token="));
         assert!(!cleaned.contains("4111222233334444"));
         assert!(!cleaned.contains("123-45-6789"));
+
+        assert!(is_sensitive_screen_context(
+            Some("Passwords"),
+            Some("com.apple.Passwords"),
+            None,
+            &[]
+        ));
+        assert!(is_sensitive_path(
+            "/Users/alice/app/.env.staging",
+            ".env.staging",
+            &[]
+        ));
+        assert!(is_sensitive_path("/Users/alice/.npmrc", ".npmrc", &[]));
+        assert!(is_sensitive_path(
+            "/Users/alice/infra/prod.tfvars",
+            "prod.tfvars",
+            &[]
+        ));
     }
 }

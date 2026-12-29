@@ -14,7 +14,7 @@ const MCP_PRESETS: McpClientPreset[] = [
   {
     id: 'claude',
     name: 'Claude Desktop',
-    modeLabel: '1-Click in Fi/o Command Center',
+    modeLabel: '1-Click in Fi/o Settings',
     summary: 'Lets Claude Desktop search your local PDFs, docs, and Excel rows over private stdio.',
     commandLabel: 'Config added to claude_desktop_config.json',
     snippet: JSON.stringify(
@@ -35,13 +35,13 @@ const MCP_PRESETS: McpClientPreset[] = [
     name: 'Claude Code',
     modeLabel: '1-Click or Terminal Command',
     summary: 'Connects Claude Code directly to your local file index with zero folder copying.',
-    commandLabel: 'Run once in Terminal (or 1-Click in Command Center)',
+    commandLabel: 'Run once in Terminal (or 1-Click in Fi/o Settings)',
     snippet: 'claude mcp add filo -- /Applications/Filo.app/Contents/MacOS/filo --mcp',
   },
   {
     id: 'cursor',
     name: 'Cursor',
-    modeLabel: '1-Click in Fi/o Command Center',
+    modeLabel: '1-Click in Fi/o Settings',
     summary: 'Gives Cursor instant read-only file lookup across specs, notes, and spreadsheets.',
     commandLabel: 'Config added to ~/.cursor/mcp.json',
     snippet: JSON.stringify(
@@ -60,7 +60,7 @@ const MCP_PRESETS: McpClientPreset[] = [
   {
     id: 'windsurf',
     name: 'Windsurf',
-    modeLabel: '1-Click in Fi/o Command Center',
+    modeLabel: '1-Click in Fi/o Settings',
     summary: 'Registers Fi/o in Windsurf so your assistant finds exact files on disk locally.',
     commandLabel: 'Config added to ~/.codeium/windsurf/mcp_config.json',
     snippet: JSON.stringify(
@@ -79,7 +79,7 @@ const MCP_PRESETS: McpClientPreset[] = [
   {
     id: 'antigravity',
     name: 'Antigravity',
-    modeLabel: '1-Click in Fi/o Command Center',
+    modeLabel: '1-Click in Fi/o Settings',
     summary: 'Wires Fi/o globally into Antigravity for private local file discovery and handle checks.',
     commandLabel: 'Config added to ~/.gemini/antigravity/mcp_config.json',
     snippet: JSON.stringify(
@@ -130,8 +130,8 @@ export function McpShowcaseSection({ compactTop = false }: { compactTop?: boolea
             <em className="italic text-[#1D4ED8]">in one click.</em>
           </h2>
           <p className="font-narrative mt-4 text-[16px] leading-[1.65] text-[#57534E]">
-            Open Fi/o Command Center, go to the MCP tab, and connect Claude Desktop, Claude Code,
-            Cursor, Windsurf, or Antigravity—then verify the live connection in one click.
+            Open Fi/o Settings → Advanced &amp; Help → AI Tools (MCP), and connect Claude Desktop,
+            Claude Code, Cursor, Windsurf, or Antigravity—then verify the live connection in one click.
           </p>
 
           <dl className="mt-8 divide-y divide-[rgba(20,20,19,0.08)] border-t border-b border-[rgba(20,20,19,0.08)]">

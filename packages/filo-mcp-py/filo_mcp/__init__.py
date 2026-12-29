@@ -55,13 +55,21 @@ class FiloMcpClient:
         binary_path: Optional[str] = None,
         http_url: str = "http://127.0.0.1:3791",
         allowed_folders: Optional[List[str]] = None,
+        token: Optional[str] = None,
     ) -> None:
         self.transport = transport
         self.binary_path = resolve_filo_binary(binary_path)
         self.http_url = http_url.rstrip("/")
         self.allowed_folders = allowed_folders or []
+        self.token = token if token is not None else os.environ.get("FILO_MCP_TOKEN", "")
         self._proc: Optional[subprocess.Popen[str]] = None
         self._req_id = 1
+
+    def _http_headers(self) -> Dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.token:
+            headers["X-Filo-Token"] = self.token
+        return headers
 
     def __enter__(self) -> "FiloMcpClient":
         self.connect()
@@ -95,7 +103,7 @@ class FiloMcpClient:
             req = urllib.request.Request(
                 f"{self.http_url}/mcp",
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers=self._http_headers(),
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=10) as resp:
@@ -117,7 +125,7 @@ class FiloMcpClient:
             req = urllib.request.Request(
                 f"{self.http_url}/v1/call",
                 data=json.dumps({"name": name, "arguments": arguments or {}}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers=self._http_headers(),
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=10) as resp:
@@ -176,6 +184,17 @@ class FiloMcpClient:
                     "description": t["description"],
                     "parameters": t["inputSchema"],
                 },
+            }
+            for t in tools
+        ]
+
+    def as_anthropic_tools(self) -> List[Dict[str, Any]]:
+        tools = self.request("tools/list").get("tools", [])
+        return [
+            {
+                "name": t["name"],
+                "description": t["description"],
+                "input_schema": t["inputSchema"],
             }
             for t in tools
         ]

@@ -13,26 +13,26 @@ export interface WorkflowCaseSpec {
 const WORKFLOW_CASES: WorkflowCaseSpec[] = [
   {
     id: 'gmail',
-    contextLabel: 'Hands-Free',
-    headline: 'Say “Hey Fi/o” without touching your keyboard.',
+    contextLabel: 'One-Key Voice',
+    headline: 'Hold one key, speak normally, and drop the file straight in.',
     followUp:
-      'Replying to an email? Fi/o spots the conversation on your screen, finds the contract, and attaches it only when you say “paste it.”',
-    shortcutNote: 'Just speak · Waits for “paste it” before attaching',
+      'Hold Right Option (or Right Alt on Windows) to ask for a contract while replying to mail—zero background mic listening unless you opt into “Hey Fi/o”.',
+    shortcutNote: 'Hold Right ⌥ / Right Alt · Press ⌘↵ to paste straight in',
   },
   {
     id: 'excel',
     contextLabel: 'Spreadsheets',
     headline: 'Copy one spreadsheet row without opening Excel.',
     followUp:
-      'Ask out loud for an invoice number—even in a noisy room—and copy that single line straight into chat.',
+      'Ask softly or speak loudly for an invoice number—even in a noisy room—and copy just that matching line straight into chat.',
     shortcutNote: 'Press ⌘⇧C to copy just that line',
   },
   {
     id: 'ocr',
-    contextLabel: 'Screenshots & PDFs',
-    headline: 'Grab fresh screenshots and tidy files in one click.',
+    contextLabel: 'Screenshots, Cutouts & PDFs',
+    headline: 'Remove image backgrounds, combine receipts, and search inside scans.',
     followUp:
-      'Took a screenshot or receipt photo? Grab it from your corner, search words printed inside it, or combine photos into one small PDF.',
+      'Grab fresh screenshots from your corner, extract clean subject cutouts offline, merge receipt photos into one smaller PDF, or search text inside scans.',
     shortcutNote: 'Your original files never change',
   },
   {

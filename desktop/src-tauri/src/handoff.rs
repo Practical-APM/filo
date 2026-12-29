@@ -479,8 +479,9 @@ mod windows_handoff {
         VK_RETURN,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumChildWindows, FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowTextW,
-        GetWindowThreadProcessId, SendMessageW, SetForegroundWindow, WM_SETTEXT,
+        AllowSetForegroundWindow, EnumChildWindows, FindWindowExW, GetClassNameW,
+        GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, SendMessageW,
+        SetForegroundWindow, ASFW_ANY, WM_SETTEXT,
     };
 
     pub fn has_accessibility_permission() -> bool {
@@ -534,6 +535,7 @@ mod windows_handoff {
         };
         if target.window_handle != 0 {
             unsafe {
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
                 let _ = SetForegroundWindow(target.window_handle as HWND);
             }
         }
@@ -683,12 +685,21 @@ mod linux_handoff {
     use crate::macos_native::copy_files_to_pasteboard;
     use std::process::Command;
 
+    fn command_exists(bin: &str) -> bool {
+        if let Some(paths) = std::env::var_os("PATH") {
+            return std::env::split_paths(&paths).any(|dir| dir.join(bin).is_file());
+        }
+        false
+    }
+
     pub fn has_accessibility_permission() -> bool {
-        true
+        let has_x11 = std::env::var_os("DISPLAY").is_some();
+        let on_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        has_x11 && !on_wayland && command_exists("xdotool")
     }
 
     pub fn request_accessibility_permission() -> bool {
-        true
+        has_accessibility_permission()
     }
 
     pub fn capture_frontmost_target() -> Option<TargetAppContext> {
@@ -828,8 +839,9 @@ pub fn verify_target_unchanged(expected: Option<&TargetAppContext>) -> Result<()
         return Ok(());
     };
     let same_pid = current.pid == exp.pid;
-    let same_hwnd =
-        exp.window_handle == 0 || current.window_handle == 0 || current.window_handle == exp.window_handle;
+    let same_hwnd = exp.window_handle == 0
+        || current.window_handle == 0
+        || current.window_handle == exp.window_handle;
     if !same_pid || !same_hwnd {
         let switched = current
             .app_name

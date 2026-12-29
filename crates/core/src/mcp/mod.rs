@@ -165,15 +165,30 @@ fn normalize_path_prefix(raw: &str) -> String {
     trimmed.trim_end_matches('/').to_ascii_lowercase()
 }
 
+fn canonicalize_for_scope(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let path = Path::new(trimmed);
+    if let Ok(canon) = fs::canonicalize(path) {
+        return canon.to_string_lossy().to_string();
+    }
+    trimmed.to_string()
+}
+
 /// Check whether an indexed file URI falls within the configured MCP folder policy.
+/// Resolves filesystem symlinks via `canonicalize` so symlinks never escape allowed folders.
 /// Empty `allowed_folders` permits all indexed folders.
 pub fn is_uri_in_scope(uri: &str, allowed_folders: &[String]) -> bool {
     if allowed_folders.is_empty() {
         return true;
     }
-    let norm_uri = normalize_path_prefix(uri);
+    let resolved_uri = canonicalize_for_scope(uri);
+    let norm_uri = normalize_path_prefix(&resolved_uri);
     allowed_folders.iter().any(|folder| {
-        let prefix = normalize_path_prefix(folder);
+        let resolved_folder = canonicalize_for_scope(folder);
+        let prefix = normalize_path_prefix(&resolved_folder);
         if prefix.is_empty() {
             return true;
         }
@@ -743,17 +758,28 @@ fn handle_tool_call(
                         chunks.len(),
                     );
                     let fname = rec.filename.clone();
+                    let chunks = chunks
+                        .into_iter()
+                        .map(|(idx, content)| {
+                            let safe_content = if policy.sensitive_guardrail {
+                                crate::guardrails::scrub_secrets(&content)
+                            } else {
+                                content
+                            };
+                            json!({
+                                "index": idx,
+                                "citation": format!("{fname} · chunk #{idx}"),
+                                "content": safe_content
+                            })
+                        })
+                        .collect::<Vec<_>>();
                     let payload = json!({
                         "fileId": rec.id,
                         "filename": fname,
                         "uri": rec.uri,
                         "totalChunks": total,
                         "chunkOffset": offset,
-                        "chunks": chunks.into_iter().map(|(idx, content)| json!({
-                            "index": idx,
-                            "citation": format!("{fname} · chunk #{idx}"),
-                            "content": content
-                        })).collect::<Vec<_>>()
+                        "chunks": chunks
                     });
                     let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
                     JsonRpcResponse {
@@ -998,7 +1024,11 @@ fn handle_tool_call(
                         .read_file_chunks(fid, 0, max_chunks)
                         .map(|(_, c)| c)
                         .unwrap_or_default();
-                    let sheet_rows = if chunks.is_empty() {
+                    let is_sheet = matches!(
+                        rec.extension.to_ascii_lowercase().as_str(),
+                        "xlsx" | "xls" | "ods" | "csv" | "tsv"
+                    );
+                    let sheet_rows = if is_sheet || chunks.is_empty() {
                         db.read_spreadsheet_rows(fid, None, 10).unwrap_or_default()
                     } else {
                         Vec::new()
@@ -1008,11 +1038,18 @@ fn handle_tool_call(
                         "fileId": rec.id,
                         "filename": fname,
                         "uri": rec.uri,
-                        "chunks": chunks.into_iter().map(|(idx, content)| json!({
-                            "index": idx,
-                            "citation": format!("{fname} · chunk #{idx}"),
-                            "content": content
-                        })).collect::<Vec<_>>(),
+                        "chunks": chunks.into_iter().map(|(idx, content)| {
+                            let safe_content = if policy.sensitive_guardrail {
+                                crate::guardrails::scrub_secrets(&content)
+                            } else {
+                                content
+                            };
+                            json!({
+                                "index": idx,
+                                "citation": format!("{fname} · chunk #{idx}"),
+                                "content": safe_content
+                            })
+                        }).collect::<Vec<_>>(),
                         "spreadsheetRows": sheet_rows.into_iter().map(|(loc, cells)| json!({
                             "location": loc,
                             "citation": format_citation(&fname, &loc),
@@ -1103,8 +1140,24 @@ pub fn run_mcp_http_blocking(
     let db = Database::open(&db_path)?;
     let _ = db.configure_read_only();
     let embedder = EmbeddingEngine::new(&models_dir);
-    for stream in listener.incoming().flatten() {
-        let _ = handle_http_connection(stream, &db, &embedder, port, &shared);
+    let mut idle_ticks: u32 = 0;
+    listener.set_nonblocking(true)?;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                idle_ticks = 0;
+                let _ = handle_http_connection(stream, &db, &embedder, port, &shared);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                idle_ticks = idle_ticks.saturating_add(1);
+                if idle_ticks >= 250 {
+                    idle_ticks = 0;
+                    embedder.maybe_unload_idle();
+                }
+                thread::sleep(Duration::from_millis(60));
+            }
+            Err(_) => break,
+        }
     }
     Ok(())
 }
@@ -1144,22 +1197,45 @@ impl McpHttpHandle {
         let worker = thread::Builder::new()
             .name("filo-mcp-localhost".to_string())
             .spawn(move || {
-                let Ok(db) = Database::open(&db_path) else {
-                    return;
-                };
-                let _ = db.configure_read_only();
-                let embedder = EmbeddingEngine::new(&models_dir);
+                let db = Arc::new(Mutex::new(match Database::open(&db_path) {
+                    Ok(d) => {
+                        let _ = d.configure_read_only();
+                        d
+                    }
+                    Err(_) => return,
+                }));
+                let embedder = Arc::new(EmbeddingEngine::new(&models_dir));
+                let active_workers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
                 let mut idle_ticks: u32 = 0;
                 while !worker_stop.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let _ = handle_http_connection(
-                                stream,
-                                &db,
-                                &embedder,
-                                port,
-                                &worker_shared,
-                            );
+                            idle_ticks = 0;
+                            if active_workers.load(Ordering::Relaxed) < 8 {
+                                let w_count = Arc::clone(&active_workers);
+                                w_count.fetch_add(1, Ordering::AcqRel);
+                                let db_c = Arc::clone(&db);
+                                let emb_c = Arc::clone(&embedder);
+                                let shared_c = Arc::clone(&worker_shared);
+                                let _ = thread::Builder::new()
+                                    .name("filo-mcp-conn".to_string())
+                                    .spawn(move || {
+                                        if let Ok(db_guard) = db_c.lock() {
+                                            let _ = handle_http_connection(
+                                                stream, &db_guard, &emb_c, port, &shared_c,
+                                            );
+                                        }
+                                        w_count.fetch_sub(1, Ordering::AcqRel);
+                                    });
+                            } else if let Ok(db_guard) = db.lock() {
+                                let _ = handle_http_connection(
+                                    stream,
+                                    &db_guard,
+                                    &embedder,
+                                    port,
+                                    &worker_shared,
+                                );
+                            }
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                             idle_ticks = idle_ticks.saturating_add(1);
@@ -1210,7 +1286,7 @@ impl Drop for McpHttpHandle {
 fn is_allowed_loopback_host(host: &str) -> bool {
     let clean = host.trim().to_ascii_lowercase();
     if clean.is_empty() {
-        return true;
+        return false;
     }
     let without_port = if clean.starts_with('[') {
         clean.split(']').next().unwrap_or("")
@@ -1226,10 +1302,23 @@ fn validated_extension_origin(origin: &str) -> Option<&str> {
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("chrome-extension://")
-        || lower.starts_with("moz-extension://")
-        || lower.starts_with("safari-web-extension://")
-        || lower.starts_with("tauri://")
+    for prefix in [
+        "chrome-extension://",
+        "moz-extension://",
+        "safari-web-extension://",
+    ] {
+        if let Some(id) = lower.strip_prefix(prefix) {
+            let valid_id = id.len() >= 4
+                && !id.contains('/')
+                && !id.contains('?')
+                && !id.contains('#')
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            return if valid_id { Some(trimmed) } else { None };
+        }
+    }
+    if lower == "tauri://localhost"
         || lower == "http://tauri.localhost"
         || lower == "https://tauri.localhost"
     {
@@ -1404,11 +1493,20 @@ fn handle_http_connection(
         );
     }
 
+    let policy = shared.policy.lock().map(|g| g.clone()).unwrap_or_default();
+
     if path == "/v1/handoff/latest" || path == "/v1/handoff/consume" {
         if request_line.starts_with("POST ") && path == "/v1/handoff/consume" {
             if let Ok(mut g) = shared.pending_handoff.lock() {
                 *g = None;
             }
+            append_audit_event(
+                &policy,
+                "handoff_consume",
+                "cleared browser extension queue",
+                &[],
+                0,
+            );
             return write_http_response(
                 &mut stream,
                 "200 OK",
@@ -1428,7 +1526,11 @@ fn handle_http_connection(
             );
         };
         let mut encoded_files = Vec::new();
+        let mut delivered_ids = Vec::new();
         for f in &batch.files {
+            if !policy.is_record_allowed(&f.local_path, &f.filename) {
+                continue;
+            }
             let p = Path::new(&f.local_path);
             if !p.exists() || f.size_bytes > MAX_EXTENSION_HANDOFF_FILE_BYTES {
                 continue;
@@ -1436,6 +1538,7 @@ fn handle_http_connection(
             if let Ok(mut fh) = File::open(p) {
                 let mut bytes = Vec::new();
                 if fh.read_to_end(&mut bytes).is_ok() {
+                    delivered_ids.push(f.file_id.clone());
                     encoded_files.push(json!({
                         "fileId": f.file_id,
                         "filename": f.filename,
@@ -1445,6 +1548,15 @@ fn handle_http_connection(
                     }));
                 }
             }
+        }
+        if !encoded_files.is_empty() {
+            append_audit_event(
+                &policy,
+                "handoff_latest",
+                &format!("{} file(s) staged for extension", encoded_files.len()),
+                &delivered_ids,
+                encoded_files.len(),
+            );
         }
         let body = json!({
             "pending": !encoded_files.is_empty(),
@@ -1468,7 +1580,6 @@ fn handle_http_connection(
         reader.read_exact(&mut body_buf)?;
     }
     let body_str = String::from_utf8_lossy(&body_buf);
-    let policy = shared.policy.lock().map(|g| g.clone()).unwrap_or_default();
 
     if path == "/v1/call" {
         let parsed: Value = serde_json::from_str(body_str.trim()).unwrap_or_else(|_| json!({}));
@@ -1598,6 +1709,8 @@ mod tests {
             r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{{"name":"read_files_batch","arguments":{{"file_ids":["{file_id}"]}}}}}}"#
         );
         let batch_reply = handle_mcp_request(&batch_req, &db, None).expect("batch reply");
+        assert!(batch_reply.contains("Row 412"));
+        assert!(batch_reply.contains("8849"));
         assert!(batch_reply.contains("Q4_Vendor_Ledger.xlsx"));
 
         let recent_reply = handle_mcp_request(

@@ -197,13 +197,22 @@ mod imp {
                             }
                         }
 
-                        // Skip deeper focused field inspection if title already flags sensitive window
-                        if !filo_core::guardrails::is_sensitive_screen_context(
-                            app_name.as_deref(),
-                            bundle_id.as_deref(),
-                            window_title.as_deref(),
-                            blocked_apps,
-                        ) {
+                        // Skip deeper focused field inspection if title or document flags a sensitive context
+                        let doc_sensitive = document_hint.as_deref().is_some_and(|doc_path| {
+                            let fname = std::path::Path::new(doc_path)
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or(doc_path);
+                            filo_core::guardrails::is_sensitive_path(doc_path, fname, blocked_apps)
+                        });
+                        if !doc_sensitive
+                            && !filo_core::guardrails::is_sensitive_screen_context(
+                                app_name.as_deref(),
+                                bundle_id.as_deref(),
+                                window_title.as_deref(),
+                                blocked_apps,
+                            )
+                        {
                             let focus_elem = read_ax_attr_raw(app_elem, "AXFocusedUIElement");
                             if !focus_elem.is_null() {
                                 let selected = read_ax_string(focus_elem, "AXSelectedText");
@@ -250,14 +259,19 @@ mod imp {
             }
         }
 
-        build_screen_context_snapshot(
+        let mut snap = build_screen_context_snapshot(
             app_name,
             bundle_id,
             window_title,
             document_hint,
             focused_excerpt,
             blocked_apps,
-        )
+        );
+        if snap.suppressed_reason.is_none() && !unsafe { AXIsProcessTrusted() } {
+            snap.suppressed_reason =
+                Some("Accessibility permission needed to read active window context".to_string());
+        }
+        snap
     }
 }
 
@@ -326,18 +340,115 @@ mod imp {
         None
     }
 
+    fn normalize_windows_app_name(stem: &str) -> String {
+        match stem.trim().to_ascii_lowercase().as_str() {
+            "code" => "Visual Studio Code".to_string(),
+            "cursor" => "Cursor".to_string(),
+            "windsurf" => "Windsurf".to_string(),
+            "zed" => "Zed".to_string(),
+            "chrome" => "Google Chrome".to_string(),
+            "msedge" => "Microsoft Edge".to_string(),
+            "firefox" => "Firefox".to_string(),
+            "brave" => "Brave".to_string(),
+            "slack" => "Slack".to_string(),
+            "discord" => "Discord".to_string(),
+            "ms-teams" | "teams" => "Microsoft Teams".to_string(),
+            "olk" | "outlook" => "Microsoft Outlook".to_string(),
+            "winword" => "Microsoft Word".to_string(),
+            "excel" => "Microsoft Excel".to_string(),
+            "powerpnt" => "Microsoft PowerPoint".to_string(),
+            "notion" => "Notion".to_string(),
+            "obsidian" => "Obsidian".to_string(),
+            "windowsterminal" | "wt" => "Windows Terminal".to_string(),
+            other => other.to_string(),
+        }
+    }
+
+    fn read_uia_context(hwnd_raw: isize) -> (Option<String>, Option<String>) {
+        use windows::core::Interface;
+        use windows::Win32::Foundation::HWND as WinHwnd;
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+        };
+        use windows::Win32::UI::Accessibility::{
+            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
+            IUIAutomationValuePattern, UIA_TextPatternId, UIA_ValuePatternId,
+        };
+
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let Ok(uia) =
+                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            else {
+                return (None, None);
+            };
+            let focused = uia.GetFocusedElement().ok();
+            let win_elem = if hwnd_raw != 0 {
+                uia.ElementFromHandle(WinHwnd(hwnd_raw as *mut core::ffi::c_void))
+                    .ok()
+            } else {
+                None
+            };
+
+            let read_elem = |el: &IUIAutomationElement| -> Option<String> {
+                if let Ok(text_pat) =
+                    el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                {
+                    if let Ok(range) = text_pat.DocumentRange() {
+                        if let Ok(bstr) = range.GetText(1_500) {
+                            let s = bstr.to_string().trim().to_string();
+                            if !s.is_empty() {
+                                return Some(s);
+                            }
+                        }
+                    }
+                }
+                if let Ok(val_pat) =
+                    el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                {
+                    if let Ok(bstr) = val_pat.CurrentValue() {
+                        let s = bstr.to_string().trim().to_string();
+                        if !s.is_empty() {
+                            return Some(s);
+                        }
+                    }
+                }
+                if let Ok(name_bstr) = el.CurrentName() {
+                    let s = name_bstr.to_string().trim().to_string();
+                    if s.len() >= 3 {
+                        return Some(s);
+                    }
+                }
+                let _ = Interface::as_raw(el);
+                None
+            };
+
+            let focus_txt = focused.as_ref().and_then(read_elem);
+            let win_name = win_elem
+                .as_ref()
+                .and_then(|el| {
+                    el.CurrentName()
+                        .ok()
+                        .map(|b| b.to_string().trim().to_string())
+                })
+                .filter(|s| !s.is_empty());
+            (win_name, focus_txt)
+        }
+    }
+
     pub fn capture_raw(
         target: Option<&TargetAppContext>,
         blocked_apps: &[String],
     ) -> ScreenContextSnapshot {
         let mut app_name = None;
-        let window_title = target
-            .and_then(|t| t.dialog_title.clone().or_else(|| t.app_name.clone()));
+        let mut window_title =
+            target.and_then(|t| t.dialog_title.clone().or_else(|| t.app_name.clone()));
         let mut focused_excerpt = None;
 
         if let Some(t) = target {
             if t.pid > 0 {
-                app_name = unsafe { read_process_stem(t.pid as u32) };
+                app_name = unsafe { read_process_stem(t.pid as u32) }
+                    .map(|s| normalize_windows_app_name(&s));
             }
             if !filo_core::guardrails::is_sensitive_screen_context(
                 app_name.as_deref(),
@@ -346,15 +457,23 @@ mod imp {
                 blocked_apps,
             ) && t.window_handle != 0
             {
-                let hwnd = t.window_handle as HWND;
-                unsafe {
-                    let mut dummy_pid = 0u32;
-                    let tid = GetWindowThreadProcessId(hwnd, &mut dummy_pid);
-                    if tid != 0 {
-                        let mut gui: GUITHREADINFO = std::mem::zeroed();
-                        gui.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
-                        if GetGUIThreadInfo(tid, &mut gui) != 0 && !gui.hwndFocus.is_null() {
-                            focused_excerpt = read_hwnd_text(gui.hwndFocus, 1_500);
+                let (uia_title, uia_focus) = read_uia_context(t.window_handle);
+                if window_title.is_none() {
+                    window_title = uia_title;
+                }
+                if uia_focus.is_some() {
+                    focused_excerpt = uia_focus;
+                } else {
+                    let hwnd = t.window_handle as HWND;
+                    unsafe {
+                        let mut dummy_pid = 0u32;
+                        let tid = GetWindowThreadProcessId(hwnd, &mut dummy_pid);
+                        if tid != 0 {
+                            let mut gui: GUITHREADINFO = std::mem::zeroed();
+                            gui.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+                            if GetGUIThreadInfo(tid, &mut gui) != 0 && !gui.hwndFocus.is_null() {
+                                focused_excerpt = read_hwnd_text(gui.hwndFocus, 1_500);
+                            }
                         }
                     }
                 }

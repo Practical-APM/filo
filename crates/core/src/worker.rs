@@ -52,6 +52,7 @@ struct LiveWorkerChild {
     child: Child,
     stdin: BufWriter<ChildStdin>,
     stdout_rx: mpsc::Receiver<std::io::Result<String>>,
+    stderr_tail: Arc<Mutex<String>>,
     last_used: Instant,
 }
 
@@ -261,7 +262,7 @@ impl MlWorkerClient {
             .arg(self.ttl.as_secs().to_string());
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         let mut child = cmd
             .spawn()
             .map_err(|e| FiloError::Model(format!("failed to spawn ml-worker: {e}")))?;
@@ -273,6 +274,35 @@ impl MlWorkerClient {
             .stdout
             .take()
             .ok_or_else(|| FiloError::Model("ml-worker missing stdout pipe".to_string()))?;
+        let stderr_tail = Arc::new(Mutex::new(String::new()));
+        if let Some(stderr) = child.stderr.take() {
+            let err_buf = Arc::clone(&stderr_tail);
+            let _ = std::thread::Builder::new()
+                .name("filo-worker-stderr".to_string())
+                .spawn(move || {
+                    let mut reader = BufReader::new(stderr);
+                    let mut line = String::new();
+                    while let Ok(n) = reader.read_line(&mut line) {
+                        if n == 0 {
+                            break;
+                        }
+                        let trimmed = line.trim();
+                        if !trimmed.is_empty() {
+                            if let Ok(mut buf) = err_buf.lock() {
+                                if buf.len() > 2048 {
+                                    let drain_len = buf.len() - 1024;
+                                    buf.drain(..drain_len);
+                                }
+                                if !buf.is_empty() {
+                                    buf.push('\n');
+                                }
+                                buf.push_str(trimmed);
+                            }
+                        }
+                        line.clear();
+                    }
+                });
+        }
         let (tx, rx) = mpsc::channel();
         let _ = std::thread::Builder::new()
             .name("filo-worker-stdout".to_string())
@@ -301,6 +331,7 @@ impl MlWorkerClient {
             child,
             stdin: BufWriter::new(stdin),
             stdout_rx: rx,
+            stderr_tail,
             last_used: Instant::now(),
         })
     }
@@ -321,10 +352,16 @@ impl MlWorkerClient {
         let payload = serde_json::to_string(req)
             .map_err(|e| FiloError::Model(format!("worker serialize failed: {e}")))?;
 
+        let mut last_stderr = String::new();
         for attempt in 0..2 {
             if let Some(live) = guard.as_mut() {
                 if !matches!(live.child.try_wait(), Ok(None)) {
                     if let Some(dead) = guard.take() {
+                        if let Ok(buf) = dead.stderr_tail.lock() {
+                            if !buf.is_empty() {
+                                last_stderr = buf.clone();
+                            }
+                        }
                         dead.shutdown_and_reap();
                     }
                 }
@@ -362,15 +399,23 @@ impl MlWorkerClient {
                 }
             }
             if let Some(broken) = guard.take() {
+                if let Ok(buf) = broken.stderr_tail.lock() {
+                    if !buf.is_empty() {
+                        last_stderr = buf.clone();
+                    }
+                }
                 broken.shutdown_and_reap();
             }
             if attempt == 1 {
                 break;
             }
         }
-        Err(FiloError::Model(
-            "ml-worker closed connection unexpectedly".to_string(),
-        ))
+        let msg = if last_stderr.is_empty() {
+            "ml-worker closed connection unexpectedly".to_string()
+        } else {
+            format!("ml-worker closed connection unexpectedly: {last_stderr}")
+        };
+        Err(FiloError::Model(msg))
     }
 }
 
@@ -603,6 +648,9 @@ mod tests {
             elapsed < Duration::from_secs(2),
             "timeout took too long: {elapsed:?}"
         );
-        assert!(!client.is_alive(), "hung child must be reaped after timeout");
+        assert!(
+            !client.is_alive(),
+            "hung child must be reaped after timeout"
+        );
     }
 }

@@ -109,6 +109,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_index USING fts5(
     tokenize = 'unicode61 remove_diacritics 2',
     prefix = '2 3'
 );
+
+CREATE TABLE IF NOT EXISTS fts_refs (
+    fts_rowid INTEGER PRIMARY KEY,
+    file_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_fts_refs_fid ON fts_refs(file_id, entity_type);
 "#;
 
 /// Vector virtual table DDL (`sqlite-vec`, 384 dims for `bge-small-en-v1.5`), initialized in Phase 3.
@@ -326,6 +334,22 @@ impl Database {
             "CREATE INDEX IF NOT EXISTS idx_files_extension ON files(extension, modified_at DESC)",
             [],
         );
+        let _ = conn.execute(
+            "UPDATE files SET extension = LOWER(extension) WHERE extension != LOWER(extension)",
+            [],
+        );
+        let has_refs: i64 = conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM fts_refs LIMIT 1)", [], |row| {
+                row.get(0)
+            })
+            .unwrap_or(0);
+        if has_refs == 0 {
+            let _ = conn.execute(
+                "INSERT OR IGNORE INTO fts_refs (fts_rowid, file_id, entity_type)
+                 SELECT rowid, file_id, entity_type FROM fts_index",
+                [],
+            );
+        }
         Ok(Self { conn })
     }
 
@@ -351,12 +375,24 @@ impl Database {
         self.needs_reindex_with_ocr(uri, modified_at, size_bytes, false)
     }
 
-    /// Check whether a file needs re-extraction, including one-time OCR backfill when enabled.
+    /// Check whether a file needs re-extraction, including one-time OCR backfill or deep-parse upgrade.
     pub fn needs_reindex_with_ocr(
         &self,
         uri: &str,
         modified_at: i64,
         size_bytes: u64,
+        ocr_pending_for_format: bool,
+    ) -> Result<bool> {
+        self.needs_reindex_with_mode(uri, modified_at, size_bytes, true, ocr_pending_for_format)
+    }
+
+    /// Check whether a file needs indexing given current `deep_parse` & `ocr_pending` modes.
+    pub fn needs_reindex_with_mode(
+        &self,
+        uri: &str,
+        modified_at: i64,
+        size_bytes: u64,
+        deep_parse_active: bool,
         ocr_pending_for_format: bool,
     ) -> Result<bool> {
         let existing: Option<(i64, i64, Option<String>, i64)> = self
@@ -370,9 +406,12 @@ impl Database {
 
         Ok(match existing {
             Some((prev_mod, prev_size, hash, ocr_scanned)) => {
+                let needs_deep_upgrade =
+                    deep_parse_active && hash.as_deref().is_some_and(|h| h.starts_with("meta:"));
                 hash.is_none()
                     || prev_mod != modified_at
                     || prev_size != size_bytes as i64
+                    || needs_deep_upgrade
                     || (ocr_pending_for_format && ocr_scanned == 0)
             }
             None => true,
@@ -397,10 +436,16 @@ impl Database {
             let mut stmt_update = tx.prepare(
                 "UPDATE files SET filename = ?2, extension = ?3, size_bytes = ?4, modified_at = ?5, content_hash = NULL WHERE id = ?1",
             )?;
-            let mut stmt_del_fts = tx
-                .prepare("DELETE FROM fts_index WHERE file_id = ?1 AND entity_type = 'filename'")?;
+            let mut stmt_del_fts = tx.prepare(
+                "DELETE FROM fts_index WHERE rowid IN (SELECT fts_rowid FROM fts_refs WHERE file_id = ?1 AND entity_type = 'filename')",
+            )?;
+            let mut stmt_del_refs =
+                tx.prepare("DELETE FROM fts_refs WHERE file_id = ?1 AND entity_type = 'filename'")?;
             let mut stmt_ins_fts = tx.prepare(
                 "INSERT INTO fts_index (file_id, entity_type, context_meta, searchable_text) VALUES (?1, 'filename', ?2, ?3)",
+            )?;
+            let mut stmt_ins_ref = tx.prepare(
+                "INSERT OR REPLACE INTO fts_refs (fts_rowid, file_id, entity_type) VALUES (?1, ?2, 'filename')",
             )?;
 
             for meta in metas {
@@ -411,6 +456,7 @@ impl Database {
                     .optional()?;
 
                 let parent_hint = short_parent_hint(&meta.uri);
+                let ext_lower = meta.extension.trim_start_matches('.').to_ascii_lowercase();
 
                 match existing {
                     Some((id, prev_mod, prev_size))
@@ -422,12 +468,15 @@ impl Database {
                         stmt_update.execute(params![
                             id,
                             meta.filename,
-                            meta.extension,
+                            ext_lower,
                             meta.size_bytes as i64,
                             meta.modified_at
                         ])?;
                         stmt_del_fts.execute(params![id])?;
+                        stmt_del_refs.execute(params![id])?;
                         stmt_ins_fts.execute(params![id, parent_hint, meta.filename])?;
+                        let rid = tx.last_insert_rowid();
+                        stmt_ins_ref.execute(params![rid, id])?;
                         inserted_or_updated += 1;
                     }
                     None => {
@@ -438,12 +487,14 @@ impl Database {
                             meta.external_id,
                             meta.uri,
                             meta.filename,
-                            meta.extension,
+                            ext_lower,
                             meta.size_bytes as i64,
                             meta.modified_at,
                             meta.local_cache_path
                         ])?;
                         stmt_ins_fts.execute(params![id, parent_hint, meta.filename])?;
+                        let rid = tx.last_insert_rowid();
+                        stmt_ins_ref.execute(params![rid, id])?;
                         inserted_or_updated += 1;
                     }
                 }
@@ -481,6 +532,7 @@ impl Database {
             )
             .optional()?;
 
+        let ext_lower = meta.extension.trim_start_matches('.').to_ascii_lowercase();
         let file_id = existing_id.unwrap_or_else(new_file_id);
 
         if tx
@@ -501,7 +553,11 @@ impl Database {
                 "DELETE FROM tabular_cells WHERE file_id = ?1",
                 params![file_id],
             )?;
-            tx.execute("DELETE FROM fts_index WHERE file_id = ?1", params![file_id])?;
+            tx.execute(
+                "DELETE FROM fts_index WHERE rowid IN (SELECT fts_rowid FROM fts_refs WHERE file_id = ?1)",
+                params![file_id],
+            )?;
+            tx.execute("DELETE FROM fts_refs WHERE file_id = ?1", params![file_id])?;
             tx.execute(
                 "UPDATE files SET source_type = ?2, external_id = ?3, filename = ?4, extension = ?5, size_bytes = ?6, modified_at = ?7, content_hash = ?8, local_cache_path = ?9, ocr_scanned = ?10 WHERE id = ?1",
                 params![
@@ -509,7 +565,7 @@ impl Database {
                     source_type_str(meta.source_type),
                     meta.external_id,
                     meta.filename,
-                    meta.extension,
+                    ext_lower,
                     meta.size_bytes as i64,
                     meta.modified_at,
                     meta.content_hash,
@@ -526,7 +582,7 @@ impl Database {
                     meta.external_id,
                     meta.uri,
                     meta.filename,
-                    meta.extension,
+                    ext_lower,
                     meta.size_bytes as i64,
                     meta.modified_at,
                     meta.content_hash,
@@ -543,6 +599,11 @@ impl Database {
             "INSERT INTO fts_index (file_id, entity_type, context_meta, searchable_text) VALUES (?1, 'filename', ?2, ?3)",
             params![file_id, parent_hint, meta.filename],
         )?;
+        let fname_rid = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT OR REPLACE INTO fts_refs (fts_rowid, file_id, entity_type) VALUES (?1, ?2, 'filename')",
+            params![fname_rid, file_id],
+        )?;
 
         // Text chunks (plus clean 1-line title descriptor for non-binary docs/slides/images without extracted prose)
         {
@@ -552,15 +613,17 @@ impl Database {
             let mut stmt_fts = tx.prepare(
                 "INSERT INTO fts_index (file_id, entity_type, context_meta, searchable_text) VALUES (?1, 'chunk', ?2, ?3)",
             )?;
+            let mut stmt_fts_ref = tx.prepare(
+                "INSERT OR REPLACE INTO fts_refs (fts_rowid, file_id, entity_type) VALUES (?1, ?2, 'chunk')",
+            )?;
             if doc.chunks.is_empty() {
-                if let Some(title_summary) = semantic_title_summary(&meta.filename, &meta.extension)
-                {
+                if let Some(title_summary) = semantic_title_summary(&meta.filename, &ext_lower) {
                     stmt_chunk.execute(params![file_id, 0_i64, title_summary, 0_i64])?;
                 }
             } else {
                 for (idx, chunk) in doc.chunks.iter().enumerate() {
                     let semantic_skip =
-                        i64::from(!is_semantic_worthy_chunk(&meta.extension, chunk));
+                        i64::from(!is_semantic_worthy_chunk_at(idx, &ext_lower, chunk));
                     stmt_chunk.execute(params![file_id, idx as i64, chunk, semantic_skip])?;
                     let preview = chunk
                         .split_whitespace()
@@ -570,6 +633,8 @@ impl Database {
                         .take(110)
                         .collect::<String>();
                     stmt_fts.execute(params![file_id, preview, chunk])?;
+                    let rid = tx.last_insert_rowid();
+                    stmt_fts_ref.execute(params![rid, file_id])?;
                 }
             }
         }
@@ -580,11 +645,16 @@ impl Database {
             let mut stmt_fts = tx.prepare(
                 "INSERT INTO fts_index (file_id, entity_type, context_meta, searchable_text) VALUES (?1, 'cell', ?2, ?3)",
             )?;
+            let mut stmt_fts_ref = tx.prepare(
+                "INSERT OR REPLACE INTO fts_refs (fts_rowid, file_id, entity_type) VALUES (?1, ?2, 'cell')",
+            )?;
 
             let mut cur_key: Option<(&str, usize)> = None;
             let mut cur_pairs: Vec<String> = Vec::new();
 
             let flush_row = |stmt_fts: &mut rusqlite::Statement<'_>,
+                             stmt_fts_ref: &mut rusqlite::Statement<'_>,
+                             last_row_conn: &Connection,
                              sheet: &str,
                              row_idx: usize,
                              pairs: &mut Vec<String>|
@@ -595,6 +665,8 @@ impl Database {
                 let row_meta = format!("{sheet} · Row {row_idx}");
                 let row_text = pairs.join(" | ");
                 stmt_fts.execute(params![file_id, row_meta, row_text])?;
+                let rid = last_row_conn.last_insert_rowid();
+                stmt_fts_ref.execute(params![rid, file_id])?;
                 pairs.clear();
                 Ok(())
             };
@@ -603,14 +675,28 @@ impl Database {
                 let key = (cell.sheet_name.as_str(), cell.row_index);
                 if let Some((prev_sheet, prev_row)) = cur_key {
                     if (prev_sheet, prev_row) != key {
-                        flush_row(&mut stmt_fts, prev_sheet, prev_row, &mut cur_pairs)?;
+                        flush_row(
+                            &mut stmt_fts,
+                            &mut stmt_fts_ref,
+                            &tx,
+                            prev_sheet,
+                            prev_row,
+                            &mut cur_pairs,
+                        )?;
                     }
                 }
                 cur_key = Some(key);
                 cur_pairs.push(format!("{}: {}", cell.col_header, cell.cell_value));
             }
             if let Some((last_sheet, last_row)) = cur_key {
-                flush_row(&mut stmt_fts, last_sheet, last_row, &mut cur_pairs)?;
+                flush_row(
+                    &mut stmt_fts,
+                    &mut stmt_fts_ref,
+                    &tx,
+                    last_sheet,
+                    last_row,
+                    &mut cur_pairs,
+                )?;
             }
         }
 
@@ -675,11 +761,15 @@ impl Database {
         let tx = self.conn.transaction()?;
         {
             let mut del_vec = tx.prepare("DELETE FROM vec_chunks WHERE file_id = ?1")?;
-            let mut del_fts = tx.prepare("DELETE FROM fts_index WHERE file_id = ?1")?;
+            let mut del_fts = tx.prepare(
+                "DELETE FROM fts_index WHERE rowid IN (SELECT fts_rowid FROM fts_refs WHERE file_id = ?1)",
+            )?;
+            let mut del_refs = tx.prepare("DELETE FROM fts_refs WHERE file_id = ?1")?;
             let mut del_file = tx.prepare("DELETE FROM files WHERE id = ?1")?;
             for id in &stale_ids {
                 del_vec.execute(params![id])?;
                 del_fts.execute(params![id])?;
+                del_refs.execute(params![id])?;
                 del_file.execute(params![id])?;
             }
         }
@@ -702,7 +792,11 @@ impl Database {
             "DELETE FROM vec_chunks WHERE file_id = ?1",
             params![file_id],
         )?;
-        tx.execute("DELETE FROM fts_index WHERE file_id = ?1", params![file_id])?;
+        tx.execute(
+            "DELETE FROM fts_index WHERE rowid IN (SELECT fts_rowid FROM fts_refs WHERE file_id = ?1)",
+            params![file_id],
+        )?;
+        tx.execute("DELETE FROM fts_refs WHERE file_id = ?1", params![file_id])?;
         tx.execute("DELETE FROM files WHERE id = ?1", params![file_id])?;
         tx.commit()?;
         Ok(true)
@@ -802,7 +896,8 @@ impl Database {
             let pattern = format!("%{escaped}%");
             let mut stmt = self.conn.prepare(
                 "SELECT context_meta, searchable_text FROM fts_index
-                 WHERE file_id = ?1 AND entity_type = 'cell' AND LOWER(searchable_text) LIKE ?2 ESCAPE '\\'
+                 WHERE rowid IN (SELECT fts_rowid FROM fts_refs WHERE file_id = ?1 AND entity_type = 'cell')
+                   AND LOWER(searchable_text) LIKE ?2 ESCAPE '\\'
                  LIMIT ?3",
             )?;
             let rows = stmt.query_map(
@@ -815,8 +910,7 @@ impl Database {
         } else {
             let mut stmt = self.conn.prepare(
                 "SELECT context_meta, searchable_text FROM fts_index
-                 WHERE file_id = ?1 AND entity_type = 'cell'
-                 LIMIT ?2",
+                 WHERE rowid IN (SELECT fts_rowid FROM fts_refs WHERE file_id = ?1 AND entity_type = 'cell' LIMIT ?2)",
             )?;
             let rows = stmt.query_map(params![file_id, limit.clamp(1, 50) as i64], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -841,7 +935,7 @@ impl Database {
             args.push(rusqlite::types::Value::Text(
                 ext.trim_start_matches('.').to_ascii_lowercase(),
             ));
-            clauses.push(format!("LOWER(extension) = ?{}", args.len()));
+            clauses.push(format!("extension = ?{}", args.len()));
         }
         if let Some(folder) = folder_contains.map(str::trim).filter(|s| !s.is_empty()) {
             let escaped = folder
@@ -927,7 +1021,7 @@ impl Database {
 
         let mut cell_stmt = self.conn.prepare(
             "SELECT context_meta FROM fts_index
-             WHERE file_id = ?1 AND entity_type = 'cell'",
+             WHERE rowid IN (SELECT fts_rowid FROM fts_refs WHERE file_id = ?1 AND entity_type = 'cell')",
         )?;
         let mut sheet_counts = std::collections::BTreeMap::<String, usize>::new();
         let mut total_spreadsheet_rows = 0usize;
@@ -1033,7 +1127,7 @@ impl Database {
             "DELETE FROM vec_chunks
              WHERE file_id IN (
                  SELECT id FROM files
-                 WHERE LOWER(extension) IN ('json', 'yaml', 'yml', 'toml', 'log', 'lock', 'map', 'css', 'svg', 'xml', 'html')
+                 WHERE extension IN ('json', 'yaml', 'yml', 'toml', 'log', 'lock', 'map', 'css', 'svg', 'xml', 'html', 'htm', 'ini', 'cfg', 'conf', 'sql')
              )",
             [],
         )?;
@@ -1042,10 +1136,14 @@ impl Database {
              WHERE semantic_skip = 0
                AND file_id IN (
                  SELECT id FROM files
-                 WHERE LOWER(extension) IN ('json', 'yaml', 'yml', 'toml', 'log', 'lock', 'map', 'css', 'svg', 'xml', 'html')
+                 WHERE extension IN ('json', 'yaml', 'yml', 'toml', 'log', 'lock', 'map', 'css', 'svg', 'xml', 'html', 'htm', 'ini', 'cfg', 'conf', 'sql')
                )",
             [],
         )?;
+        let _ = tx.execute(
+            "DELETE FROM fts_refs WHERE fts_rowid NOT IN (SELECT rowid FROM fts_index)",
+            [],
+        );
         tx.commit()?;
 
         let freelist_pages: i64 = self
@@ -1700,13 +1798,52 @@ fn semantic_title_summary(filename: &str, extension: &str) -> Option<String> {
 
 /// Returns `true` when a chunk contains meaningful natural-language prose or headers
 /// suitable for semantic vector search (filtering out raw JSON, config, lockfiles, and logs
-/// while keeping them 100% searchable via FTS5).
-pub fn is_semantic_worthy_chunk(extension: &str, content: &str) -> bool {
+/// while keeping them 100% searchable via FTS5, and capping dense source code to lead chunks).
+pub fn is_semantic_worthy_chunk_at(chunk_index: usize, extension: &str, content: &str) -> bool {
     let ext = extension.trim_start_matches('.').to_ascii_lowercase();
     if matches!(
         ext.as_str(),
-        "json" | "yaml" | "yml" | "toml" | "log" | "lock" | "map" | "css" | "svg" | "xml" | "html"
+        "json"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "log"
+            | "lock"
+            | "map"
+            | "css"
+            | "scss"
+            | "svg"
+            | "xml"
+            | "html"
+            | "htm"
+            | "ini"
+            | "cfg"
+            | "conf"
+            | "sql"
     ) {
+        return false;
+    }
+    if chunk_index >= 6
+        && matches!(
+            ext.as_str(),
+            "rs" | "py"
+                | "ts"
+                | "tsx"
+                | "js"
+                | "jsx"
+                | "go"
+                | "java"
+                | "swift"
+                | "c"
+                | "cpp"
+                | "cc"
+                | "h"
+                | "hpp"
+                | "sh"
+                | "zsh"
+                | "bash"
+        )
+    {
         return false;
     }
 
@@ -1739,6 +1876,13 @@ pub fn is_semantic_worthy_chunk(extension: &str, content: &str) -> bool {
         })
         .count();
     prose_words >= 2
+}
+
+/// Returns `true` when a chunk contains meaningful natural-language prose or headers
+/// suitable for semantic vector search (filtering out raw JSON, config, lockfiles, and logs
+/// while keeping them 100% searchable via FTS5).
+pub fn is_semantic_worthy_chunk(extension: &str, content: &str) -> bool {
+    is_semantic_worthy_chunk_at(0, extension, content)
 }
 
 /// Helper used for tests and row formatting.

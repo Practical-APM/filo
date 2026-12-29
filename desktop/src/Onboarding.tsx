@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   Copy,
   Download,
   FolderCheck,
   FolderPlus,
+  Keyboard,
   Mic,
+  Radio,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -31,8 +34,17 @@ interface DownloadProgress {
   totalFiles: number
 }
 
+const STEP_META = [
+  { id: 1, label: 'Folders' },
+  { id: 2, label: 'Voice & Engine' },
+  { id: 3, label: 'Trigger & Paste' },
+  { id: 4, label: 'Try Live' },
+] as const
+
+type WizardStep = 1 | 2 | 3 | 4
+
 export function Onboarding() {
-  const [step, setStep] = useState<1 | 2>(1)
+  const [step, setStep] = useState<WizardStep>(1)
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [perms, setPerms] = useState<PermissionStatus | null>(null)
   const [models, setModels] = useState<ModelsStatus | null>(null)
@@ -56,7 +68,7 @@ export function Onboarding() {
   const micDownAtRef = useRef<number | null>(null)
 
   useEffect(() => {
-    void invokeIpc('set_onboarding_live_test', { enabled: step === 2 }).catch(() => {})
+    void invokeIpc('set_onboarding_live_test', { enabled: step === 4 }).catch(() => {})
     return () => {
       void invokeIpc('set_onboarding_live_test', { enabled: false }).catch(() => {})
     }
@@ -64,11 +76,11 @@ export function Onboarding() {
 
   useEffect(() => {
     const refresh = () => {
-      void invokeIpc<PermissionStatus>('check_permissions').then(setPerms)
-      void invokeIpc<ModelsStatus>('get_models_status').then(setModels)
-      void invokeIpc<IndexStatus>('get_index_status').then(setIndexStatus)
-      void invokeIpc<AppSettings>('get_settings').then(setSettings)
-      void invokeIpc<WatchedFoldersPayload>('get_watched_folders').then(setFolders)
+      void invokeIpc<PermissionStatus>('check_permissions').then(setPerms).catch(() => {})
+      void invokeIpc<ModelsStatus>('get_models_status').then(setModels).catch(() => {})
+      void invokeIpc<IndexStatus>('get_index_status').then(setIndexStatus).catch(() => {})
+      void invokeIpc<AppSettings>('get_settings').then(setSettings).catch(() => {})
+      void invokeIpc<WatchedFoldersPayload>('get_watched_folders').then(setFolders).catch(() => {})
       void invokeIpc<SearchResult[]>('get_just_landed_files', { limit: 1 })
         .then((rows) => {
           if (Array.isArray(rows) && rows[0]) setRehearsalFile(rows[0])
@@ -243,54 +255,142 @@ export function Onboarding() {
     progress && progress.totalBytes
       ? Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes) * 100))
       : null
+  const singleKeyName = pCopy.os === 'macos' ? 'Right ⌥' : pCopy.os === 'windows' ? 'Right Alt' : 'Hotkey'
+  const activeSingleKey = settings?.singleKeyTrigger ?? 'right_option'
+
+  const triggerChoices =
+    pCopy.os === 'linux'
+      ? [{ id: 'disabled', label: `${formatShortcutDisplay(settings?.hotkey ?? pCopy.defaultSearchHotkey)} (X11)` }]
+      : [
+          {
+            id: 'right_option',
+            label: pCopy.os === 'macos' ? 'Right ⌥ (Default)' : 'Right Alt (Default)',
+          },
+          {
+            id: 'left_option',
+            label: pCopy.os === 'macos' ? 'Left ⌥' : 'Left Alt',
+          },
+          { id: 'disabled', label: 'Hotkey Only' },
+        ]
 
   return (
     <div
       data-testid="filo-onboarding"
-      className="flex min-h-screen flex-col justify-between bg-[#FAF8F5] px-7 py-6 text-[#141413] select-none"
+      className="flex min-h-screen flex-col justify-between bg-[#FAF8F5] px-8 py-6 text-[#141413] select-none"
     >
-      <div>
-        {/* Minimal Brand Header + 2-step Progress */}
-        <div className="flex items-center justify-between">
+      {/* Top Bar */}
+      <div className="mx-auto flex w-full max-w-[740px] items-center justify-between">
+        <div className="flex items-center gap-2.5">
           <img
             src="/filo-logo.png"
             alt="Fi/o"
             draggable={false}
             className="h-7 w-7 select-none object-contain"
           />
+          <span className="text-[12px] font-medium text-[#57534E]">
+            Setup{pCopy.os === 'linux' ? ' · Linux Beta (X11)' : ''}
+          </span>
+        </div>
 
+        <div className="flex items-center gap-3">
+          <span className="text-[11.5px] font-medium text-[#8C877E]">
+            Step {step} of 4 · {STEP_META[step - 1].label}
+          </span>
           <div className="flex items-center gap-1.5">
-            {[1, 2].map((n) => (
-              <span
-                key={n}
+            {STEP_META.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={`Jump to step ${item.id}: ${item.label}`}
+                onClick={() => setStep(item.id)}
                 className={`h-1.5 rounded-full transition-all duration-200 ${
-                  step === n ? 'w-7 bg-[#1D4ED8]' : 'w-2.5 bg-[rgba(20,20,19,0.14)]'
+                  step === item.id
+                    ? 'w-7 bg-[#1D4ED8]'
+                    : item.id < step
+                      ? 'w-3.5 bg-[#15803D]'
+                      : 'w-2.5 bg-[rgba(20,20,19,0.14)]'
                 }`}
               />
             ))}
           </div>
         </div>
+      </div>
 
-        {/* Step 1: Zero-Friction Permissions & Offline Pack */}
+      {/* Main Content */}
+      <div className="mx-auto w-full max-w-[740px] py-4">
+        {/* Step 1: Folders */}
         {step === 1 && (
-          <div className="mt-5 space-y-4">
+          <div data-testid="onboarding-step-1" className="space-y-5">
             <div>
-              <h1 className="font-editorial text-[34px] leading-[1.08] tracking-[-0.02em] text-[#141413]">
-                Ready in <em className="italic text-[#1D4ED8]">ten seconds.</em>
+              <h1 className="font-editorial text-[36px] leading-[1.08] tracking-[-0.02em] text-[#141413]">
+                Pick the folders <em className="italic text-[#1D4ED8]">Fi/o can read.</em>
               </h1>
-              <p className="mt-1 text-[13px] text-[#57534E]">
-                Flip access on — search runs 100% locally and read-only on your {pCopy.deviceLabel}.
+              <p className="mt-1.5 text-[13.5px] text-[#57534E]">
+                Read-only indexing on your {pCopy.deviceLabel}. Fi/o never moves, edits, or uploads your files.
               </p>
             </div>
 
-            <div className="overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.08)] bg-white divide-y divide-[rgba(20,20,19,0.06)]">
-              {/* Row 1: Whole-Mac Full Disk Access */}
-              <div className="px-4 py-3.5">
-                <div className="flex items-center justify-between gap-3">
+            <div className="overflow-hidden rounded-[18px] border border-[rgba(20,20,19,0.08)] bg-white divide-y divide-[rgba(20,20,19,0.06)] shadow-[0_1px_2px_rgba(20,20,19,0.03)]">
+              <div className="p-5">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-medium text-[#141413]">
+                      Add specific folders (Recommended)
+                    </div>
+                    <p className="mt-0.5 text-[12px] text-[#8C877E]">
+                      Start with Desktop, Documents, or Downloads — only index what you choose.
+                    </p>
+                  </div>
+                  {indexStatus && indexStatus.indexedFiles > 0 && (
+                    <span className="shrink-0 rounded-full bg-[#EEF5F0] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#15803D]">
+                      {indexStatus.indexedFiles} indexed
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                  {(['desktop', 'documents', 'downloads'] as const).map((std) => (
+                    <button
+                      key={std}
+                      type="button"
+                      data-testid={`onboarding-add-${std}`}
+                      disabled={permBusy}
+                      onClick={() => void handleAddStandardFolder(std)}
+                      className="rounded-full border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-3 py-1.5 text-[12px] font-medium capitalize text-[#141413] transition hover:bg-[#F2EFE9] disabled:opacity-50"
+                    >
+                      + {std}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    data-testid="onboarding-add-folder"
+                    onClick={() => void handleAddFolder()}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3 py-1.5 text-[12px] font-medium text-[#57534E] transition hover:text-[#141413]"
+                  >
+                    <FolderPlus className="h-3.5 w-3.5" /> Choose Folder…
+                  </button>
+                </div>
+
+                {folders && (folders.customRoots.length > 0 || folders.activeRoots.length > 0) && (
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                    {(folders.customRoots.length > 0 ? folders.customRoots : folders.activeRoots).map((root) => (
+                      <span
+                        key={root}
+                        className="max-w-[260px] truncate rounded-full bg-[#FAF8F5] px-2.5 py-1 font-mono text-[11px] text-[#57534E] border border-[rgba(20,20,19,0.06)]"
+                      >
+                        {root}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-5">
+                <div className="flex items-center justify-between gap-4">
                   <div className="flex min-w-0 items-start gap-2.5">
                     <FolderCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#15803D]" />
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                      <div className="flex items-center gap-2 text-[14px] font-medium">
                         <span>Full System Access (Optional)</span>
                         {perms?.fullDiskAccess ? (
                           <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
@@ -308,14 +408,14 @@ export function Onboarding() {
                       </div>
                       <p className="mt-0.5 text-[12px] text-[#8C877E]">
                         {perms?.fullDiskAccess
-                          ? `${folders?.activeRoots[0] ?? '~/'} · ${indexStatus?.indexedFiles ?? 0} files indexed (${
+                          ? `Searching across ${folders?.activeRoots[0] ?? '~/'} (${
                               pCopy.os === 'macos'
                                 ? 'skips Library & caches'
                                 : pCopy.os === 'windows'
                                   ? 'skips AppData & system caches'
                                   : 'skips .cache & system folders'
-                            })`
-                          : 'Off by default. Turn on for whole-system indexing, or pick specific folders below.'}
+                            }).`
+                          : 'Off by default. Turn on only if you want whole-device file coverage.'}
                       </p>
                     </div>
                   </div>
@@ -333,7 +433,7 @@ export function Onboarding() {
                 </div>
 
                 {settings?.foldersAuthorized && !perms?.fullDiskAccess && !perms?.foldersGranted && (
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[#FAF8F5] px-3 py-1.5 text-[11.5px] text-[#57534E]">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[#FAF8F5] px-3 py-2 text-[12px] text-[#57534E]">
                     <span>
                       {pCopy.os === 'macos'
                         ? 'Turn on Fi/o under Privacy → Full Disk Access.'
@@ -358,48 +458,33 @@ export function Onboarding() {
                     </div>
                   </div>
                 )}
-
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[rgba(20,20,19,0.05)] pt-2.5">
-                  <span className="text-[11px] font-medium text-[#57534E]">
-                    {folders && folders.customRoots.length > 0
-                      ? `Manual folders (${folders.customRoots.length} selected)`
-                      : 'Or add specific folders manually:'}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {(['desktop', 'documents', 'downloads'] as const).map((std) => (
-                      <button
-                        key={std}
-                        type="button"
-                        data-testid={`onboarding-add-${std}`}
-                        disabled={permBusy}
-                        onClick={() => void handleAddStandardFolder(std)}
-                        className="rounded-full border border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] px-2.5 py-1 text-[11px] font-medium capitalize text-[#141413] hover:bg-[#F3EFEA] disabled:opacity-50"
-                      >
-                        + {std}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      data-testid="onboarding-add-folder"
-                      onClick={() => void handleAddFolder()}
-                      className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.12)] px-2.5 py-0.5 text-[11px] font-medium text-[#57534E] hover:text-[#141413]"
-                    >
-                      <FolderPlus className="h-3 w-3" /> Add Folder
-                    </button>
-                  </div>
-                </div>
               </div>
+            </div>
+          </div>
+        )}
 
-              {/* Row 2: Direct Microphone Slider */}
-              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-                <div className="flex items-start gap-2.5">
+        {/* Step 2: Models & Voice */}
+        {step === 2 && (
+          <div data-testid="onboarding-step-2" className="space-y-5">
+            <div>
+              <h1 className="font-editorial text-[36px] leading-[1.08] tracking-[-0.02em] text-[#141413]">
+                Everything stays <em className="italic text-[#1D4ED8]">on your {pCopy.deviceLabel}.</em>
+              </h1>
+              <p className="mt-1.5 text-[13.5px] text-[#57534E]">
+                Turn on your microphone for voice queries and keep the offline search engine ready.
+              </p>
+            </div>
+
+            <div className="overflow-hidden rounded-[18px] border border-[rgba(20,20,19,0.08)] bg-white divide-y divide-[rgba(20,20,19,0.06)] shadow-[0_1px_2px_rgba(20,20,19,0.03)]">
+              <div className="flex items-center justify-between gap-4 p-5">
+                <div className="flex items-start gap-3">
                   <Mic className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8]" />
                   <div>
-                    <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                    <div className="flex items-center gap-2 text-[14px] font-medium">
                       <span>Microphone for Voice Search</span>
                       {perms?.microphoneStatus === 'granted' ? (
                         <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
-                          Allowed
+                          {pCopy.os === 'linux' ? 'Ready (Beta)' : 'Allowed'}
                         </span>
                       ) : perms?.microphoneStatus === 'denied' ? (
                         <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
@@ -408,9 +493,9 @@ export function Onboarding() {
                       ) : null}
                     </div>
                     <p className="mt-0.5 text-[12px] text-[#8C877E]">
-                      {pCopy.os === 'macos'
-                        ? '100% offline speech search — works even when Siri & Dictation are off.'
-                        : '100% offline speech search — works locally without Windows cloud speech.'}
+                      {pCopy.os === 'linux'
+                        ? 'Beta (X11): listens only while triggered using offline ALSA/PulseAudio capture.'
+                        : 'Only listens while you hold your key — zero 24/7 background recording or cloud audio.'}
                     </p>
                   </div>
                 </div>
@@ -424,14 +509,13 @@ export function Onboarding() {
                 />
               </div>
 
-              {/* Row 3: Offline Voice & Semantic Intelligence */}
-              <div className="px-4 py-3.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-start gap-2.5">
+              <div className="p-5">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
                     <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#57534E]" />
                     <div>
-                      <div className="flex items-center gap-2 text-[13.5px] font-medium">
-                        <span>Semantic Meaning &amp; Voice Pack</span>
+                      <div className="flex items-center gap-2 text-[14px] font-medium">
+                        <span>Offline Meaning &amp; Voice Engine</span>
                         {allModelsReady ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]">
                             <Check className="h-2.5 w-2.5" /> Ready offline
@@ -441,10 +525,11 @@ export function Onboarding() {
                         )}
                       </div>
                       <p className="mt-0.5 text-[12px] text-[#8C877E]">
-                        Compact offline voice engine + semantic index (toggle modules off anytime).
+                        Parakeet voice + local semantic file search verified via SHA-256 on download.
                       </p>
                     </div>
                   </div>
+
                   {allModelsReady ? (
                     <SliderToggle
                       testId="toggle-semantic-enabled"
@@ -455,19 +540,20 @@ export function Onboarding() {
                   ) : (
                     <button
                       type="button"
+                      data-testid="onboarding-install-models"
                       disabled={downloading}
                       onClick={() => void startDownload()}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#141413] px-3 py-1 text-[11.5px] font-medium text-[#FAF8F5] disabled:opacity-50"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#141413] px-3.5 py-1.5 text-[12px] font-medium text-[#FAF8F5] disabled:opacity-50"
                     >
-                      <Download className="h-3 w-3" />
-                      {downloading ? 'Downloading…' : 'Install'}
+                      <Download className="h-3.5 w-3.5" />
+                      {downloading ? 'Downloading…' : 'Install Offline Pack'}
                     </button>
                   )}
                 </div>
 
                 {progress && (
-                  <div className="mt-2.5 rounded-[8px] bg-[#FAF8F5] p-2.5">
-                    <div className="flex justify-between font-mono text-[10.5px] text-[#57534E]">
+                  <div className="mt-3 rounded-[10px] bg-[#FAF8F5] p-3">
+                    <div className="flex justify-between font-mono text-[11px] text-[#57534E]">
                       <span>
                         File {progress.fileIndex}/{progress.totalFiles}
                       </span>
@@ -476,7 +562,7 @@ export function Onboarding() {
                         {pct !== null ? ` · ${pct}%` : ''}
                       </span>
                     </div>
-                    <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#E5E0D8]">
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#E5E0D8]">
                       <div
                         className="h-full bg-[#1D4ED8] transition-all"
                         style={{ width: `${pct ?? 35}%` }}
@@ -486,77 +572,210 @@ export function Onboarding() {
                 )}
 
                 {downloadError && (
-                  <p className="mt-2 text-[11.5px] text-[#1D4ED8]">{downloadError}</p>
+                  <p className="mt-2.5 text-[12px] text-[#B91C1C]">{downloadError}</p>
                 )}
               </div>
             </div>
           </div>
         )}
 
-        {/* Step 2: Try Live & Go */}
-        {step === 2 && (
-          <div className="mt-5 space-y-4">
+        {/* Step 3: Trigger & Paste */}
+        {step === 3 && (
+          <div data-testid="onboarding-step-3" className="space-y-4">
             <div>
-              <h1 className="font-editorial text-[34px] leading-[1.08] tracking-[-0.02em] text-[#141413]">
-                Press, speak, <em className="italic text-[#1D4ED8]">drop anywhere.</em>
+              <h1 className="font-editorial text-[36px] leading-[1.08] tracking-[-0.02em] text-[#141413]">
+                One key wakes <em className="italic text-[#1D4ED8]">Fi/o.</em>
               </h1>
-              <p className="mt-1 text-[13px] text-[#57534E]">
-                One key wakes Fi/o over any app without switching tabs.
+              <p className="mt-1.5 text-[13.5px] text-[#57534E]">
+                {pCopy.os === 'linux'
+                  ? 'Press your global shortcut anywhere on X11, or tune how Fi/o pastes files.'
+                  : `Tap ${singleKeyName} to type, hold ${singleKeyName} to speak — zero background mic indicator.`}
               </p>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
+              <div className="rounded-[16px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
                 <div className="text-[11.5px] text-[#8C877E]">Type Search</div>
                 <div className="mt-1 font-mono text-[15px] font-medium text-[#141413]">
                   {formatShortcutDisplay(settings?.hotkey ?? pCopy.defaultSearchHotkey)}
                 </div>
                 {(pCopy.os === 'macos' || pCopy.os === 'windows') && (
-                  <div className="mt-0.5 text-[11px] text-[#8C877E]">
-                    {pCopy.os === 'macos' ? 'Or quick-tap Right ⌥ anytime' : 'Or quick-tap Right Alt anytime'}
+                  <div className="mt-0.5 text-[11.5px] text-[#8C877E]">
+                    Or quick-tap {singleKeyName} anytime
                   </div>
                 )}
               </div>
-              <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
+
+              <div className="rounded-[16px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
                 <div className="text-[11.5px] text-[#8C877E]">Voice Search</div>
                 <div className="mt-1 font-mono text-[15px] font-medium text-[#1D4ED8]">
                   {formatShortcutDisplay(settings?.voiceHotkey ?? pCopy.defaultVoiceHotkey)}
                 </div>
                 {(pCopy.os === 'macos' || pCopy.os === 'windows') && (
-                  <div className="mt-0.5 text-[11px] text-[#8C877E]">
-                    {pCopy.os === 'macos' ? 'Or hold Right ⌥ while speaking' : 'Or hold Right Alt while speaking'}
+                  <div className="mt-0.5 text-[11.5px] text-[#8C877E]">
+                    Or hold {singleKeyName} while speaking
                   </div>
                 )}
               </div>
             </div>
 
-            <div
-              data-testid="onboarding-3rep-rehearsal"
-              className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4 space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-medium text-[#141413]">
-                  30-second live muscle-memory rehearsal
-                </span>
-                <span
-                  data-testid="onboarding-live-wake-badge"
-                  className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
-                    liveWakeDone
-                      ? 'bg-[#EEF5F0] text-[#15803D]'
-                      : 'bg-[#EFF6FF] text-[#1D4ED8]'
-                  }`}
-                >
-                  {liveWakeDone
-                    ? '✓ Real hotkey verified'
-                    : `Try ${pCopy.os === 'macos' ? 'Right ⌥' : pCopy.os === 'windows' ? 'Right Alt' : pCopy.defaultSearchHotkey} live now`}
-                </span>
-                <span className="font-mono text-[11px] text-[#15803D]">
-                  {[rep1Done, rep2Done, rep3Done].filter(Boolean).length}/3 complete
-                </span>
+            <div className="overflow-hidden rounded-[16px] border border-[rgba(20,20,19,0.08)] bg-white divide-y divide-[rgba(20,20,19,0.06)]">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                <div className="flex items-center gap-2.5">
+                  <Keyboard className="h-4 w-4 shrink-0 text-[#57534E]" />
+                  <div>
+                    <div className="text-[13px] font-medium text-[#141413]">Single-Key Trigger</div>
+                    <div className="text-[11.5px] text-[#8C877E]">
+                      {pCopy.os === 'linux'
+                        ? 'Global hotkeys active on X11'
+                        : 'Tap for search, hold to speak'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {triggerChoices.map((choice) => (
+                    <button
+                      key={choice.id}
+                      type="button"
+                      onClick={() => void updateToggle({ singleKeyTrigger: choice.id })}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                        activeSingleKey === choice.id
+                          ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                          : 'border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] text-[#57534E] hover:text-[#141413]'
+                      }`}
+                    >
+                      {choice.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 rounded-[10px] bg-[#FAF8F5] px-3 py-2">
-                <div className="flex min-w-0 items-center gap-2">
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-[#141413]">
+                    <span>Auto-Paste into Active Apps</span>
+                    {settings?.directHandoffEnabled && perms?.accessibilityGranted ? (
+                      <span
+                        data-testid="onboarding-autopaste-ready"
+                        className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]"
+                      >
+                        Ready
+                      </span>
+                    ) : settings?.directHandoffEnabled && pCopy.os === 'macos' ? (
+                      <button
+                        type="button"
+                        data-testid="onboarding-open-ax"
+                        onClick={() => void invokeIpc('open_privacy_settings', { pane: 'accessibility' })}
+                        className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8] hover:underline"
+                      >
+                        Allow Accessibility
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="text-[11.5px] text-[#8C877E]">
+                    Press {pCopy.os === 'macos' ? '⌘↵' : 'Ctrl+↵'} to paste files directly into chats, drafts, or file pickers.
+                  </div>
+                </div>
+                <SliderToggle
+                  testId="onboarding-toggle-direct-handoff"
+                  ariaLabel="Auto-Paste into Active Apps"
+                  accent="green"
+                  disabled={permBusy}
+                  checked={Boolean(settings?.directHandoffEnabled)}
+                  onChange={(enabled) => {
+                    if (!enabled) {
+                      void updateToggle({ directHandoffEnabled: false })
+                    } else {
+                      setPermBusy(true)
+                      void updateToggle({ directHandoffEnabled: true })
+                        .then(() => invokeIpc<PermissionStatus>('request_accessibility_permission'))
+                        .then((updated) => {
+                          if (updated) setPerms(updated)
+                        })
+                        .finally(() => setPermBusy(false))
+                    }
+                  }}
+                />
+              </div>
+
+              <div className="px-4 py-3.5">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-2.5">
+                    <Radio className="mt-0.5 h-4 w-4 shrink-0 text-[#57534E]" />
+                    <div>
+                      <div className="flex items-center gap-2 text-[13px] font-medium text-[#141413]">
+                        <span>Hands-Free &ldquo;Hey Fi/o&rdquo;</span>
+                        <span className="rounded-full bg-[#FAF8F5] px-2 py-0.5 text-[10.5px] font-medium text-[#57534E] border border-[rgba(20,20,19,0.08)]">
+                          Opt-in Beta
+                        </span>
+                      </div>
+                      <div className="text-[11.5px] text-[#8C877E]">
+                        Off by default. Turn on only when you want wake-word listening without pressing a key.
+                      </div>
+                    </div>
+                  </div>
+                  <SliderToggle
+                    testId="onboarding-toggle-hands-free"
+                    ariaLabel="Hands-Free Hey Filo Beta"
+                    checked={Boolean(settings?.handsFreeEnabled)}
+                    onChange={(enabled) => void updateToggle({ handsFreeEnabled: enabled })}
+                  />
+                </div>
+                {settings?.handsFreeEnabled && (
+                  <div
+                    data-testid="onboarding-hands-free-disclosure"
+                    className="mt-2.5 rounded-[10px] border border-[#F59E0B]/30 bg-[#FFFBEB] px-3 py-2 text-[11.5px] text-[#92400E]"
+                  >
+                    Heads up: keeping hands-free wake active keeps your OS microphone stream open, so your status bar will show the orange mic indicator.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Step 4: Live Check */}
+        {step === 4 && (
+          <div data-testid="onboarding-step-4" className="space-y-4">
+            <div>
+              <h1 className="font-editorial text-[36px] leading-[1.08] tracking-[-0.02em] text-[#141413]">
+                Press, speak, <em className="italic text-[#1D4ED8]">drop anywhere.</em>
+              </h1>
+              <p className="mt-1.5 text-[13.5px] text-[#57534E]">
+                Try all three quick checks right here, or jump straight in.
+              </p>
+            </div>
+
+            <div
+              data-testid="onboarding-3rep-rehearsal"
+              className="rounded-[18px] border border-[rgba(20,20,19,0.08)] bg-white p-5 space-y-3 shadow-[0_1px_2px_rgba(20,20,19,0.03)]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-medium text-[#141413]">
+                  30-second live muscle-memory rehearsal
+                </span>
+                <div className="flex items-center gap-2">
+                  <span
+                    data-testid="onboarding-live-wake-badge"
+                    className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-medium ${
+                      liveWakeDone
+                        ? 'bg-[#EEF5F0] text-[#15803D]'
+                        : 'bg-[#EFF6FF] text-[#1D4ED8]'
+                    }`}
+                  >
+                    {liveWakeDone
+                      ? '✓ Real hotkey verified'
+                      : `Try ${singleKeyName} live now`}
+                  </span>
+                  <span className="font-mono text-[11px] text-[#15803D]">
+                    {[rep1Done, rep2Done, rep3Done].filter(Boolean).length}/3 complete
+                  </span>
+                </div>
+              </div>
+
+              {/* Rep 1 */}
+              <div className="flex items-center justify-between gap-3 rounded-[12px] bg-[#FAF8F5] px-3.5 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
                   <span
                     className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
                       rep1Done ? 'bg-[#15803D] text-white' : 'bg-[#E7E3DC] text-[#57534E]'
@@ -568,7 +787,7 @@ export function Onboarding() {
                     <div className="text-[12.5px] font-medium text-[#141413]">
                       Grab your latest Desktop or Downloads file
                     </div>
-                    <div className="truncate text-[11px] text-[#8C877E]">
+                    <div className="truncate text-[11.5px] text-[#8C877E]">
                       {rehearsalFile ? rehearsalFile.filename : 'Ready as soon as first scan finishes'}
                     </div>
                   </div>
@@ -583,15 +802,96 @@ export function Onboarding() {
                       .then(() => setRep1Done(true))
                       .catch(() => setRep1Done(true))
                   }}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#141413] px-3 py-1 text-[11.5px] font-medium text-white disabled:opacity-45"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#141413] px-3.5 py-1.5 text-[11.5px] font-medium text-white disabled:opacity-45"
                 >
                   <Copy className="h-3 w-3" />
                   {rep1Done ? 'Grabbed' : 'Copy Latest'}
                 </button>
               </div>
 
-              <div className="flex items-center justify-between gap-3 rounded-[10px] bg-[#FAF8F5] px-3 py-2">
-                <div className="flex min-w-0 items-center gap-2">
+              {/* Rep 2 */}
+              <div className="rounded-[12px] bg-[#FAF8F5] px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+                        rep2Done ? 'bg-[#15803D] text-white' : 'bg-[#E7E3DC] text-[#57534E]'
+                      }`}
+                    >
+                      {rep2Done ? <Check className="h-3 w-3" /> : '2'}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11.5px] text-[#8C877E]">Offline Mic Check</div>
+                      <div
+                        data-testid="onboarding-voice-transcript"
+                        className="mt-0.5 truncate text-[13.5px] font-medium text-[#141413]"
+                      >
+                        {liveTranscript ||
+                          (voicePhase === 'listening'
+                            ? 'Listening — speak a filename and pause…'
+                            : voicePhase === 'processing'
+                              ? 'Polishing offline speech…'
+                              : 'Tap Test Mic (or hold to talk)')}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="onboarding-test-mic"
+                    onMouseDown={() => {
+                      if (voicePhase === 'processing') return
+                      if (voicePhase === 'listening') {
+                        micDownAtRef.current = null
+                        void toggleVoiceTest(false)
+                        return
+                      }
+                      micDownAtRef.current = performance.now()
+                      void toggleVoiceTest(true)
+                    }}
+                    onMouseUp={() => {
+                      if (micDownAtRef.current === null) return
+                      const heldMs = performance.now() - micDownAtRef.current
+                      micDownAtRef.current = null
+                      if (heldMs >= 350 && voicePhase === 'listening') {
+                        void toggleVoiceTest(false)
+                      }
+                    }}
+                    className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[12px] font-medium transition ${
+                      voicePhase === 'listening'
+                        ? 'border-[#1D4ED8]/40 bg-[#1D4ED8]/10 text-[#1D4ED8]'
+                        : voicePhase === 'processing'
+                          ? 'border-[#1D4ED8]/25 bg-[#F2EFE9] text-[#57534E]'
+                          : 'border-[rgba(20,20,19,0.12)] bg-white text-[#141413]'
+                    }`}
+                  >
+                    <Mic className="h-3.5 w-3.5" />
+                    {voicePhase === 'listening'
+                      ? 'Stop'
+                      : voicePhase === 'processing'
+                        ? 'Polishing…'
+                        : 'Test Mic'}
+                  </button>
+                </div>
+
+                {voiceError && (
+                  <div className="mt-2 flex items-center justify-between rounded-[8px] bg-[#EFF6FF] px-3 py-1.5 text-[12px] text-[#1D4ED8]">
+                    <span>{voiceError}</span>
+                    <button
+                      type="button"
+                      data-testid="onboarding-voice-retry"
+                      onClick={() => void toggleVoiceTest(true)}
+                      className="inline-flex items-center gap-1 font-medium text-[#141413]"
+                    >
+                      <RotateCcw className="h-3 w-3" /> Retry
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Rep 3 */}
+              <div className="flex items-center justify-between gap-3 rounded-[12px] bg-[#FAF8F5] px-3.5 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
                   <span
                     className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
                       rep3Done ? 'bg-[#15803D] text-white' : 'bg-[#E7E3DC] text-[#57534E]'
@@ -610,7 +910,7 @@ export function Onboarding() {
                     type="text"
                     value={repAliasDraft}
                     onChange={(e) => setRepAliasDraft(e.target.value)}
-                    className="w-28 rounded-full border border-[rgba(20,20,19,0.12)] bg-white px-2.5 py-0.5 text-[11.5px] text-[#141413] focus:outline-none"
+                    className="w-28 rounded-full border border-[rgba(20,20,19,0.12)] bg-white px-2.5 py-1 text-[11.5px] text-[#141413] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -625,7 +925,7 @@ export function Onboarding() {
                         .then(() => setRep3Done(true))
                         .catch(() => {})
                     }}
-                    className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#141413] disabled:opacity-45"
+                    className="inline-flex items-center gap-1 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3 py-1 text-[11.5px] font-medium text-[#141413] disabled:opacity-45"
                   >
                     <Tag className="h-3 w-3 text-[#1D4ED8]" />
                     {rep3Done ? 'Pinned' : 'Pin'}
@@ -634,142 +934,17 @@ export function Onboarding() {
               </div>
             </div>
 
-            <div className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-[11.5px] text-[#8C877E]">
-                    <span>2 · Offline Mic Check</span>
-                    {rep2Done && (
-                      <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10px] font-medium text-[#15803D]">
-                        Rep 2 complete
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    data-testid="onboarding-voice-transcript"
-                    className="mt-0.5 truncate text-[14.5px] text-[#141413]"
-                  >
-                    {liveTranscript ||
-                      (voicePhase === 'listening'
-                        ? 'Listening — speak a filename and pause…'
-                        : voicePhase === 'processing'
-                          ? 'Polishing offline speech…'
-                          : 'Tap Test Mic (or hold to talk)')}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  data-testid="onboarding-test-mic"
-                  onMouseDown={() => {
-                    if (voicePhase === 'processing') return
-                    if (voicePhase === 'listening') {
-                      micDownAtRef.current = null
-                      void toggleVoiceTest(false)
-                      return
-                    }
-                    micDownAtRef.current = performance.now()
-                    void toggleVoiceTest(true)
-                  }}
-                  onMouseUp={() => {
-                    if (micDownAtRef.current === null) return
-                    const heldMs = performance.now() - micDownAtRef.current
-                    micDownAtRef.current = null
-                    // Held >= 350ms behaves as push-to-talk; quick clicks leave auto-stop active.
-                    if (heldMs >= 350 && voicePhase === 'listening') {
-                      void toggleVoiceTest(false)
-                    }
-                  }}
-                  className={`flex h-9 shrink-0 items-center gap-2 rounded-full border px-3.5 text-[12.5px] font-medium transition ${
-                    voicePhase === 'listening'
-                      ? 'border-[#1D4ED8]/40 bg-[#1D4ED8]/10 text-[#1D4ED8]'
-                      : voicePhase === 'processing'
-                        ? 'border-[#1D4ED8]/25 bg-[#F2EFE9] text-[#57534E]'
-                        : 'border-[rgba(20,20,19,0.12)] bg-[#FAF8F5] text-[#141413]'
-                  }`}
-                >
-                  <Mic className="h-3.5 w-3.5" />
-                  {voicePhase === 'listening'
-                    ? 'Stop'
-                    : voicePhase === 'processing'
-                      ? 'Polishing…'
-                      : 'Test Mic'}
-                </button>
-              </div>
-              {voiceError && (
-                <div className="mt-2.5 flex items-center justify-between rounded-[8px] bg-[#EFF6FF] px-3 py-1.5 text-[12px] text-[#1D4ED8]">
-                  <span>{voiceError}</span>
-                  <button
-                    type="button"
-                    data-testid="onboarding-voice-retry"
-                    onClick={() => void toggleVoiceTest(true)}
-                    className="inline-flex items-center gap-1 font-medium text-[#141413]"
-                  >
-                    <RotateCcw className="h-3 w-3" /> Retry
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between gap-4 rounded-[12px] border border-[rgba(20,20,19,0.08)] bg-white px-4 py-2.5 text-[12.5px]">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 font-medium text-[#141413]">
-                  <span>Auto-Paste into Active Apps</span>
-                  {settings?.directHandoffEnabled && perms?.accessibilityGranted ? (
-                    <span
-                      data-testid="onboarding-autopaste-ready"
-                      className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] font-medium text-[#15803D]"
-                    >
-                      Ready
-                    </span>
-                  ) : settings?.directHandoffEnabled ? (
-                    <button
-                      type="button"
-                      data-testid="onboarding-open-ax"
-                      onClick={() => void invokeIpc('open_privacy_settings', { pane: 'accessibility' })}
-                      className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-medium text-[#1D4ED8] hover:underline"
-                    >
-                      Allow Accessibility
-                    </button>
-                  ) : null}
-                </div>
-                <div className="text-[11.5px] text-[#8C877E]">
-                  Let {pCopy.os === 'macos' ? '⌘↵' : 'Ctrl+↵'} paste files or fill upload popups without dragging.
-                </div>
-              </div>
-              <SliderToggle
-                testId="onboarding-toggle-direct-handoff"
-                ariaLabel="Auto-Paste into Active Apps"
-                accent="green"
-                disabled={permBusy}
-                checked={Boolean(settings?.directHandoffEnabled)}
-                onChange={(enabled) => {
-                  if (!enabled) {
-                    void updateToggle({ directHandoffEnabled: false })
-                  } else {
-                    setPermBusy(true)
-                    void updateToggle({ directHandoffEnabled: true })
-                      .then(() => invokeIpc<PermissionStatus>('request_accessibility_permission'))
-                      .then((updated) => {
-                        if (updated) setPerms(updated)
-                      })
-                      .finally(() => setPermBusy(false))
-                  }
-                }}
-              />
-            </div>
-
             <div className="flex items-center justify-between rounded-[12px] bg-[#F2EFE9]/75 px-4 py-2.5 text-[12.5px] text-[#57534E]">
               <span className="flex items-center gap-2">
                 <SlidersHorizontal className="h-3.5 w-3.5 text-[#57534E]" />
-                Customize hotkeys, Claude/Cursor MCP &amp; profile anytime.
+                Customize folders, voice aliases &amp; MCP anytime.
               </span>
               <button
                 type="button"
                 onClick={() => void invokeIpc('open_preferences_window')}
                 className="shrink-0 whitespace-nowrap font-medium text-[#141413] hover:underline"
               >
-                Command Center
+                Open Fi/o Settings
               </button>
             </div>
           </div>
@@ -777,33 +952,32 @@ export function Onboarding() {
       </div>
 
       {/* Footer Navigation */}
-      <div className="flex items-center justify-between border-t border-[rgba(20,20,19,0.08)] pt-4">
-        {step === 2 ? (
-          <div className="flex items-center gap-3">
+      <div className="mx-auto flex w-full max-w-[740px] items-center justify-between border-t border-[rgba(20,20,19,0.08)] pt-4">
+        <div className="flex items-center gap-4">
+          {step > 1 && (
             <button
               type="button"
-              onClick={() => setStep(1)}
-              className="text-[13px] text-[#57534E] hover:text-[#141413]"
+              data-testid="onboarding-back"
+              onClick={() => setStep((s) => (s > 1 ? ((s - 1) as WizardStep) : s))}
+              className="inline-flex items-center gap-1 text-[13px] font-medium text-[#57534E] hover:text-[#141413]"
             >
-              Back
+              <ArrowLeft className="h-3.5 w-3.5" /> Back
             </button>
-            <button
-              type="button"
-              onClick={() => void invokeIpc('complete_onboarding')}
-              className="text-[12px] text-[#8C877E] hover:text-[#57534E]"
-            >
-              Skip for now
-            </button>
-          </div>
-        ) : (
-          <span className="text-[12px] text-[#8C877E]">Step 1 of 2</span>
-        )}
+          )}
+          <button
+            type="button"
+            onClick={() => void invokeIpc('complete_onboarding')}
+            className="text-[12px] text-[#8C877E] hover:text-[#57534E]"
+          >
+            Skip setup for now
+          </button>
+        </div>
 
-        {step === 1 ? (
+        {step < 4 ? (
           <button
             type="button"
             data-testid="onboarding-next"
-            onClick={() => setStep(2)}
+            onClick={() => setStep((s) => (s < 4 ? ((s + 1) as WizardStep) : s))}
             className="inline-flex items-center gap-1.5 rounded-full bg-[#141413] px-5 py-2 text-[13.5px] font-medium text-[#FAF8F5] transition hover:bg-[#141413]/90"
           >
             Continue <ArrowRight className="h-3.5 w-3.5" />

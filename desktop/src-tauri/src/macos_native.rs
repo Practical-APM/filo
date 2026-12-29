@@ -124,7 +124,30 @@ pub fn configure_overlay_window(
     macos_panel::init_overlay_panel(app, window, is_dragging);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn configure_overlay_window(
+    _app: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
+    _is_dragging: Arc<AtomicBool>,
+) {
+    use tauri::window::RawWindowHandle;
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+    };
+
+    if let Ok(wh) = window.window_handle() {
+        if let RawWindowHandle::Win32(h) = wh.as_raw() {
+            let hwnd = h.hwnd.get() as HWND;
+            unsafe {
+                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | (WS_EX_TOOLWINDOW as isize));
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn configure_overlay_window(
     _app: &tauri::AppHandle,
     _window: &tauri::WebviewWindow,
@@ -286,54 +309,91 @@ pub fn check_permissions(probe_folders: bool) -> PermissionStatus {
         RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
     };
 
-    let mut mic_status = "granted";
-    let subkey: Vec<u16> =
-        "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone"
+    fn query_consent_denied(subkey_str: &str) -> bool {
+        let subkey: Vec<u16> = subkey_str
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
-    let value_name: Vec<u16> = "Value".encode_utf16().chain(std::iter::once(0)).collect();
-    let mut hkey: HKEY = std::ptr::null_mut();
-    unsafe {
-        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) == 0 {
-            let mut buf = [0u16; 64];
-            let mut len = (buf.len() * 2) as u32;
-            if RegQueryValueExW(
-                hkey,
-                value_name.as_ptr(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                buf.as_mut_ptr() as *mut u8,
-                &mut len,
-            ) == 0
-            {
-                let words = (len as usize / 2).saturating_sub(1);
-                let val = String::from_utf16_lossy(&buf[..words]).to_ascii_lowercase();
-                if val.contains("deny") {
-                    mic_status = "denied";
+        let value_name: Vec<u16> = "Value".encode_utf16().chain(std::iter::once(0)).collect();
+        let mut hkey: HKEY = std::ptr::null_mut();
+        unsafe {
+            if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) == 0 {
+                let mut buf = [0u16; 64];
+                let mut len = (buf.len() * 2) as u32;
+                let ok = RegQueryValueExW(
+                    hkey,
+                    value_name.as_ptr(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    buf.as_mut_ptr() as *mut u8,
+                    &mut len,
+                ) == 0;
+                RegCloseKey(hkey);
+                if ok {
+                    let words = (len as usize / 2).saturating_sub(1);
+                    let val = String::from_utf16_lossy(&buf[..words]).to_ascii_lowercase();
+                    return val.contains("deny");
                 }
             }
-            RegCloseKey(hkey);
+        }
+        false
+    }
+
+    let mut mic_denied = query_consent_denied(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone",
+    );
+    if !mic_denied {
+        if let Ok(exe) = std::env::current_exe() {
+            let clean = exe.to_string_lossy().replace('\\', "#");
+            let non_packaged = format!(
+                "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\\NonPackaged\\{clean}"
+            );
+            mic_denied = query_consent_denied(&non_packaged);
         }
     }
+    let folders_ok = if probe_folders {
+        [
+            dirs::desktop_dir(),
+            dirs::document_dir(),
+            dirs::download_dir(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|dir| dir.exists() && std::fs::read_dir(&dir).is_ok())
+    } else {
+        false
+    };
 
     PermissionStatus {
         full_disk_access: true,
-        folders_granted: probe_folders,
-        microphone_status: mic_status.to_string(),
-        speech_status: "granted".to_string(),
+        folders_granted: folders_ok,
+        microphone_status: if mic_denied { "denied" } else { "granted" }.to_string(),
+        speech_status: "local".to_string(),
         accessibility_granted: true,
     }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn check_permissions(probe_folders: bool) -> PermissionStatus {
+    let folders_ok = if probe_folders {
+        [
+            dirs::desktop_dir(),
+            dirs::document_dir(),
+            dirs::download_dir(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|dir| dir.exists() && std::fs::read_dir(&dir).is_ok())
+    } else {
+        false
+    };
+    let mic_ok = !filo_core::voice::list_audio_input_devices().is_empty();
     PermissionStatus {
         full_disk_access: true,
-        folders_granted: probe_folders,
-        microphone_status: "granted".to_string(),
-        speech_status: "granted".to_string(),
-        accessibility_granted: true,
+        folders_granted: folders_ok,
+        microphone_status: if mic_ok { "granted" } else { "not_determined" }.to_string(),
+        speech_status: "local".to_string(),
+        accessibility_granted: crate::handoff::has_accessibility_permission(),
     }
 }
 
@@ -893,7 +953,15 @@ pub fn copy_files_to_pasteboard(paths: &[std::path::PathBuf]) -> Result<(), Stri
     const CF_HDROP_FORMAT: u32 = 15;
 
     unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+        if !opened {
             return Err("OpenClipboard failed".to_string());
         }
         let hmem = GlobalAlloc(GHND, total_bytes);
@@ -1004,7 +1072,15 @@ pub fn copy_text_to_pasteboard(text: &str) -> Result<(), String> {
     const CF_UNICODETEXT_FORMAT: u32 = 13;
 
     unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+        if !opened {
             return Err("OpenClipboard failed".to_string());
         }
         let hmem = GlobalAlloc(GHND, total_bytes);
@@ -1195,7 +1271,15 @@ pub fn read_clipboard_image_if_changed(last_change: &mut isize) -> Option<Vec<u8
         if png_fmt == 0 || IsClipboardFormatAvailable(png_fmt) == 0 {
             return None;
         }
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+        if !opened {
             return None;
         }
         let handle = GetClipboardData(png_fmt);
@@ -1486,6 +1570,7 @@ mod win_single_key {
     static HOOK_TX: OnceLock<SyncSender<WinHookEvent>> = OnceLock::new();
     static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
     static HOOK_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static LAST_LCTRL_DOWN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     unsafe extern "system" fn ll_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code >= 0 {
@@ -1506,14 +1591,30 @@ mod win_single_key {
                         let msg = wparam as u32;
                         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+                        if kb.vkCode == VK_LCONTROL as u32 && is_down {
+                            LAST_LCTRL_DOWN_MS
+                                .store(super::super::now_epoch_ms(), Ordering::Relaxed);
+                        }
                         if kb.vkCode != target_vk {
-                            if is_down {
+                            let is_altgr_lctrl =
+                                kb.vkCode == VK_LCONTROL as u32 && target_vk == VK_RMENU as u32;
+                            if is_down && !is_altgr_lctrl {
                                 let _ = tx.try_send(WinHookEvent::ChordDirty);
                             }
                         } else if is_down {
-                            let other_mods = (GetAsyncKeyState(VK_CONTROL as i32) as u16 & 0x8000
-                                != 0
-                                && target_vk != VK_RCONTROL as u32)
+                            let rctrl_down =
+                                GetAsyncKeyState(VK_RCONTROL as i32) as u16 & 0x8000 != 0;
+                            let lctrl_down =
+                                GetAsyncKeyState(VK_LCONTROL as i32) as u16 & 0x8000 != 0;
+                            let lctrl_is_altgr_prefix = target_vk == VK_RMENU as u32
+                                && lctrl_down
+                                && !rctrl_down
+                                && super::super::now_epoch_ms()
+                                    .saturating_sub(LAST_LCTRL_DOWN_MS.load(Ordering::Relaxed))
+                                    <= 15;
+                            let ctrl_other = (rctrl_down && target_vk != VK_RCONTROL as u32)
+                                || (lctrl_down && !lctrl_is_altgr_prefix);
+                            let other_mods = ctrl_other
                                 || (GetAsyncKeyState(VK_SHIFT as i32) as u16 & 0x8000 != 0)
                                 || (GetAsyncKeyState(VK_MENU as i32) as u16 & 0x8000 != 0
                                     && target_vk != VK_RMENU as u32
@@ -1712,7 +1813,30 @@ pub fn configure_pill_window(win: &tauri::WebviewWindow) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub fn configure_pill_window(win: &tauri::WebviewWindow) {
+    use tauri::window::RawWindowHandle;
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+
+    if let Ok(wh) = win.window_handle() {
+        if let RawWindowHandle::Win32(h) = wh.as_raw() {
+            let hwnd = h.hwnd.get() as HWND;
+            unsafe {
+                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let _ = SetWindowLongPtrW(
+                    hwnd,
+                    GWL_EXSTYLE,
+                    style | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn configure_pill_window(_win: &tauri::WebviewWindow) {}
 
 fn position_pill_top_right(win: &tauri::WebviewWindow) {

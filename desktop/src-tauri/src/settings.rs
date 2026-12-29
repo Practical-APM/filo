@@ -6,18 +6,7 @@ use serde::{Deserialize, Serialize};
 use tauri_plugin_global_shortcut::Shortcut;
 
 /// Bump whenever major onboarding changes require existing users to see setup enhancements.
-pub const CURRENT_ONBOARDING_VERSION: u32 = 3;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct UserIdentity {
-    pub provider: String,
-    pub name: String,
-    pub email: Option<String>,
-    pub handle: Option<String>,
-    pub avatar_url: Option<String>,
-    pub signed_in_at: i64,
-}
+pub const CURRENT_ONBOARDING_VERSION: u32 = 4;
 
 pub fn default_search_hotkey() -> String {
     #[cfg(target_os = "macos")]
@@ -119,8 +108,6 @@ pub struct AppSettings {
     pub telemetry_install_id: String,
     #[serde(default)]
     pub telemetry_id_rotated_at: i64,
-    #[serde(default)]
-    pub account: Option<UserIdentity>,
     #[serde(default = "default_true")]
     pub sensitive_guardrail_enabled: bool,
     #[serde(default)]
@@ -183,7 +170,6 @@ impl Default for AppSettings {
             telemetry_opt_in: false,
             telemetry_install_id: String::new(),
             telemetry_id_rotated_at: 0,
-            account: None,
             sensitive_guardrail_enabled: true,
             custom_blocked_terms: Vec::new(),
             confirm_before_insert: false,
@@ -203,19 +189,7 @@ impl Default for AppSettings {
 }
 
 fn generate_local_bridge_token() -> String {
-    use sha2::{Digest, Sha256};
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let pid = std::process::id();
-    let mut hasher = Sha256::new();
-    hasher.update(format!("filo-bridge-{pid}-{nanos}").as_bytes());
-    let digest = hasher.finalize();
-    digest[..16]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>()
+    filo_core::mcp::generate_ephemeral_token()
 }
 
 impl AppSettings {
@@ -265,7 +239,7 @@ impl AppSettings {
                         migrated = true;
                     }
                     #[cfg(target_os = "windows")]
-                    if parsed.single_key_trigger == "disabled" && parsed.onboarding_version < 4 {
+                    if parsed.single_key_trigger == "disabled" && parsed.onboarding_version == 0 {
                         parsed.single_key_trigger = default_single_key_trigger();
                         migrated = true;
                     }

@@ -433,16 +433,22 @@ fn parse_image(path: &Path, size_bytes: u64) -> Result<ParsedDocument> {
         });
     }
 
-    let extracted = crate::ocr::recognize_image_file(path)?;
-    let trimmed = extracted.trim();
-    if trimmed.is_empty() {
-        return Ok(ParsedDocument::default());
+    match crate::ocr::recognize_image_file(path) {
+        Ok(extracted) => {
+            let trimmed = extracted.trim();
+            if trimmed.is_empty() {
+                return Ok(ParsedDocument::default());
+            }
+            Ok(ParsedDocument {
+                chunks: chunk_text(trimmed, 720, 96),
+                ..Default::default()
+            })
+        }
+        Err(err) => Ok(ParsedDocument {
+            warnings: vec![format!("ocr_error: {err}")],
+            ..Default::default()
+        }),
     }
-
-    Ok(ParsedDocument {
-        chunks: chunk_text(trimmed, 720, 96),
-        ..Default::default()
-    })
 }
 
 pub(crate) fn acquire_pdfium(pdfium_dir: Option<&Path>) -> Option<Pdfium> {
@@ -526,8 +532,13 @@ fn parse_pdf(path: &Path, pdfium_dir: Option<&Path>, ocr_enabled: bool) -> Resul
                 let rgba = bitmap.as_rgba_bytes();
                 drop(bitmap);
 
-                let ocr_text =
-                    crate::ocr::recognize_rgba_bytes(width, height, &rgba).unwrap_or_default();
+                let ocr_text = match crate::ocr::recognize_rgba_bytes(width, height, &rgba) {
+                    Ok(txt) => txt,
+                    Err(err) => {
+                        doc.warnings.push(format!("ocr_error: {err}"));
+                        String::new()
+                    }
+                };
                 let ocr_trimmed = ocr_text.trim();
                 ocr_pages += 1;
 
@@ -594,21 +605,27 @@ pub fn extract_clean_document_lines(
                 .set_maximum_height(PDF_OCR_MAX_HEIGHT)
                 .set_format(PdfBitmapFormat::BGRA);
 
+            let mut ocr_pages = 0usize;
             for page in document.pages().iter() {
                 let raw_text = page.text().map(|tp| tp.all()).unwrap_or_default();
                 let trimmed = raw_text.trim();
                 let alnum_count = trimmed.chars().filter(|c| c.is_alphanumeric()).count();
                 let page_text = if alnum_count >= MIN_NATIVE_PDF_ALNUM {
                     trimmed.to_string()
-                } else if let Ok(bitmap) = page.render_with_config(&render_cfg) {
-                    let width = bitmap.width().max(0) as u32;
-                    let height = bitmap.height().max(0) as u32;
-                    let rgba = bitmap.as_rgba_bytes();
-                    drop(bitmap);
-                    crate::ocr::recognize_rgba_bytes(width, height, &rgba)
-                        .ok()
-                        .filter(|t| !t.trim().is_empty())
-                        .unwrap_or_else(|| trimmed.to_string())
+                } else if ocr_pages < MAX_OCR_PDF_PAGES {
+                    if let Ok(bitmap) = page.render_with_config(&render_cfg) {
+                        let width = bitmap.width().max(0) as u32;
+                        let height = bitmap.height().max(0) as u32;
+                        let rgba = bitmap.as_rgba_bytes();
+                        drop(bitmap);
+                        ocr_pages += 1;
+                        crate::ocr::recognize_rgba_bytes(width, height, &rgba)
+                            .ok()
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or_else(|| trimmed.to_string())
+                    } else {
+                        trimmed.to_string()
+                    }
                 } else {
                     trimmed.to_string()
                 };
@@ -653,8 +670,21 @@ pub fn extract_clean_document_lines(
                 }
             }
         }
-        "txt" | "md" | "markdown" | "log" | "json" | "yaml" | "yml" | "toml" | "html" | "htm"
-        | "rs" | "py" | "ts" | "tsx" | "js" | "jsx" => {
+        "html" | "htm" | "xml" => {
+            let file = File::open(path)?;
+            let mut bytes = Vec::new();
+            file.take(MAX_PLAINTEXT_PARSE_BYTES)
+                .read_to_end(&mut bytes)?;
+            let cleaned = strip_html_or_xml_tags(&String::from_utf8_lossy(&bytes));
+            for raw_line in cleaned.lines() {
+                let clean = raw_line.trim();
+                if !clean.is_empty() {
+                    lines.push(clean.to_string());
+                }
+            }
+        }
+        "txt" | "md" | "markdown" | "log" | "json" | "yaml" | "yml" | "toml" | "rs" | "py"
+        | "ts" | "tsx" | "js" | "jsx" => {
             let file = File::open(path)?;
             let mut bytes = Vec::new();
             file.take(MAX_PLAINTEXT_PARSE_BYTES)
@@ -704,7 +734,11 @@ fn extract_word_xml_text(xml_bytes: &[u8]) -> String {
                 let local = name.as_ref();
                 if local == "t" {
                     in_text_node = true;
-                } else if local == "p" && !out.is_empty() && !out.ends_with('\n') {
+                } else if local == "p"
+                    && !out.is_empty()
+                    && !out.ends_with('\n')
+                    && !out.ends_with(" | ")
+                {
                     out.push('\n');
                 }
             }
@@ -726,14 +760,32 @@ fn extract_word_xml_text(xml_bytes: &[u8]) -> String {
                 }
             }
             Ok(Event::End(e)) => {
-                if e.local_name().as_ref() == "t" {
+                let name = e.local_name();
+                let local = name.as_ref();
+                if local == "t" {
                     in_text_node = false;
+                } else if local == "tc"
+                    && !out.is_empty()
+                    && !out.ends_with('\n')
+                    && !out.ends_with(" | ")
+                {
+                    out.push_str(" | ");
+                } else if local == "tr" {
+                    while out.ends_with(" | ") {
+                        out.truncate(out.len() - 3);
+                    }
+                    if !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
                 }
             }
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
         buf.clear();
+    }
+    while out.ends_with(" | ") {
+        out.truncate(out.len() - 3);
     }
     out
 }
@@ -753,6 +805,7 @@ fn parse_docx(path: &Path) -> Result<ParsedDocument> {
         if let Ok(entry) = archive.by_index(i) {
             let name = entry.name().to_string();
             if name == "word/document.xml"
+                || name == "word/footnotes.xml"
                 || (name.starts_with("word/header") && name.ends_with(".xml"))
                 || (name.starts_with("word/footer") && name.ends_with(".xml"))
             {
@@ -861,7 +914,10 @@ fn parse_pptx_or_odp(path: &Path) -> Result<ParsedDocument> {
     let file = File::open(path)?;
     let Ok(mut archive) = ZipArchive::new(file) else {
         return Ok(ParsedDocument {
-            warnings: vec![format!("invalid presentation zip container: {}", path.display())],
+            warnings: vec![format!(
+                "invalid presentation zip container: {}",
+                path.display()
+            )],
             ..Default::default()
         });
     };
@@ -1076,10 +1132,25 @@ fn strip_html_or_xml_tags(raw: &str) -> String {
             }
             if let Some(close_rel) = raw[idx..].find('>') {
                 let tag = lower[idx + 1..idx + close_rel].trim();
-                let tag_name = tag.trim_start_matches('/').split_whitespace().next().unwrap_or("");
+                let tag_name = tag
+                    .trim_start_matches('/')
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("");
                 if matches!(
                     tag_name,
-                    "p" | "div" | "br" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "section" | "article"
+                    "p" | "div"
+                        | "br"
+                        | "li"
+                        | "tr"
+                        | "h1"
+                        | "h2"
+                        | "h3"
+                        | "h4"
+                        | "h5"
+                        | "h6"
+                        | "section"
+                        | "article"
                 ) && !cleaned.ends_with('\n')
                 {
                     cleaned.push('\n');
@@ -1212,8 +1283,8 @@ fn parse_eml(path: &Path) -> Result<ParsedDocument> {
     })
 }
 
-/// Bound plain-text extraction at 2 MB so large logs/JSON dumps never stall indexing.
-const MAX_PLAINTEXT_PARSE_BYTES: u64 = 2 * 1024 * 1024;
+/// Bound plain-text extraction at 1 MB so large logs/JSON dumps never stall indexing or bloat `filo.db`.
+const MAX_PLAINTEXT_PARSE_BYTES: u64 = 1024 * 1024;
 
 fn parse_plain_text(path: &Path) -> Result<ParsedDocument> {
     let file = File::open(path)?;
@@ -1265,15 +1336,31 @@ mod tests {
             zip.write_all(
                 br#"<?xml version="1.0" encoding="UTF-8"?>
                 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-                  <w:body><w:p><w:r><w:t>Master Vendor Agreement 2026</w:t></w:r></w:p></w:body>
+                  <w:body>
+                    <w:p><w:r><w:t>Master Vendor Agreement 2026</w:t></w:r></w:p>
+                    <w:tbl><w:tr>
+                      <w:tc><w:p><w:r><w:t>Invoice</w:t></w:r></w:p></w:tc>
+                      <w:tc><w:p><w:r><w:t>8849</w:t></w:r></w:p></w:tc>
+                    </w:tr></w:tbl>
+                  </w:body>
                 </w:document>"#,
+            )
+            .unwrap();
+            zip.start_file("word/footnotes.xml", options).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+                <w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:footnote w:id="1"><w:p><w:r><w:t>Footnote 77: signed offline</w:t></w:r></w:p></w:footnote>
+                </w:footnotes>"#,
             )
             .unwrap();
             zip.finish().unwrap();
         }
         let parsed = parse_file(tmp.path(), 1024, None).expect("parse docx");
-        assert_eq!(parsed.chunks.len(), 1);
-        assert!(parsed.chunks[0].contains("Master Vendor Agreement 2026"));
+        let joined = parsed.chunks.join("\n");
+        assert!(joined.contains("Master Vendor Agreement 2026"));
+        assert!(joined.contains("Invoice | 8849"));
+        assert!(joined.contains("Footnote 77: signed offline"));
     }
 
     #[test]
@@ -1428,15 +1515,23 @@ startxref
             zip.write_all(br#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:t>Appendix Slide Ten</a:t></a:p></p:sld>"#).unwrap();
             zip.start_file("ppt/slides/slide2.xml", options).unwrap();
             zip.write_all(br#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:t>Q4 Revenue Forecast</a:t></a:p></p:sld>"#).unwrap();
-            zip.start_file("ppt/notesSlides/notesSlide2.xml", options).unwrap();
+            zip.start_file("ppt/notesSlides/notesSlide2.xml", options)
+                .unwrap();
             zip.write_all(br#"<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:t>Mention enterprise pipeline</a:t></a:p></p:notes>"#).unwrap();
             zip.finish().unwrap();
         }
         let pptx_parsed = parse_file(pptx_tmp.path(), 4096, None).expect("parse pptx");
         let joined_pptx = pptx_parsed.chunks.join("\n");
-        let pos_slide2 = joined_pptx.find("Q4 Revenue Forecast").expect("slide 2 text");
-        let pos_slide10 = joined_pptx.find("Appendix Slide Ten").expect("slide 10 text");
-        assert!(pos_slide2 < pos_slide10, "slide 2 should sort before slide 10");
+        let pos_slide2 = joined_pptx
+            .find("Q4 Revenue Forecast")
+            .expect("slide 2 text");
+        let pos_slide10 = joined_pptx
+            .find("Appendix Slide Ten")
+            .expect("slide 10 text");
+        assert!(
+            pos_slide2 < pos_slide10,
+            "slide 2 should sort before slide 10"
+        );
         assert!(joined_pptx.contains("Mention enterprise pipeline"));
 
         // 2. ODT & ODP OpenDocument content.xml
@@ -1499,6 +1594,13 @@ startxref
         assert!(joined_html.contains("Invoice Summary & Tax"));
         assert!(joined_html.contains("Paid in full."));
         assert!(!joined_html.contains("var secret"));
+
+        let clean_html_lines =
+            extract_clean_document_lines(html_tmp.path(), 1024, None).expect("clean html lines");
+        let clean_html_joined = clean_html_lines.join("\n");
+        assert!(clean_html_joined.contains("Invoice Summary & Tax"));
+        assert!(!clean_html_joined.contains("<html>"));
+        assert!(!clean_html_joined.contains("var secret"));
 
         let mut tsv_tmp = NamedTempFile::with_suffix(".tsv").expect("create tsv");
         writeln!(tsv_tmp, "SKU\tAmount").unwrap();
@@ -1563,7 +1665,9 @@ startxref
             .as_bytes(),
         );
         let off6 = pdf.len();
-        pdf.extend_from_slice(b"6 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n");
+        pdf.extend_from_slice(
+            b"6 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+        );
         let xref_offset = pdf.len();
         pdf.extend_from_slice(
             format!(

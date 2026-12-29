@@ -21,6 +21,41 @@ interface ReleaseEntry {
 
 const RELEASES: ReleaseEntry[] = [
   {
+    id: 'v0.5.0',
+    version: 'v0.5.0',
+    kind: 'Major Update',
+    date: 'Studio Polish & Offline Voice Upgrade',
+    headline: 'Hold one key to talk even in a whisper, cut out subjects locally, and breeze through setup.',
+    pmStory:
+      'We rewrote the parts users notice most: softer voices are clearly understood offline, microphone listening stays off until you hold your key, file transforms no longer cut corners, and Setup + Settings feel calm from second one.',
+    highlights: [
+      {
+        badge: 'New',
+        title: 'Hold-to-talk default with zero constant mic indicator',
+        detail:
+          'Hold Right Option (or Right Alt on Windows) when you want voice, or turn on optional “Hey Fi/o” in Settings.',
+      },
+      {
+        badge: 'Faster',
+        title: 'Stronger offline voice on whispers, accents & room noise',
+        detail:
+          'Upgraded offline speech leveling and cleanup catches quiet queries cleanly without sending audio online.',
+      },
+      {
+        badge: 'New',
+        title: 'Real local AI subject cutouts & sharp smaller PDFs',
+        detail:
+          'Remove backgrounds accurately offline and shrink PDFs without turning selectable text into blurry images.',
+      },
+      {
+        badge: 'Fixed',
+        title: 'Calm 4-step Setup, 3-tab Settings & macOS/Windows parity',
+        detail:
+          'Removed cluttered menus and half-finished toggles so everything on Mac and Windows 10/11 works as promised (Linux stays clearly labeled Beta X11).',
+      },
+    ],
+  },
+  {
     id: 'v0.4.4',
     version: 'v0.4.4',
     kind: 'Major Update',

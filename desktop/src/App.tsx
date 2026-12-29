@@ -27,7 +27,6 @@ import type {
   IndexStatus,
   OverlayWokePayload,
   ParsedCommandIntent,
-  QuotaStatus,
   SearchResult,
   TransformActionSpec,
   TransformOutput,
@@ -315,7 +314,6 @@ export function App() {
   const [ideAtPathEnabled, setIdeAtPathEnabled] = useState(true)
   const [justLanded, setJustLanded] = useState<SearchResult[]>([])
   const [pinnedSnippets, setPinnedSnippets] = useState<FileAliasRecord[]>([])
-  const [quotaStatus, setQuotaStatus] = useState<QuotaStatus | null>(null)
   const [inspectedFileId, setInspectedFileId] = useState<string | null>(null)
   const [previewInfo, setPreviewInfo] = useState<FilePreviewInfo | null>(null)
   const [transformingId, setTransformingId] = useState<string | null>(null)
@@ -436,11 +434,6 @@ export function App() {
         if (Array.isArray(rows)) setPinnedSnippets(rows)
       })
       .catch(() => {})
-    void invokeIpc<QuotaStatus>('get_quota_status')
-      .then((q) => {
-        if (q) setQuotaStatus(q)
-      })
-      .catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -506,7 +499,7 @@ export function App() {
     Boolean(indexStatus?.isIndexing) ||
     folderAccessBlocked
 
-  const runSearch = useCallback(async (q: string) => {
+  const runSearch = useCallback(async (q: string): Promise<SearchResult[]> => {
     latestQueryRef.current = q
     setIsSearching(true)
     try {
@@ -519,7 +512,7 @@ export function App() {
         }),
         invokeIpc<ParsedCommandIntent>('parse_search_command', { query: q }).catch(() => null),
       ])
-      if (latestQueryRef.current !== q) return
+      if (latestQueryRef.current !== q) return []
       setAllMatchedHits(hits)
       setShowMoreHits(false)
       setResults(hits.slice(0, 3))
@@ -542,11 +535,13 @@ export function App() {
       } else {
         setGuardrailHiddenCount(0)
       }
+      return hits
     } catch {
       setAllMatchedHits([])
       setResults([])
       setCommandIntent(null)
       setGuardrailHiddenCount(0)
+      return []
     } finally {
       if (latestQueryRef.current === q) {
         setIsSearching(false)
@@ -638,15 +633,15 @@ export function App() {
         screenContextEntities: event.payload?.screenContextEntities ?? [],
         screenContextSuppressed: event.payload?.screenContextSuppressed ?? null,
       })
+      const wakeMode = event.payload?.mode
+      const isHandsFreeTurn = wakeMode === 'hands_free_listen' || wakeMode === 'hands_free'
+      conversationalTurnArmedRef.current = isHandsFreeTurn
       void invokeIpc<AppSettings>('get_settings')
         .then((s) => {
           setConfirmBeforeInsert(Boolean(s?.confirmBeforeInsert))
           setIdeAtPathEnabled(s?.ideAtPathEnabled !== false)
           handsFreeEnabledRef.current = Boolean(s?.handsFreeEnabled)
-          if (
-            s?.handsFreeEnabled &&
-            (event.payload?.mode === 'hands_free' || event.payload?.mode === 'voice')
-          ) {
+          if (s?.handsFreeEnabled && isHandsFreeTurn) {
             conversationalTurnArmedRef.current = true
           }
         })
@@ -654,12 +649,10 @@ export function App() {
       userTypedRef.current = false
       refreshShelfData()
       inputRef.current?.focus()
-      if (event.payload?.mode === 'voice') {
-        if (handsFreeEnabledRef.current) conversationalTurnArmedRef.current = true
+      if (wakeMode === 'voice' || wakeMode === 'hands_free_listen') {
         void startVoice(undefined, true)
-      } else if (event.payload?.mode === 'hands_free') {
+      } else if (wakeMode === 'hands_free') {
         lastQueryWasVoiceRef.current = true
-        conversationalTurnArmedRef.current = true
         setVoiceState('processing')
       } else {
         conversationalTurnArmedRef.current = false
@@ -1205,6 +1198,8 @@ export function App() {
           cleanText = stripped.remaining.trim()
         } else if (stripped?.matchedWake && !stripped.remaining.trim()) {
           setVoiceNotice('Listening… ask what you need')
+          conversationalTurnArmedRef.current = true
+          void startVoice(true, true)
           return
         }
       } catch {
@@ -1237,7 +1232,12 @@ export function App() {
         if (cmd.type === 'selectOrdinal' && currentHits.length > 0) {
           const idx = Math.min(cmd.value, currentHits.length - 1)
           setSelectedIndex(idx)
-          setHandoffNotice(`Selected #${idx + 1} (${currentHits[idx].filename}) — say "paste it" or press ↵`)
+          if (handsFreeEnabledRef.current) {
+            setHandoffNotice(`Selected #${idx + 1} (${currentHits[idx].filename}) — say "paste it" or press ↵`)
+            void startVoice(true, true)
+          } else {
+            setHandoffNotice(`Selected #${idx + 1} (${currentHits[idx].filename}) — press ↵ to use`)
+          }
           return
         }
         if (cmd.type === 'copyFile' && activeHit) {
@@ -1258,10 +1258,10 @@ export function App() {
         }
         if (cmd.type === 'transformAndCopy' && activeHit) {
           const hintMap: Record<string, Record<string, unknown>> = {
-            pdf_to_docx: { kind: 'pdfToDocx' },
-            doc_to_pdf: { kind: 'docToPdf' },
-            pdf_compress: { kind: 'pdfCompress' },
-            img_to_webp: { kind: 'imgToWebp' },
+            pdf_to_docx: { kind: 'convertPdfToDocx' },
+            doc_to_pdf: { kind: 'convertDocToPdf' },
+            pdf_compress: { kind: 'compressPdf' },
+            img_to_webp: { kind: 'convertImage', format: 'webp', quality: 82 },
           }
           const hint = hintMap[cmd.value]
           if (hint) {
@@ -1285,7 +1285,12 @@ export function App() {
                 matchedAlias: null,
               }
               setStagedFiles([stagedItem])
-              setHandoffNotice(`${out.actionLabel} ready — say "paste it" or press ${pCopy.pasteShortcut}`)
+              if (handsFreeEnabledRef.current) {
+                setHandoffNotice(`${out.actionLabel} ready — say "paste it" or press ${pCopy.pasteShortcut}`)
+                void startVoice(true, true)
+              } else {
+                setHandoffNotice(`${out.actionLabel} ready — press ${pCopy.pasteShortcut} to paste`)
+              }
             } catch (err) {
               setHandoffNotice(`Transform skipped: ${String(err)}`)
             } finally {
@@ -1297,14 +1302,18 @@ export function App() {
       }
 
       lastQueryWasVoiceRef.current = true
+      const shouldReArmFollowUp = conversationalTurnArmedRef.current
+      conversationalTurnArmedRef.current = false
+      userTypedRef.current = false
       setQuery(cleanText)
-      if (conversationalTurnArmedRef.current) {
-        conversationalTurnArmedRef.current = false
-        window.setTimeout(() => {
-          if (!userTypedRef.current && resultsRef.current.length > 0 && voiceStateRef.current === 'idle') {
-            void startVoice(true, true)
-          }
-        }, 420)
+      const fetchedHits = await runSearch(cleanText)
+      if (
+        shouldReArmFollowUp &&
+        !userTypedRef.current &&
+        fetchedHits.length > 0 &&
+        voiceStateRef.current === 'idle'
+      ) {
+        void startVoice(true, true)
       }
     }
   }, [
@@ -1314,6 +1323,7 @@ export function App() {
     handleRevealFile,
     openPreviewDrawer,
     pCopy.pasteShortcut,
+    runSearch,
     startVoice,
   ])
 
@@ -2185,13 +2195,6 @@ export function App() {
                       ? 'Show top 3'
                       : `+${Math.min(allMatchedHits.length, 6) - 3} more`}
                   </button>
-                )}
-                {quotaStatus && (
-                  <span>
-                    {quotaStatus.tier === 'pro' || quotaStatus.tier === 'referral_pro'
-                      ? 'Pro active'
-                      : `Free preview · ${quotaStatus.weeklyDeepUsed}/${quotaStatus.weeklyDeepLimit} deep actions this week`}
-                  </span>
                 )}
               </div>
             </div>

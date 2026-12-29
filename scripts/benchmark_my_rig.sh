@@ -85,7 +85,7 @@ metrics = [
 
 payload = {
     "schemaVersion": "1.0",
-    "filoVersion": "v0.4",
+    "filoVersion": "v0.5.0",
     "platform": os.environ["PLATFORM"],
     "os": f'{os.environ["OS_NAME"]} ({os.environ["ARCH_NAME"]})',
     "cpu": os.environ["CPU_MODEL"],

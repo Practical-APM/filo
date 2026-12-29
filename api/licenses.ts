@@ -1,9 +1,8 @@
-import { handleLicensesPost, sendJson, type NodeReq, type NodeRes } from './_lib/store.js'
+import { sendJson, type NodeReq, type NodeRes } from './_lib/store.js'
 
-export default async function handler(req: NodeReq, res: NodeRes): Promise<void> {
-  if ((req.method ?? '').toUpperCase() !== 'POST') {
-    sendJson(res, 405, { ok: false, error: 'Method not allowed' })
-    return
-  }
-  await handleLicensesPost(req, res)
+export default function handler(_req: NodeReq, res: NodeRes): void {
+  sendJson(res, 410, {
+    ok: false,
+    error: 'Fi/o v0.5 preview is free with all local features unlocked — no license key required.',
+  })
 }

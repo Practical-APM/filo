@@ -17,9 +17,22 @@ declare global {
   }
 }
 
+export function isTauriRuntime(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { __TAURI_INTERNALS__?: { invoke?: unknown } }).__TAURI_INTERNALS__
+        ?.invoke,
+    )
+  )
+}
+
 export async function invokeIpc<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (typeof window !== 'undefined' && window.__FILO_TEST_BRIDGE__) {
     return (await window.__FILO_TEST_BRIDGE__.invoke(cmd, args)) as T
+  }
+  if (!isTauriRuntime()) {
+    throw new Error(`Desktop IPC (${cmd}) requires the Fi/o desktop app window.`)
   }
   return await tauriInvoke<T>(cmd, args)
 }

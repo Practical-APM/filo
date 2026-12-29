@@ -118,6 +118,7 @@ export default function AdminDashboardPage() {
   const [days, setDays] = useState<7 | 30 | 365>(7)
   const [overview, setOverview] = useState<AdminOverviewData | null>(null)
   const [loadingData, setLoadingData] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [complaintFilter, setComplaintFilter] = useState<'all' | ComplaintStatus>('all')
   const [expandedComplaint, setExpandedComplaint] = useState<string | null>(null)
   const [pmNoteDrafts, setPmNoteDrafts] = useState<Record<string, string>>({})
@@ -136,6 +137,7 @@ export default function AdminDashboardPage() {
 
   const fetchOverview = useCallback(async (windowDays: number) => {
     setLoadingData(true)
+    setActionError(null)
     try {
       const resp = await fetch(`/api/admin/overview?days=${windowDays}`)
       if (resp.status === 401) {
@@ -153,7 +155,12 @@ export default function AdminDashboardPage() {
           }
           return next
         })
+      } else {
+        const errJson = (await resp.json().catch(() => ({}))) as { error?: string }
+        setActionError(errJson.error || `Unable to load metrics (${resp.status}).`)
       }
+    } catch {
+      setActionError('Network error while loading metrics.')
     } finally {
       setLoadingData(false)
     }
@@ -224,16 +231,23 @@ export default function AdminDashboardPage() {
   }
 
   const handleOverviewAction = async (action: 'seed_sample' | 'clear_all') => {
-    await fetch('/api/admin/overview', {
+    setActionError(null)
+    const resp = await fetch('/api/admin/overview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action }),
     })
+    if (!resp.ok) {
+      const errJson = (await resp.json().catch(() => ({}))) as { error?: string }
+      setActionError(errJson.error || `Action failed (${resp.status}).`)
+      return
+    }
     await fetchOverview(days)
   }
 
   const updateComplaint = async (id: string, status: ComplaintStatus, pmNote?: string) => {
     setSavingId(id)
+    setActionError(null)
     try {
       const resp = await fetch('/api/admin/feedback', {
         method: 'PATCH',
@@ -242,7 +256,12 @@ export default function AdminDashboardPage() {
       })
       if (resp.ok) {
         await fetchOverview(days)
+      } else {
+        const errJson = (await resp.json().catch(() => ({}))) as { error?: string }
+        setActionError(errJson.error || `Could not save update (${resp.status}).`)
       }
+    } catch {
+      setActionError('Network error while saving complaint note.')
     } finally {
       setSavingId(null)
     }
@@ -456,6 +475,14 @@ export default function AdminDashboardPage() {
       </header>
 
       <main className="mx-auto max-w-[1280px] space-y-8 px-4 py-8 sm:px-8">
+        {actionError && (
+          <div
+            data-testid="admin-action-error"
+            className="rounded-[12px] border border-[#B91C1C]/25 bg-[#FEF2F2] px-4 py-3 text-[13px] text-[#B91C1C]"
+          >
+            {actionError}
+          </div>
+        )}
         {overview && (
           <>
             {/* Top Plain-English Health Check */}
@@ -708,7 +735,7 @@ export default function AdminDashboardPage() {
 
               {visibleComplaints.length === 0 ? (
                 <div className="py-10 text-center text-[13.5px] text-[#8C877E]">
-                  No complaints in this view yet. Issues sent from Fi/o Command Center or the Help
+                  No complaints in this view yet. Issues sent from Fi/o Settings or the Help
                   page appear here automatically.
                 </div>
               ) : (

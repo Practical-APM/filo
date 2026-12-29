@@ -12,10 +12,8 @@ import {
   handleBenchmarksGet,
   handleBenchmarksPost,
   handleFeedbackPost,
-  handleLicensesPost,
-  handleReferralsGet,
-  handleReferralsPost,
   handleTelemetryPost,
+  sendJson,
   type NodeReq,
   type NodeRes,
 } from './api/_lib/store'
@@ -45,7 +43,7 @@ function filoLocalApiPlugin(): Plugin {
           return
         }
         if (pathname === '/api/benchmarks' && method === 'GET') {
-          handleBenchmarksGet(nReq, nRes)
+          await handleBenchmarksGet(nReq, nRes)
           return
         }
         if (pathname === '/api/benchmarks' && method === 'POST') {
@@ -76,16 +74,11 @@ function filoLocalApiPlugin(): Plugin {
           await handleAdminFeedbackPatch(nReq, nRes)
           return
         }
-        if (pathname === '/api/referrals' && method === 'GET') {
-          await handleReferralsGet(nReq, nRes)
-          return
-        }
-        if (pathname === '/api/referrals' && method === 'POST') {
-          await handleReferralsPost(nReq, nRes)
-          return
-        }
-        if (pathname === '/api/licenses' && method === 'POST') {
-          await handleLicensesPost(nReq, nRes)
+        if (pathname === '/api/referrals' || pathname === '/api/licenses') {
+          sendJson(nRes, 410, {
+            ok: false,
+            error: 'All local features in Fi/o v0.5 are free — referrals and license checks are retired.',
+          })
           return
         }
 

@@ -84,10 +84,22 @@ fn parse_http_port(args: &[String]) -> Option<u16> {
     None
 }
 
+#[cfg(target_os = "windows")]
+fn attach_parent_console_if_cli() {
+    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+    unsafe {
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn attach_parent_console_if_cli() {}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
     if args.iter().any(|arg| arg == "--mcp-manifest") {
+        attach_parent_console_if_cli();
         let port = parse_http_port(&args).unwrap_or(3791);
         let manifest = mcp_manifest(port);
         println!(
@@ -106,16 +118,19 @@ fn main() {
         let policy = load_cli_mcp_policy(&app_dir, parse_scope_flags(&args));
 
         if let Some(port) = parse_http_port(&args) {
+            attach_parent_console_if_cli();
             let cli_token = fs::read_to_string(app_dir.join("settings.json"))
                 .ok()
                 .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-                .and_then(|v| v.get("mcpBridgeToken").and_then(|t| t.as_str()).map(str::to_string))
+                .and_then(|v| {
+                    v.get("mcpBridgeToken")
+                        .and_then(|t| t.as_str())
+                        .map(str::to_string)
+                })
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or_else(generate_ephemeral_token);
             eprintln!("Fi/o MCP listening on http://127.0.0.1:{port} (X-Filo-Token: {cli_token})");
-            if let Err(err) =
-                run_mcp_http_blocking(db_path, models_dir, port, policy, cli_token)
-            {
+            if let Err(err) = run_mcp_http_blocking(db_path, models_dir, port, policy, cli_token) {
                 eprintln!("filo --mcp --http exited with error: {err}");
                 std::process::exit(1);
             }

@@ -3,8 +3,14 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Fi/o uses your microphone exclusively on-device to transcribe spoken file search queries offline.</string>
+  <string>Fi/o uses your microphone strictly on-device to transcribe spoken file queries offline with zero cloud uploads.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Fi/o uses Apple on-device speech recognition locally with zero cloud uploads.</string>
+  <string>Fi/o processes voice search strictly offline on your Mac with zero cloud audio transmission.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Fi/o indexes selected folders strictly read-only so you can search and drag files in one click.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Fi/o indexes selected folders strictly read-only so you can search and drag files in one click.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Fi/o indexes selected folders strictly read-only so you can search and drag files in one click.</string>
 </dict>
 </plist>

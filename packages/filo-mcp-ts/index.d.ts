@@ -4,6 +4,7 @@ export interface FiloClientOptions {
   transport?: 'stdio' | 'http'
   binaryPath?: string
   httpUrl?: string
+  token?: string
   allowedFolders?: string[]
 }
 

@@ -18,7 +18,9 @@ impl HandsFreePauseReason {
         match self {
             Self::Active => None,
             Self::InCall(app) => Some(format!("Paused during {app} call")),
-            Self::BluetoothOnlyMic => Some("Paused — switch from Bluetooth mic to stay crisp".to_string()),
+            Self::BluetoothOnlyMic => {
+                Some("Paused — switch from Bluetooth mic to stay crisp".to_string())
+            }
             Self::LowBattery(pct) => Some(format!("Paused on battery saver ({pct}%)")),
             Self::ScreenLocked => Some("Paused while screen is locked".to_string()),
         }
@@ -109,6 +111,25 @@ mod imp {
         }
     }
 
+    #[link(name = "CoreAudio", kind = "framework")]
+    extern "C" {
+        fn AudioObjectGetPropertyData(
+            in_object_id: u32,
+            in_address: *const AudioObjectPropertyAddress,
+            in_qualifier_data_size: u32,
+            in_qualifier_data: *const c_void,
+            io_data_size: *mut u32,
+            out_data: *mut c_void,
+        ) -> i32;
+    }
+
+    #[repr(C)]
+    struct AudioObjectPropertyAddress {
+        m_selector: u32,
+        m_scope: u32,
+        m_element: u32,
+    }
+
     pub fn detect_active_call() -> Option<String> {
         let workspace = NSWorkspace::sharedWorkspace();
         let apps = workspace.runningApplications();
@@ -123,9 +144,16 @@ mod imp {
                 .map(|s| s.to_string())
                 .unwrap_or_default();
             let lower = name.to_ascii_lowercase();
-            // `CptHost` spawns strictly while an active Zoom meeting is live.
+            // Detect active Zoom meetings (CptHost) even when user switched to another window.
             if lower == "cpthost" || bundle.contains("CptHost") {
                 return Some("Zoom".to_string());
+            }
+            if matches!(
+                bundle.as_str(),
+                "com.apple.FaceTime" | "com.microsoft.teams2" | "com.cisco.webexmeetingsapp"
+            ) && (app.isActive() || lower.contains("teams") || lower.contains("webex"))
+            {
+                return Some(name);
             }
         }
         if let Some(front) = workspace.frontmostApplication() {
@@ -134,7 +162,10 @@ mod imp {
                 .map(|s| s.to_string())
                 .unwrap_or_default();
             let lower = name.to_ascii_lowercase();
-            if matches!(lower.as_str(), "facetime" | "zoom.us" | "microsoft teams") {
+            if matches!(
+                lower.as_str(),
+                "facetime" | "zoom.us" | "microsoft teams" | "discord" | "slack"
+            ) {
                 return Some(name);
             }
         }
@@ -142,27 +173,80 @@ mod imp {
     }
 
     pub fn unplugged_battery_below(threshold_pct: u8) -> Option<u8> {
-        let out = Command::new("/usr/bin/pmset")
-            .args(["-g", "batt"])
-            .output()
-            .ok()?;
-        let txt = String::from_utf8_lossy(&out.stdout);
-        if !txt.contains("Battery Power") || !txt.contains("discharging") {
-            return None;
-        }
-        for tok in txt.split_whitespace() {
-            if let Some(num) = tok.strip_suffix("%;") {
-                if let Ok(pct) = num.parse::<u8>() {
-                    if pct <= threshold_pct {
-                        return Some(pct);
+        use std::sync::{Mutex, OnceLock};
+        use std::time::{Duration, Instant};
+        static BATT_CACHE: OnceLock<Mutex<(Instant, Option<u8>)>> = OnceLock::new();
+        let cache =
+            BATT_CACHE.get_or_init(|| Mutex::new((Instant::now() - Duration::from_secs(60), None)));
+        if let Ok(mut guard) = cache.lock() {
+            if guard.0.elapsed() < Duration::from_secs(15) {
+                return guard.1.filter(|&pct| pct <= threshold_pct);
+            }
+            let out = Command::new("/usr/bin/pmset")
+                .args(["-g", "batt"])
+                .output()
+                .ok()?;
+            let txt = String::from_utf8_lossy(&out.stdout);
+            let mut parsed = None;
+            if txt.contains("Battery Power") && txt.contains("discharging") {
+                for tok in txt.split_whitespace() {
+                    if let Some(num) = tok.strip_suffix("%;") {
+                        if let Ok(pct) = num.parse::<u8>() {
+                            parsed = Some(pct);
+                            break;
+                        }
                     }
                 }
             }
+            *guard = (Instant::now(), parsed);
+            return parsed.filter(|&pct| pct <= threshold_pct);
         }
         None
     }
 
     pub fn is_output_muted() -> bool {
+        unsafe {
+            let addr_dev = AudioObjectPropertyAddress {
+                m_selector: u32::from_be_bytes(*b"dOut"),
+                m_scope: u32::from_be_bytes(*b"glob"),
+                m_element: 0,
+            };
+            let mut dev_id: u32 = 0;
+            let mut sz = std::mem::size_of::<u32>() as u32;
+            if AudioObjectGetPropertyData(
+                1,
+                &addr_dev,
+                0,
+                std::ptr::null(),
+                &mut sz,
+                (&mut dev_id as *mut u32).cast::<c_void>(),
+            ) != 0
+                || dev_id == 0
+            {
+                return false;
+            }
+            for elem in [0u32, 1u32] {
+                let addr_mute = AudioObjectPropertyAddress {
+                    m_selector: u32::from_be_bytes(*b"mute"),
+                    m_scope: u32::from_be_bytes(*b"outp"),
+                    m_element: elem,
+                };
+                let mut muted: u32 = 0;
+                let mut msz = std::mem::size_of::<u32>() as u32;
+                if AudioObjectGetPropertyData(
+                    dev_id,
+                    &addr_mute,
+                    0,
+                    std::ptr::null(),
+                    &mut msz,
+                    (&mut muted as *mut u32).cast::<c_void>(),
+                ) == 0
+                    && muted != 0
+                {
+                    return true;
+                }
+            }
+        }
         false
     }
 }
@@ -228,13 +312,25 @@ mod imp {
                     );
                     RegCloseKey(h_app);
                     if qrc == 0 && val == 0 {
-                        RegCloseKey(h_root);
                         let clean = key_name
                             .rsplit('#')
                             .next()
                             .unwrap_or(&key_name)
                             .trim_end_matches(".exe")
                             .to_string();
+                        let lower_clean = clean.to_ascii_lowercase();
+                        // Only pause automatically for genuine conferencing/browser call hosts,
+                        // never stalling permanently on OBS/Krisp/utility audio tools.
+                        let is_meeting_app = [
+                            "zoom", "teams", "webex", "slack", "discord", "meet", "skype",
+                            "whatsapp", "facetime", "chrome", "msedge", "firefox", "brave",
+                        ]
+                        .iter()
+                        .any(|k| lower_clean.contains(k));
+                        if !is_meeting_app {
+                            continue;
+                        }
+                        RegCloseKey(h_root);
                         return Some(if clean.is_empty() {
                             "meeting".to_string()
                         } else {

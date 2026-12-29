@@ -123,7 +123,8 @@ fn strict_engine_performance_suite() {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
         let st = handle.status();
-        if !st.is_indexing && st.indexed_files >= 322 {
+        // 300 .md + 20 api_dump_*.json + 1 Q4_Vendor_Ledger.csv = 321 (package-lock.json skipped cleanly)
+        if !st.is_indexing && st.indexed_files >= 321 {
             break;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -160,9 +161,18 @@ fn strict_engine_performance_suite() {
         json_unembedded
     );
     let actual_indexed = db.stats().map(|(c, _)| c).unwrap_or(0);
+    let lockfile_count: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM files WHERE filename = 'package-lock.json'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    assert_eq!(lockfile_count, 0, "package-lock.json must be excluded");
     assert!(
-        actual_indexed >= 322 && final_st.indexed_files >= 322,
-        "expected >= 322 indexed files at {}, got status={} db_rows={actual_indexed} is_indexing={}",
+        actual_indexed >= 321 && final_st.indexed_files >= 321,
+        "expected >= 321 indexed files at {}, got status={} db_rows={actual_indexed} is_indexing={}",
         watch_dir.display(),
         final_st.indexed_files,
         final_st.is_indexing
@@ -939,13 +949,14 @@ fn phase2_metadata_and_temporal_search_benchmark() {
         .unwrap();
     }
 
-    let _ = filo_core::search::search_fts_at(
-        db.conn(),
+    for warm_q in [
         "Find that invoice from last Tuesday",
-        5,
-        fri_noon,
-    )
-    .unwrap();
+        "screenshots from yesterday in Downloads",
+        "Can you find the last excel file I edited",
+        "Can you pull the last Exl file that I edited",
+    ] {
+        let _ = filo_core::search::search_fts_at(db.conn(), warm_q, 5, fri_noon).unwrap();
+    }
 
     let mut samples_ns = Vec::with_capacity(120);
     for iter in 0..120 {
@@ -1233,16 +1244,48 @@ fn phase4_pipelines_guardrails_and_context_benchmark() {
     let img_ms = t_img.elapsed().as_secs_f64() * 1000.0;
     assert!(std::path::Path::new(&out_webp.staged_path).exists());
 
-    let t_bg = Instant::now();
-    let out_bg = execute_transform_in_dir(
-        &src_img,
-        &TransformAction::ImageStripBackground { tolerance: 36 },
-        &stage_dir,
-        None,
-    )
-    .unwrap();
-    let bg_ms = t_bg.elapsed().as_secs_f64() * 1000.0;
-    assert_eq!(out_bg.extension, "png");
+    let cached_models_dir = dirs::data_dir()
+        .map(|d| d.join("com.filo.app/models"))
+        .filter(|d| filo_core::models::matting_ready(d));
+    let (bg_cold_ms, bg_ms): (Option<f64>, Option<f64>) =
+        if let Some(ref models_dir) = cached_models_dir {
+            let t_cold = Instant::now();
+            let out_cold = filo_core::transforms::execute_transform_in_dir_with_models(
+                &src_img,
+                &TransformAction::ImageStripBackground { tolerance: 36 },
+                &stage_dir,
+                None,
+                Some(models_dir.as_path()),
+            )
+            .unwrap();
+            let cold_ms = t_cold.elapsed().as_secs_f64() * 1000.0;
+            assert_eq!(out_cold.extension, "png");
+
+            let t_warm = Instant::now();
+            let out_warm = filo_core::transforms::execute_transform_in_dir_with_models(
+                &src_img,
+                &TransformAction::ImageStripBackground { tolerance: 36 },
+                &stage_dir,
+                None,
+                Some(models_dir.as_path()),
+            )
+            .unwrap();
+            let warm_ms = t_warm.elapsed().as_secs_f64() * 1000.0;
+            assert_eq!(out_warm.extension, "png");
+            (Some(cold_ms), Some(warm_ms))
+        } else {
+            assert!(
+            execute_transform_in_dir(
+                &src_img,
+                &TransformAction::ImageStripBackground { tolerance: 36 },
+                &stage_dir,
+                None,
+            )
+            .is_err(),
+            "missing u2netp.onnx must error cleanly rather than falling back to corner flood fill"
+        );
+            (None, None)
+        };
 
     let t_pdf = Instant::now();
     let out_pdf =
@@ -1315,7 +1358,13 @@ fn phase4_pipelines_guardrails_and_context_benchmark() {
     assert_eq!(out_zip.extension, "zip");
 
     println!(
-        "[BENCH:PHASE4] alias_context_ms={alias_ms:.2} webp_convert_ms={img_ms:.2} bg_strip_ms={bg_ms:.2} doc_to_pdf_ms={doc_pdf_ms:.2} csv_5k_slice_ms={slice_ms:.2} img_to_pdf_ms={img_pdf_ms:.2} sheet_to_pdf_ms={sheet_pdf_ms:.2} text_to_docx_ms={text_docx_ms:.2} batch_imgs_pdf_ms={batch_img_pdf_ms:.2} guardrail_blocked=true"
+        "[BENCH:PHASE4] alias_context_ms={alias_ms:.2} webp_convert_ms={img_ms:.2} bg_strip_cold_ms={} bg_strip_ms={} doc_to_pdf_ms={doc_pdf_ms:.2} csv_5k_slice_ms={slice_ms:.2} img_to_pdf_ms={img_pdf_ms:.2} sheet_to_pdf_ms={sheet_pdf_ms:.2} text_to_docx_ms={text_docx_ms:.2} batch_imgs_pdf_ms={batch_img_pdf_ms:.2} guardrail_blocked=true",
+        bg_cold_ms
+            .map(|v| format!("{v:.2}"))
+            .unwrap_or_else(|| "skipped_no_model".to_string()),
+        bg_ms
+            .map(|v| format!("{v:.2}"))
+            .unwrap_or_else(|| "skipped_no_model".to_string())
     );
     if cfg!(not(debug_assertions)) {
         assert!(
@@ -1326,7 +1375,18 @@ fn phase4_pipelines_guardrails_and_context_benchmark() {
             img_ms < 500.0,
             "strict gate: webp transform {img_ms:.2}ms >= 500ms"
         );
-        assert!(bg_ms < 500.0, "strict gate: bg strip {bg_ms:.2}ms >= 500ms");
+        if let Some(bg_cold) = bg_cold_ms {
+            assert!(
+                bg_cold < 6000.0,
+                "strict gate: cold bg strip {bg_cold:.2}ms >= 6000ms"
+            );
+        }
+        if let Some(bg_ms) = bg_ms {
+            assert!(
+                bg_ms < 2000.0,
+                "strict gate: warm bg strip {bg_ms:.2}ms >= 2000ms"
+            );
+        }
         assert!(
             doc_pdf_ms < 50.0,
             "strict gate: doc->pdf export {doc_pdf_ms:.2}ms >= 50ms"
@@ -1361,9 +1421,7 @@ fn hands_free_wake_and_screen_context_stress_benchmark() {
         build_screen_context_snapshot, screen_context_boost, screen_context_expansion_terms,
     };
     use filo_core::search::intent::{parse_overlay_voice_command, strip_wake_prefix};
-    use filo_core::voice::wake::{
-        enroll_wake_sample, match_wake_profile, WakeVoiceprintProfile,
-    };
+    use filo_core::voice::wake::{enroll_wake_sample, match_wake_profile, WakeVoiceprintProfile};
 
     let rss_before = current_rss_mb();
 
@@ -1488,9 +1546,21 @@ fn hands_free_wake_and_screen_context_stress_benchmark() {
         "[BENCH:HANDS_FREE] ctx_p50_ms={ctx_p50_ms:.3} ctx_p95_ms={ctx_p95_ms:.3} ctx_1000_ms={ctx_total_ms:.2} cmd_p95_ms={cmd_p95_ms:.4} silence_60s_cpu_ms={silence_60s_cpu_ms:.2} wake_dtw_p50_ms={wake_p50_ms:.3} wake_dtw_p95_ms={wake_p95_ms:.3} tp={tp}/100 fp={fp}/100 rss_delta_mb={rss_delta:.2} peak_rss_mb={rss_after:.2}"
     );
     if cfg!(not(debug_assertions)) {
-        assert!(ctx_p95_ms < 2.0, "screen context p95 too high: {ctx_p95_ms:.3}ms");
-        assert!(wake_p95_ms < 10.0, "Tier-1 wake DTW p95 too high: {wake_p95_ms:.3}ms");
-        assert!(silence_60s_cpu_ms < 50.0, "60s VAD silence gate too slow: {silence_60s_cpu_ms:.2}ms");
-        assert!(rss_delta < 20.0, "Tier-1 RSS delta too high: {rss_delta:.2}MB");
+        assert!(
+            ctx_p95_ms < 2.0,
+            "screen context p95 too high: {ctx_p95_ms:.3}ms"
+        );
+        assert!(
+            wake_p95_ms < 10.0,
+            "Tier-1 wake DTW p95 too high: {wake_p95_ms:.3}ms"
+        );
+        assert!(
+            silence_60s_cpu_ms < 50.0,
+            "60s VAD silence gate too slow: {silence_60s_cpu_ms:.2}ms"
+        );
+        assert!(
+            rss_delta < 20.0,
+            "Tier-1 RSS delta too high: {rss_delta:.2}MB"
+        );
     }
 }

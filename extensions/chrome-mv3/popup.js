@@ -13,7 +13,7 @@ function checkHealth() {
       statusEl.textContent = `Connected to Fi/o MCP (${res.body?.toolsCount ?? 7} tools ready)`
       statusEl.style.color = '#15803D'
     } else {
-      statusEl.textContent = 'Enable Localhost HTTP Listener in Fi/o Command Center → MCP.'
+      statusEl.textContent = 'Enable Localhost Bridge in Fi/o Settings → Advanced & Help → AI Tools (MCP).'
       statusEl.style.color = '#B45309'
     }
   })

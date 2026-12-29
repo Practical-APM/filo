@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import {
   Activity,
   ArrowDownToLine,
@@ -16,8 +16,18 @@ import {
   TrendingUp,
 } from 'lucide-react'
 
-type VersionId = 'v0.4.4' | 'v0.4.3' | 'v0.4.1' | 'v0.4' | 'v0.3.6' | 'v0.3' | 'v0.2'
+type VersionId = 'v0.5.0' | 'v0.4.4' | 'v0.4.3' | 'v0.4.1' | 'v0.4' | 'v0.3.6' | 'v0.3' | 'v0.2'
 type PlatformId = 'macos' | 'windows' | 'linux'
+
+interface CommunityRunRecord {
+  id: string
+  createdAtUtc: string
+  platform: string
+  os: string
+  cpu: string
+  ramGb: number
+  metrics: Array<{ area: string; measured: string; target: string; status: string }>
+}
 
 interface UploadedBenchmarkReport {
   filename: string
@@ -195,6 +205,119 @@ const LOG_MATRIX: Record<
     }
   >
 > = {
+  'v0.5.0': {
+    macos: {
+      badge: 'Measured on Apple Silicon · Dec 29 (v0.5.0 Studio Polish)',
+      measured: true,
+      summarySpeed: '0.06 ms date search · 0.34 ms spreadsheets · 220.8 ms AI cutout · 216.7 ms warm voice',
+      summaryMemory: '190.0 MB semantic peak · 4.98 MB DB (0 MB WAL) · Zero 24/7 mic load by default',
+      summaryAccuracy: '96.84% voice words (19/20 #1 hit) · 100% meaning & typo recall · Real AI matting',
+      rows: [
+        {
+          area: 'Finding a spreadsheet cell (60k cells)',
+          currentResult: '0.34 ms p50 · 0.36 ms p95',
+          northStar: 'Under 2 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Finds any invoice number inside huge sheets before you finish typing.',
+        },
+        {
+          area: 'Natural date & recent file queries',
+          currentResult: '0.06 ms p50 · 1.41 ms p95 · 100% Top-1',
+          northStar: 'Under 2 ms · 100%',
+          status: 'Beats Goal',
+          whyItMatters: 'Returns yesterday’s screenshot or Tuesday’s invoice immediately.',
+        },
+        {
+          area: 'Typo forgiveness (1,500 files)',
+          currentResult: '3.20 ms p50 · 100% found',
+          northStar: 'Under 6 ms · 100%',
+          status: 'Beats Goal',
+          whyItMatters: 'Catches exact files even when names are mistyped or incomplete.',
+        },
+        {
+          area: 'Searching by meaning (live AI)',
+          currentResult: '25.86 ms p50 · 100% Top-1 · 190.0 MB peak',
+          northStar: 'Under 30 ms · < 200 MB',
+          status: 'Beats Goal',
+          whyItMatters: 'Understands plain descriptions privately with no cloud calls.',
+        },
+        {
+          area: 'Offline voice search (20-case Parakeet audit)',
+          currentResult: '96.84% words · 95% Top-1 · 216.7 ms warm p50',
+          northStar: '98%+ words · < 250 ms',
+          status: 'Close',
+          whyItMatters: 'Measured honestly across clean & crowded-room recordings with whisper leveling.',
+        },
+        {
+          area: 'AI subject background removal (u2netp)',
+          currentResult: '220.8 ms warm · 2.66 s cold load',
+          northStar: 'Under 500 ms warm',
+          status: 'Beats Goal',
+          whyItMatters: 'Replaces rough corner erasing with real local subject cutouts.',
+        },
+        {
+          area: 'Bulk folder scan (321 files + 60k CSV)',
+          currentResult: '523.5 ms · 4.98 MB DB · 0.00 MB WAL',
+          northStar: 'Under 1,000 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Skips package lockfiles and builds a compact local index in half a second.',
+        },
+        {
+          area: 'Reading text in photos & scanned PDFs',
+          currentResult: '297.4 ms / PDF page · 872.1 ms PNG',
+          northStar: 'Under 500 ms / page',
+          status: 'On Target',
+          whyItMatters: 'Makes receipts and scanned pages searchable offline without altering files.',
+        },
+        {
+          area: 'Local MCP 7-tool scope check',
+          currentResult: '0.32 ms p50 · 0.66 ms p95',
+          northStar: 'Under 3 ms',
+          status: 'Beats Goal',
+          whyItMatters: 'Serves AI coding and writing tools only inside approved folders.',
+        },
+        {
+          area: 'Opt-in “Hey Fi/o” Beta idle footprint',
+          currentResult: '2.06 MB extra · 7.93 ms CPU/min · 100/100 wake',
+          northStar: 'Zero when off · < 20 MB Beta',
+          status: 'Beats Goal',
+          whyItMatters: 'Stays completely off until opted in, preserving mic privacy and battery.',
+        },
+      ],
+    },
+    windows: {
+      badge: 'Windows 10 & 11 · Parity release (awaiting live rig run)',
+      measured: false,
+      summarySpeed: 'Full single-key Right Alt, voice leveling & Ctrl+Enter paste parity built',
+      summaryMemory: 'Same local Rust engine & compact SQLite index as macOS',
+      summaryAccuracy: 'Run benchmark_my_rig.ps1 on your Windows PC to publish verified timings',
+      rows: [
+        {
+          area: 'Windows 10 & 11 Suite Verification',
+          currentResult: 'Pending community PC run',
+          northStar: 'Under 2 ms search',
+          status: 'Pending',
+          whyItMatters: 'Download the suite below and upload filo-rig-benchmark.json from Windows.',
+        },
+      ],
+    },
+    linux: {
+      badge: 'Linux Beta (X11) · Awaiting community run',
+      measured: false,
+      summarySpeed: 'X11 global hotkeys, local index, OCR & MCP ready in Beta',
+      summaryMemory: 'Lightweight SQLite + ONNX core built without telemetry bloat',
+      summaryAccuracy: 'Run benchmark_my_rig.sh on Ubuntu/Debian X11 to share real timings',
+      rows: [
+        {
+          area: 'Linux Beta (X11) Verification',
+          currentResult: 'Pending Linux X11 run',
+          northStar: 'Under 2 ms search',
+          status: 'Pending',
+          whyItMatters: 'Run the test script on X11 and upload your report cleanly.',
+        },
+      ],
+    },
+  },
   'v0.4.4': {
     macos: {
       badge: 'Tested on Apple Silicon Mac · Dec 28',
@@ -972,6 +1095,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': 98.95,
       'v0.4.3': 98.95,
       'v0.4.4': 98.95,
+      'v0.5.0': 96.84,
     },
     values: {
       'v0.2': '97.89%',
@@ -981,6 +1105,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': '98.95%',
       'v0.4.3': '98.95%',
       'v0.4.4': '98.95%',
+      'v0.5.0': '96.84%',
     },
     deltaLabel: (from, to) => {
       const score: Record<VersionId, number> = {
@@ -991,6 +1116,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4.1': 98.95,
         'v0.4.3': 98.95,
         'v0.4.4': 98.95,
+        'v0.5.0': 96.84,
       }
       const d = Number((score[to] - score[from]).toFixed(2))
       if (d > 0) return { text: `+${d}% accuracy`, tone: 'better' }
@@ -1011,6 +1137,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': 152.7,
       'v0.4.3': 152.7,
       'v0.4.4': 152.7,
+      'v0.5.0': 216.7,
     },
     values: {
       'v0.2': '130.0 ms',
@@ -1020,6 +1147,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': '152.7 ms',
       'v0.4.3': '152.7 ms',
       'v0.4.4': '152.7 ms',
+      'v0.5.0': '216.7 ms',
     },
     deltaLabel: (from, to) => {
       const ms: Record<VersionId, number> = {
@@ -1030,6 +1158,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4.1': 152.7,
         'v0.4.3': 152.7,
         'v0.4.4': 152.7,
+        'v0.5.0': 216.7,
       }
       const d = Number((ms[to] - ms[from]).toFixed(1))
       if (d < -3) return { text: `${Math.abs(d)} ms faster`, tone: 'better' }
@@ -1050,6 +1179,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': 281.6,
       'v0.4.3': 292.9,
       'v0.4.4': 289.7,
+      'v0.5.0': 297.4,
     },
     values: {
       'v0.2': '282.0 ms',
@@ -1059,6 +1189,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': '281.6 ms',
       'v0.4.3': '292.9 ms',
       'v0.4.4': '289.7 ms',
+      'v0.5.0': '297.4 ms',
     },
     deltaLabel: (from, to) => {
       const ms: Record<VersionId, number> = {
@@ -1069,6 +1200,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4.1': 281.6,
         'v0.4.3': 292.9,
         'v0.4.4': 289.7,
+        'v0.5.0': 297.4,
       }
       const d = Number((ms[to] - ms[from]).toFixed(1))
       if (d < -5) return { text: `${Math.abs(d)} ms faster`, tone: 'better' }
@@ -1089,6 +1221,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': 22.63,
       'v0.4.3': 21.92,
       'v0.4.4': 22.56,
+      'v0.5.0': 25.86,
     },
     values: {
       'v0.2': '22.4 ms',
@@ -1098,6 +1231,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': '22.6 ms',
       'v0.4.3': '21.9 ms',
       'v0.4.4': '22.6 ms',
+      'v0.5.0': '25.9 ms',
     },
     deltaLabel: (from, to) => {
       const ms: Record<VersionId, number> = {
@@ -1108,6 +1242,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4.1': 22.63,
         'v0.4.3': 21.92,
         'v0.4.4': 22.56,
+        'v0.5.0': 25.86,
       }
       const d = Number((ms[to] - ms[from]).toFixed(2))
       if (d < -0.5) return { text: `${Math.abs(d)} ms faster`, tone: 'better' }
@@ -1128,6 +1263,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': 190.4,
       'v0.4.3': 195.3,
       'v0.4.4': 210.7,
+      'v0.5.0': 190.0,
     },
     values: {
       'v0.2': '176.0 MB',
@@ -1137,6 +1273,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': '190.4 MB',
       'v0.4.3': '195.3 MB',
       'v0.4.4': '210.7 MB',
+      'v0.5.0': '190.0 MB',
     },
     deltaLabel: (from, to) => {
       const mb: Record<VersionId, number> = {
@@ -1147,6 +1284,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4.1': 190.4,
         'v0.4.3': 195.3,
         'v0.4.4': 210.7,
+        'v0.5.0': 190.0,
       }
       const d = Number((mb[to] - mb[from]).toFixed(1))
       if (d < -5) return { text: `${Math.abs(d)} MB lighter`, tone: 'better' }
@@ -1167,6 +1305,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': 23.0,
       'v0.4.3': 23.0,
       'v0.4.4': 23.0,
+      'v0.5.0': 23.4,
     },
     values: {
       'v0.2': '20.1 MB',
@@ -1176,6 +1315,7 @@ const COMPARE_METRICS: CompareRow[] = [
       'v0.4.1': '23.0 MB',
       'v0.4.3': '23.0 MB',
       'v0.4.4': '23.0 MB',
+      'v0.5.0': '23.4 MB',
     },
     deltaLabel: (from, to) => {
       const mb: Record<VersionId, number> = {
@@ -1186,6 +1326,7 @@ const COMPARE_METRICS: CompareRow[] = [
         'v0.4.1': 23.0,
         'v0.4.3': 23.0,
         'v0.4.4': 23.0,
+        'v0.5.0': 23.4,
       }
       const d = Number((mb[to] - mb[from]).toFixed(1))
       if (d < 0) return { text: `${Math.abs(d)} MB smaller`, tone: 'better' }
@@ -1198,11 +1339,12 @@ const COMPARE_METRICS: CompareRow[] = [
 const BENCH_COMMAND = './scripts/benchmark_my_rig.sh'
 
 export default function PerformancePage() {
-  const [version, setVersion] = useState<VersionId>('v0.4.4')
-  const [compareFrom, setCompareFrom] = useState<VersionId>('v0.4.3')
-  const [compareTo, setCompareTo] = useState<VersionId>('v0.4.4')
+  const [version, setVersion] = useState<VersionId>('v0.5.0')
+  const [compareFrom, setCompareFrom] = useState<VersionId>('v0.4.4')
+  const [compareTo, setCompareTo] = useState<VersionId>('v0.5.0')
   const [platform, setPlatform] = useState<PlatformId>('macos')
   const [copiedCmd, setCopiedCmd] = useState(false)
+  const [communityRuns, setCommunityRuns] = useState<CommunityRunRecord[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [uploadedReport, setUploadedReport] = useState<UploadedBenchmarkReport | null>(() => {
@@ -1214,6 +1356,23 @@ export default function PerformancePage() {
       return null
     }
   })
+
+  const refreshCommunityRuns = async () => {
+    try {
+      const resp = await fetch('/api/benchmarks')
+      if (!resp.ok) return
+      const data = (await resp.json()) as { runs?: CommunityRunRecord[] }
+      if (Array.isArray(data.runs)) {
+        setCommunityRuns(data.runs)
+      }
+    } catch {
+      // Optional community backend read in offline environments
+    }
+  }
+
+  useEffect(() => {
+    void refreshCommunityRuns()
+  }, [])
 
   const current = LOG_MATRIX[version][platform]
 
@@ -1241,7 +1400,11 @@ export default function PerformancePage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(report),
-      }).catch(() => {})
+      })
+        .then((res) => {
+          if (res.ok) void refreshCommunityRuns()
+        })
+        .catch(() => {})
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Unable to read report file.')
     }
@@ -1275,7 +1438,7 @@ export default function PerformancePage() {
           <span className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#8C877E]">
             Version Log:
           </span>
-          {(['v0.4.4', 'v0.4.3', 'v0.4.1', 'v0.4', 'v0.3.6', 'v0.3', 'v0.2'] as VersionId[]).map((v) => (
+          {(['v0.5.0', 'v0.4.4', 'v0.4.3', 'v0.4.1', 'v0.4', 'v0.3.6', 'v0.3', 'v0.2'] as VersionId[]).map((v) => (
             <button
               key={v}
               type="button"
@@ -1287,7 +1450,7 @@ export default function PerformancePage() {
                   : 'border border-[rgba(20,20,19,0.12)] bg-white text-[#57534E] hover:text-[#141413]'
               }`}
             >
-              {v === 'v0.4.4' ? 'v0.4.4 (Current)' : v}
+              {v === 'v0.5.0' ? 'v0.5.0 (Current)' : v}
             </button>
           ))}
         </div>
@@ -1479,7 +1642,7 @@ export default function PerformancePage() {
                 onChange={(e) => setCompareFrom(e.target.value as VersionId)}
                 className="rounded-full border border-[rgba(20,20,19,0.14)] bg-[#FAF8F5] px-3 py-1 font-medium text-[#141413]"
               >
-                {(['v0.2', 'v0.3', 'v0.3.6', 'v0.4', 'v0.4.1', 'v0.4.3', 'v0.4.4'] as VersionId[]).map((v) => (
+                {(['v0.2', 'v0.3', 'v0.3.6', 'v0.4', 'v0.4.1', 'v0.4.3', 'v0.4.4', 'v0.5.0'] as VersionId[]).map((v) => (
                   <option key={v} value={v}>
                     {v}
                   </option>
@@ -1495,9 +1658,9 @@ export default function PerformancePage() {
                 onChange={(e) => setCompareTo(e.target.value as VersionId)}
                 className="rounded-full border border-[rgba(20,20,19,0.14)] bg-[#FAF8F5] px-3 py-1 font-medium text-[#1D4ED8]"
               >
-                {(['v0.4.4', 'v0.4.3', 'v0.4.1', 'v0.4', 'v0.3.6', 'v0.3', 'v0.2'] as VersionId[]).map((v) => (
+                {(['v0.5.0', 'v0.4.4', 'v0.4.3', 'v0.4.1', 'v0.4', 'v0.3.6', 'v0.3', 'v0.2'] as VersionId[]).map((v) => (
                   <option key={v} value={v}>
-                    {v === 'v0.4.4' ? 'v0.4.4 (Current)' : v}
+                    {v === 'v0.5.0' ? 'v0.5.0 (Current)' : v}
                   </option>
                 ))}
               </select>
@@ -1649,8 +1812,8 @@ export default function PerformancePage() {
 
           <div className="flex flex-wrap gap-2.5">
             <a
-              href="/downloads/Filo_Public_Benchmark_Suite_v0.3.0.zip"
-              download="Filo_Public_Benchmark_Suite_v0.3.0.zip"
+              href="/downloads/Filo_Public_Benchmark_Suite_v0.5.0.zip"
+              download="Filo_Public_Benchmark_Suite_v0.5.0.zip"
               data-testid="perf-download-suite-btn"
               className="inline-flex items-center gap-2 rounded-full bg-[#141413] px-5 py-2.5 text-[13.5px] font-medium text-[#FAF8F5] transition hover:bg-[#292826]"
             >
@@ -1741,6 +1904,44 @@ export default function PerformancePage() {
                     {row.measured}
                   </div>
                   <div className="mt-0.5 text-[11px] text-[#8C877E]">Target: {row.target}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {communityRuns.length > 0 && (
+          <div data-testid="perf-community-runs" className="mt-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#57534E]">
+                Recent Community Verified Runs ({communityRuns.length})
+              </div>
+              <span className="text-[11.5px] text-[#8C877E]">
+                Submitted by users · Shown separately from release hardware checks
+              </span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {communityRuns.slice(0, 6).map((run) => (
+                <div
+                  key={run.id}
+                  className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-white p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                    <span className="font-semibold text-[#141413]">
+                      {run.os} · {run.cpu}
+                    </span>
+                    <span className="rounded-full bg-[#FAF8F5] px-2 py-0.5 font-mono text-[10.5px] text-[#57534E]">
+                      {run.platform}
+                    </span>
+                  </div>
+                  <div className="mt-2 space-y-1">
+                    {run.metrics.slice(0, 3).map((m) => (
+                      <div key={m.area} className="flex items-center justify-between gap-2 text-[11.5px]">
+                        <span className="truncate text-[#57534E]">{m.area}</span>
+                        <span className="shrink-0 font-mono text-[#1D4ED8]">{m.measured}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ))}
             </div>

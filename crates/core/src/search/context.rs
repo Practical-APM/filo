@@ -193,6 +193,21 @@ pub fn build_screen_context_snapshot(
         };
     }
 
+    if let Some(doc_path) = document_hint.as_deref() {
+        let fname = std::path::Path::new(doc_path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(doc_path);
+        if crate::guardrails::is_sensitive_path(doc_path, fname, blocked_apps) {
+            return ScreenContextSnapshot {
+                app_name,
+                bundle_id,
+                suppressed_reason: Some("Screen context paused for sensitive document".to_string()),
+                ..ScreenContextSnapshot::default()
+            };
+        }
+    }
+
     let entities = extract_screen_entities(
         window_title.as_deref(),
         document_hint.as_deref(),
@@ -201,12 +216,17 @@ pub fn build_screen_context_snapshot(
     let clean_title = window_title
         .as_deref()
         .map(strip_app_chrome_suffix)
+        .map(|s| crate::guardrails::scrub_secrets(&s))
         .filter(|s| !s.is_empty());
 
     let summary_label = match (app_name.as_deref(), clean_title.as_deref()) {
         (Some(app), Some(title)) => {
             let short_title: String = title.chars().take(34).collect();
-            let ellipsis = if title.chars().count() > 34 { "…" } else { "" };
+            let ellipsis = if title.chars().count() > 34 {
+                "…"
+            } else {
+                ""
+            };
             Some(format!("{app} · {short_title}{ellipsis}"))
         }
         (Some(app), None) => entities
@@ -220,7 +240,7 @@ pub fn build_screen_context_snapshot(
         app_name,
         bundle_id,
         window_title: clean_title,
-        document_hint,
+        document_hint: document_hint.map(|d| crate::guardrails::scrub_secrets(&d)),
         focused_excerpt: focused_excerpt.map(|s| crate::guardrails::scrub_secrets(&s)),
         entities,
         summary_label,
@@ -242,7 +262,16 @@ pub fn screen_context_expansion_terms(
     }
 
     let deictic_cues = [
-        "this", "that", "their", "them", "same", "current", "here", "she", "he", "mentioned",
+        "this",
+        "that",
+        "their",
+        "them",
+        "same",
+        "current",
+        "here",
+        "she",
+        "he",
+        "mentioned",
         "asked",
     ];
     let has_deictic = lower_q
@@ -270,7 +299,13 @@ pub fn screen_context_expansion_terms(
     ];
     let non_stop_words: Vec<&str> = lower_q
         .split_whitespace()
-        .filter(|w| w.len() >= 2 && !matches!(*w, "my" | "the" | "a" | "an" | "latest" | "last" | "find" | "pull" | "attach"))
+        .filter(|w| {
+            w.len() >= 2
+                && !matches!(
+                    *w,
+                    "my" | "the" | "a" | "an" | "latest" | "last" | "find" | "pull" | "attach"
+                )
+        })
         .collect();
     let sparse_generic = non_stop_words.len() <= 2
         && non_stop_words
@@ -613,8 +648,15 @@ mod tests {
             &[],
         );
         assert!(snap.suppressed_reason.is_none());
-        assert!(snap.entities.iter().any(|e| e.eq_ignore_ascii_case("Horizon")));
-        assert!(snap.summary_label.as_deref().unwrap_or("").contains("Horizon"));
+        assert!(snap
+            .entities
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case("Horizon")));
+        assert!(snap
+            .summary_label
+            .as_deref()
+            .unwrap_or("")
+            .contains("Horizon"));
 
         let expanded = screen_context_expansion_terms("attach contract for this email", &snap);
         assert!(!expanded.is_empty());

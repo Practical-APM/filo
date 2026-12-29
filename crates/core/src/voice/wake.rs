@@ -22,7 +22,9 @@ use earshot::{Detector, FRAME_SIZE};
 use realfft::RealFftPlanner;
 use serde::{Deserialize, Serialize};
 
-use super::{build_slaney_mel_filters, BiquadHighPass, LocalAsrEngine, StreamingResampler, SAMPLE_RATE_16K};
+use super::{
+    build_slaney_mel_filters, BiquadHighPass, LocalAsrEngine, StreamingResampler, SAMPLE_RATE_16K,
+};
 use crate::search::strip_wake_prefix;
 use crate::{FiloError, Result};
 
@@ -71,8 +73,8 @@ impl WakeVoiceprintProfile {
     }
 }
 
-/// Returns `true` when an audio input device name looks like a Bluetooth HFP/SCO headset
-/// that would drop A2DP audio output quality to 16 kHz mono if held open continuously.
+/// Returns `true` when an audio input device looks like Bluetooth HFP/SCO or low-rate wireless
+/// comms hardware that would degrade A2DP playback if held continuously.
 pub fn is_bluetooth_hfp_device(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     [
@@ -81,14 +83,36 @@ pub fn is_bluetooth_hfp_device(name: &str) -> bool {
         "hands-free",
         "handset",
         "hfp",
+        "ag audio",
         "bluetooth",
+        "headset",
         "sony wh",
         "sony wf",
         "bose qc",
         "bose nc",
+        "sennheiser",
+        "shokz",
+        "soundcore",
+        "marshall",
         "jabra",
         "galaxy buds",
         "pixel buds",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+fn is_virtual_audio_device(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    [
+        "blackhole",
+        "soundflower",
+        "vb-cable",
+        "vb-audio",
+        "loopback",
+        "krisp",
+        "virtual",
+        "obs-audio",
     ]
     .iter()
     .any(|kw| lower.contains(kw))
@@ -105,7 +129,14 @@ pub fn select_hands_free_input_device(preferred_id: Option<&str>) -> Result<cpal
                     .description()
                     .map(|d| d.name().to_string())
                     .unwrap_or_default();
-                if name.eq_ignore_ascii_case(pref) && !is_bluetooth_hfp_device(&name) {
+                let rate = dev
+                    .default_input_config()
+                    .map(|c| c.sample_rate())
+                    .unwrap_or(0);
+                if name.eq_ignore_ascii_case(pref)
+                    && !is_bluetooth_hfp_device(&name)
+                    && rate > 24_000
+                {
                     return Ok(dev);
                 }
             }
@@ -119,7 +150,14 @@ pub fn select_hands_free_input_device(preferred_id: Option<&str>) -> Result<cpal
                 .description()
                 .map(|d| d.name().to_string())
                 .unwrap_or_default();
-            if is_bluetooth_hfp_device(&name) {
+            let rate = dev
+                .default_input_config()
+                .map(|c| c.sample_rate())
+                .unwrap_or(0);
+            if is_bluetooth_hfp_device(&name) || rate <= 24_000 {
+                continue;
+            }
+            if is_virtual_audio_device(&name) {
                 continue;
             }
             let lower = name.to_ascii_lowercase();
@@ -129,13 +167,8 @@ pub fn select_hands_free_input_device(preferred_id: Option<&str>) -> Result<cpal
                 || lower.contains("microphone array")
             {
                 30
-            } else if !lower.contains("blackhole")
-                && !lower.contains("soundflower")
-                && !lower.contains("virtual")
-            {
-                20
             } else {
-                5
+                20
             };
             non_bt_candidates.push((priority, dev));
         }
@@ -145,13 +178,17 @@ pub fn select_hands_free_input_device(preferred_id: Option<&str>) -> Result<cpal
         return Ok(best);
     }
 
-    // Check default input only if it is NOT Bluetooth HFP
+    // Check default input only if it is wideband & non-Bluetooth & non-virtual
     if let Some(def) = host.default_input_device() {
         let name = def
             .description()
             .map(|d| d.name().to_string())
             .unwrap_or_default();
-        if !is_bluetooth_hfp_device(&name) {
+        let rate = def
+            .default_input_config()
+            .map(|c| c.sample_rate())
+            .unwrap_or(0);
+        if !is_bluetooth_hfp_device(&name) && !is_virtual_audio_device(&name) && rate > 24_000 {
             return Ok(def);
         }
     }
@@ -197,22 +234,43 @@ pub fn extract_wake_fingerprint(samples_16k: &[f32]) -> Vec<[f32; WAKE_NUM_MELS]
         return Vec::new();
     }
 
-    // Trim leading & trailing silence inside the speech burst cleanly
-    let peak = samples_16k
+    // Remove sub-80 Hz rumble first, then isolate the spoken envelope by 10ms frame RMS
+    // above the room noise floor so laptop background hum never pads templates to 120 frames.
+    let mut hp = BiquadHighPass::new(SAMPLE_RATE_16K as f32, 85.0);
+    let hp_samples: Vec<f32> = samples_16k.iter().map(|&s| hp.process(s)).collect();
+    let mut win_rms: Vec<f32> = hp_samples
+        .chunks(WAKE_FRAME_SHIFT)
+        .map(|c| (c.iter().map(|&s| s * s).sum::<f32>() / c.len() as f32).sqrt())
+        .collect();
+    let mut nz: Vec<f32> = win_rms.iter().copied().filter(|&r| r > 1e-6).collect();
+    let (floor_rms, speech_rms) = if nz.is_empty() {
+        (0.0, 0.0)
+    } else {
+        nz.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        (
+            nz[((nz.len() - 1) * 20) / 100],
+            nz[((nz.len() - 1) * 92) / 100],
+        )
+    };
+    let gate = if speech_rms <= 1e-6 {
+        1e-5
+    } else if speech_rms >= floor_rms * 1.28 {
+        (floor_rms * 1.18)
+            .max(speech_rms * 0.22)
+            .min(speech_rms * 0.55)
+            .max(1e-5)
+    } else {
+        (speech_rms * 0.45).max(1e-5)
+    };
+    let first_win = win_rms.iter().position(|&r| r >= gate).unwrap_or(0);
+    let last_win = win_rms
         .iter()
-        .fold(0.0_f32, |m, &s| m.max(s.abs()))
-        .max(1e-5);
-    let gate = peak * 0.08;
-    let first = samples_16k
-        .iter()
-        .position(|&s| s.abs() >= gate)
-        .unwrap_or(0)
-        .saturating_sub(320);
-    let last = samples_16k
-        .iter()
-        .rposition(|&s| s.abs() >= gate)
-        .map_or(samples_16k.len(), |i| (i + 320).min(samples_16k.len()));
-    let active = &samples_16k[first..last];
+        .rposition(|&r| r >= gate)
+        .unwrap_or_else(|| win_rms.len().saturating_sub(1));
+    let first = (first_win * WAKE_FRAME_SHIFT).saturating_sub(1_280);
+    let last = (((last_win + 1) * WAKE_FRAME_SHIFT) + 1_600).min(hp_samples.len());
+    win_rms.clear();
+    let active = &hp_samples[first..last];
     if active.len() < WAKE_FRAME_LEN + WAKE_FRAME_SHIFT * 4 {
         return Vec::new();
     }
@@ -282,7 +340,7 @@ pub fn dtw_wake_similarity(a: &[[f32; WAKE_NUM_MELS]], b: &[[f32; WAKE_NUM_MELS]
         return 0.0;
     }
     let len_ratio = a.len().max(b.len()) as f32 / a.len().min(b.len()) as f32;
-    if len_ratio > 2.4 {
+    if len_ratio > 3.8 {
         return 0.0;
     }
     let n = a.len();
@@ -349,42 +407,99 @@ pub fn match_wake_profile(profile: &WakeVoiceprintProfile, candidate_16k: &[f32]
 }
 
 /// Result of verifying a Tier-1 wake candidate via silent Stage-2 ASR prefix matching.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum WakeVerificationOutcome {
-    /// Wake-only (`"Hey Fi/o"`) -> pop overlay immediately listening for query.
-    WakeAndListen,
+    /// Wake-only (`"Hey Fi/o"`) -> carries zero-gap post-wake audio captured during Stage-2 verification.
+    WakeAndListen(Vec<f32>),
     /// One-breath query (`"Hey Fi/o find Q4 deck"`) -> pop overlay & run query immediately.
     OneBreathQuery(String),
     /// Borderline room noise / non-wake utterance -> silently ignore without popping UI.
     Rejected,
 }
 
+fn strip_profile_or_default_wake(tx: &str, wake_phrase: &str) -> (bool, String) {
+    let custom = wake_phrase.trim();
+    let custom_lower = custom.to_ascii_lowercase();
+    if !custom_lower.is_empty() && custom_lower != "hey fi/o" && custom_lower != "hey filo" {
+        let tx_trim = tx.trim();
+        let tx_lower = tx_trim.to_ascii_lowercase();
+        let cleaned_phrase: String = custom_lower
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == ' ' {
+                    c
+                } else {
+                    ' '
+                }
+            })
+            .collect();
+        let phrase_norm = cleaned_phrase
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let tx_words: Vec<&str> = tx_trim.split_whitespace().collect();
+        let norm_words: Vec<String> = tx_words
+            .iter()
+            .map(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        let p_words: Vec<&str> = phrase_norm.split_whitespace().collect();
+        if !p_words.is_empty() && norm_words.len() >= p_words.len() {
+            let prefix = norm_words[..p_words.len()].join(" ");
+            if prefix == phrase_norm || tx_lower.starts_with(&custom_lower) {
+                return (true, tx_words[p_words.len()..].join(" ").trim().to_string());
+            }
+        }
+    }
+    strip_wake_prefix(tx)
+}
+
 /// Stage-2 guard verifying spoken wake audio via local Parakeet ASR before flashing UI on
-/// borderline candidates, and stripping the wake phrase cleanly when user speaks in one breath.
+/// candidates, and stripping the wake phrase cleanly when user speaks in one breath.
 pub fn verify_wake_audio_stage2(
     asr: &LocalAsrEngine,
     audio_16k: &[f32],
     voice_hints: &[String],
     noise_mode: &str,
 ) -> WakeVerificationOutcome {
-    let Ok(tx) = asr.transcribe_with_hints_and_mode(audio_16k, voice_hints, noise_mode) else {
+    verify_wake_audio_stage2_with_phrase(asr, audio_16k, voice_hints, noise_mode, "Hey Fi/o")
+}
+
+pub fn verify_wake_audio_stage2_with_phrase(
+    asr: &LocalAsrEngine,
+    audio_16k: &[f32],
+    voice_hints: &[String],
+    noise_mode: &str,
+    wake_phrase: &str,
+) -> WakeVerificationOutcome {
+    // Stage-2 wake check runs on clean HPF burst audio; avoid "auto" RNNoise mangling
+    // soft/whispered wake phrases unless user explicitly forced "always" denoise.
+    let wake_noise_mode = if noise_mode.trim().eq_ignore_ascii_case("always") {
+        "always"
+    } else {
+        "off"
+    };
+    let Ok(tx) = asr.transcribe_with_hints_and_mode(audio_16k, voice_hints, wake_noise_mode) else {
         return WakeVerificationOutcome::Rejected;
     };
-    let (matched, rest) = strip_wake_prefix(&tx);
+    let (matched, rest) = strip_profile_or_default_wake(&tx, wake_phrase);
     if !matched {
         return WakeVerificationOutcome::Rejected;
     }
     if rest.trim().is_empty() {
-        WakeVerificationOutcome::WakeAndListen
+        WakeVerificationOutcome::WakeAndListen(Vec::new())
     } else {
         WakeVerificationOutcome::OneBreathQuery(rest)
     }
 }
 
 /// Background Tier 0/1 `"Hey Fi/o"` wake listener using locked built-in mic, `earshot` VAD gate,
-/// and 2.0-second circular ring buffer.
+/// and 2.0-second circular ring buffer with zero-gap post-wake pre-roll preservation.
 pub struct HandsFreeListener {
     stop_flag: Arc<AtomicBool>,
+    alive_flag: Arc<AtomicBool>,
     echo_mute_until_ms: Arc<AtomicU64>,
     _worker: Option<JoinHandle<()>>,
 }
@@ -421,6 +536,11 @@ impl HandsFreeListener {
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_worker = Arc::clone(&stop_flag);
+        let alive_flag = Arc::new(AtomicBool::new(true));
+        let worker_alive = Arc::clone(&alive_flag);
+        let stream_failed = Arc::new(AtomicBool::new(false));
+        let stream_err_flag = Arc::clone(&stream_failed);
+        let stream_err_flag2 = Arc::clone(&stream_failed);
         let echo_mute_until_ms = Arc::new(AtomicU64::new(0));
         let echo_guard = Arc::clone(&echo_mute_until_ms);
 
@@ -435,7 +555,9 @@ impl HandsFreeListener {
                     use ringbuf::traits::Producer;
                     let _ = prod.push_slice(data);
                 },
-                |_| {},
+                move |_| {
+                    stream_err_flag.store(true, Ordering::Relaxed);
+                },
                 None,
             ),
             cpal::SampleFormat::I16 => device.build_input_stream(
@@ -446,11 +568,15 @@ impl HandsFreeListener {
                         let _ = prod.try_push(f32::from(s) / 32_768.0);
                     }
                 },
-                |_| {},
+                move |_| {
+                    stream_err_flag2.store(true, Ordering::Relaxed);
+                },
                 None,
             ),
             _ => {
-                return Err(FiloError::Audio("Unsupported mic sample format".to_string()));
+                return Err(FiloError::Audio(
+                    "Unsupported mic sample format".to_string(),
+                ));
             }
         }
         .map_err(|e| FiloError::Audio(format!("wake mic stream error: {e}")))?;
@@ -475,17 +601,31 @@ impl HandsFreeListener {
                 let mut voiced_frames = 0usize;
                 let mut silence_frames = 0usize;
                 let mut burst_frames = 0usize;
+                let mut noise_floor = 0.0035_f32;
+                let legacy_templates = profile.templates.iter().all(|t| t.len() >= 115);
                 let mut burst_16k: Vec<f32> = Vec::with_capacity(SAMPLE_RATE_16K as usize * 3);
                 let mut scratch_raw = vec![0.0_f32; 4096];
                 let mut scratch_mono = Vec::with_capacity(2048);
+                let mut stalled_ticks = 0usize;
+                let wake_phrase = profile.wake_phrase.clone();
 
                 while !stop_worker.load(Ordering::Relaxed) {
+                    if stream_failed.load(Ordering::Relaxed) {
+                        worker_alive.store(false, Ordering::Release);
+                        return;
+                    }
                     use ringbuf::traits::Consumer;
                     let n = cons.pop_slice(&mut scratch_raw);
                     if n == 0 {
+                        stalled_ticks += 1;
+                        if stalled_ticks > 200 {
+                            worker_alive.store(false, Ordering::Release);
+                            return;
+                        }
                         std::thread::sleep(Duration::from_millis(16));
                         continue;
                     }
+                    stalled_ticks = 0;
 
                     // Skip wake evaluation across Fi/o's own acoustic chime tail
                     if now_ms() < echo_guard.load(Ordering::Relaxed) {
@@ -515,14 +655,17 @@ impl HandsFreeListener {
                         let mut frame = [0.0_f32; FRAME_SIZE];
                         frame.copy_from_slice(&vad_buf[..FRAME_SIZE]);
                         vad_buf.drain(..FRAME_SIZE);
-                        let active = vad.predict(&frame[..]).as_f32() >= 0.45;
+                        let vad_score = vad.predict(&frame[..]).as_f32();
                         let rms =
                             (frame.iter().map(|&x| x * x).sum::<f32>() / FRAME_SIZE as f32).sqrt();
 
                         if !in_speech {
-                            if active && rms > 0.008 {
+                            let onset_hit = (vad_score >= 0.42
+                                && rms > (noise_floor * 1.25).max(0.0020))
+                                || (vad_score >= 0.62 && rms > (noise_floor * 1.14).max(0.0012));
+                            if onset_hit {
                                 voiced_frames += 1;
-                                if voiced_frames >= 5 {
+                                if voiced_frames >= 4 {
                                     in_speech = true;
                                     silence_frames = 0;
                                     burst_frames = voiced_frames;
@@ -533,18 +676,23 @@ impl HandsFreeListener {
                                 }
                             } else {
                                 voiced_frames = 0;
+                                noise_floor = if rms < noise_floor {
+                                    noise_floor * 0.85 + rms * 0.15
+                                } else {
+                                    noise_floor * 0.96 + rms.min(noise_floor * 1.8) * 0.04
+                                };
                             }
                         } else {
                             burst_frames += 1;
-                            if active && rms > 0.006 {
+                            if vad_score >= 0.35 && rms > (noise_floor * 1.14).max(0.0014) {
                                 silence_frames = 0;
                             } else {
                                 silence_frames += 1;
                             }
 
-                            // Evaluate once speech burst ends (~360ms silence) OR reaches 2.4s one-breath cap
-                            let burst_ended = (silence_frames >= 22 && burst_frames >= 18)
-                                || burst_frames >= 150;
+                            // Evaluate once speech burst ends (~288ms silence) OR reaches ~2.5s one-breath cap
+                            let burst_ended =
+                                (silence_frames >= 18 && burst_frames >= 15) || burst_frames >= 155;
                             if burst_ended {
                                 in_speech = false;
                                 voiced_frames = 0;
@@ -552,24 +700,43 @@ impl HandsFreeListener {
 
                                 if burst_16k.len() >= 4_800 && !profile.templates.is_empty() {
                                     let score = match_wake_profile(&profile, &burst_16k);
-                                    if score >= 0.62 {
-                                        let outcome = if score >= 0.86
-                                            && burst_16k.len() <= SAMPLE_RATE_16K as usize + 3_200
-                                        {
-                                            // Crisp wake-only match -> wake in <180ms without waiting on ASR
-                                            WakeVerificationOutcome::WakeAndListen
-                                        } else {
-                                            verify_wake_audio_stage2(
-                                                &asr,
-                                                &burst_16k,
-                                                &hints,
-                                                &noise_mode,
-                                            )
-                                        };
+                                    if legacy_templates || score >= 0.35 {
+                                        let mut outcome = verify_wake_audio_stage2_with_phrase(
+                                            &asr,
+                                            &burst_16k,
+                                            &hints,
+                                            &noise_mode,
+                                            &wake_phrase,
+                                        );
+                                        if matches!(
+                                            outcome,
+                                            WakeVerificationOutcome::WakeAndListen(_)
+                                        ) {
+                                            let mut trailing = Vec::new();
+                                            loop {
+                                                let more = cons.pop_slice(&mut scratch_raw);
+                                                if more == 0 {
+                                                    break;
+                                                }
+                                                scratch_mono.clear();
+                                                for fr in
+                                                    scratch_raw[..more].chunks(channels.max(1))
+                                                {
+                                                    let sum: f32 = fr.iter().copied().sum();
+                                                    scratch_mono
+                                                        .push(sum / (channels.max(1) as f32));
+                                                }
+                                                for s in resampler.push_mono(&scratch_mono) {
+                                                    trailing.push(hp.process(s));
+                                                }
+                                            }
+                                            outcome =
+                                                WakeVerificationOutcome::WakeAndListen(trailing);
+                                        }
                                         if outcome != WakeVerificationOutcome::Rejected {
-                                            // Release wake mic stream completely before opening query capture.
                                             drop(keep_stream.take());
                                             stop_worker.store(true, Ordering::Relaxed);
+                                            worker_alive.store(false, Ordering::Release);
                                             on_wake(outcome);
                                             return;
                                         }
@@ -580,13 +747,19 @@ impl HandsFreeListener {
                         }
                     }
                 }
+                worker_alive.store(false, Ordering::Release);
             })?;
 
         Ok(Self {
             stop_flag,
+            alive_flag,
             echo_mute_until_ms,
             _worker: Some(worker),
         })
+    }
+
+    pub fn is_alive(&self) -> bool {
+        self.alive_flag.load(Ordering::Acquire) && !self.stop_flag.load(Ordering::Acquire)
     }
 
     pub fn suppress_echo_for(&self, millis: u64) {
@@ -628,6 +801,30 @@ pub fn play_soft_earcon(kind: &str) {
                             0.065 * env * (2.0 * std::f32::consts::PI * freq_hz * t).sin()
                         } else {
                             0.0
+                        };
+                        for ch in frame {
+                            *ch = sample;
+                        }
+                    }
+                },
+                |_| {},
+                None,
+            ),
+            cpal::SampleFormat::I16 => dev.build_output_stream(
+                stream_cfg,
+                move |out: &mut [i16], _| {
+                    for frame in out.chunks_mut(chans.max(1)) {
+                        let sample = if cursor < total_frames {
+                            let t = cursor as f32 / rate;
+                            let progress = cursor as f32 / total_frames as f32;
+                            let env = (std::f32::consts::PI * progress).sin();
+                            cursor += 1;
+                            (0.065
+                                * env
+                                * (2.0 * std::f32::consts::PI * freq_hz * t).sin()
+                                * 32767.0) as i16
+                        } else {
+                            0
                         };
                         for ch in frame {
                             *ch = sample;
@@ -689,10 +886,12 @@ mod tests {
             } else {
                 0.35
             };
-            let s1 = env * ((2.0 * std::f32::consts::PI * 220.0 * t).sin()
-                + 0.4 * (2.0 * std::f32::consts::PI * 880.0 * t).sin());
-            let s2 = env * ((2.0 * std::f32::consts::PI * 228.0 * t).sin()
-                + 0.35 * (2.0 * std::f32::consts::PI * 860.0 * t).sin());
+            let s1 = env
+                * ((2.0 * std::f32::consts::PI * 220.0 * t).sin()
+                    + 0.4 * (2.0 * std::f32::consts::PI * 880.0 * t).sin());
+            let s2 = env
+                * ((2.0 * std::f32::consts::PI * 228.0 * t).sin()
+                    + 0.35 * (2.0 * std::f32::consts::PI * 860.0 * t).sin());
             wake_a.push(s1);
             wake_b.push(s2);
         }
@@ -710,5 +909,143 @@ mod tests {
             sim_match > sim_other && sim_match > 0.70,
             "expected enrolled wake ({sim_match:.3}) > unrelated ({sim_other:.3})"
         );
+    }
+
+    #[test]
+    fn extract_wake_fingerprint_isolates_speech_from_noisy_calibration() {
+        // Simulate a 2.5s real calibration clip: 1.1s laptop noise (with 0.023 impulse spike) +
+        // 0.65s spoken "Hey Fi/o" envelope + 0.75s trailing laptop noise.
+        let mut noisy_clip = Vec::with_capacity(40_000);
+        let mut seed: u32 = 0x91e1_0da5;
+        for i in 0..40_000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let white = ((seed >> 9) as f32 / ((1u32 << 23) as f32)) * 2.0 - 1.0;
+            let mut s = white * 0.0045;
+            if i == 3_200 {
+                s += 0.023;
+            }
+            if (17_600..28_000).contains(&i) {
+                let t = (i - 17_600) as f32 / 16_000.0;
+                s += 0.065
+                    * ((2.0 * std::f32::consts::PI * 210.0 * t).sin()
+                        + 0.45 * (2.0 * std::f32::consts::PI * 920.0 * t).sin());
+            }
+            noisy_clip.push(s);
+        }
+
+        let mut clean_burst = Vec::with_capacity(11_200);
+        for i in 0..11_200 {
+            let t = i as f32 / 16_000.0;
+            let env = if (800..10_400).contains(&i) {
+                0.05
+            } else {
+                0.0
+            };
+            clean_burst.push(
+                env * ((2.0 * std::f32::consts::PI * 215.0 * t).sin()
+                    + 0.45 * (2.0 * std::f32::consts::PI * 910.0 * t).sin()),
+            );
+        }
+
+        let fp_noisy = extract_wake_fingerprint(&noisy_clip);
+        assert!(
+            fp_noisy.len() < 105 && fp_noisy.len() >= 45,
+            "calibration fingerprint should isolate spoken word instead of padding 120 room-noise frames (got {})",
+            fp_noisy.len()
+        );
+        let mut prof = WakeVoiceprintProfile::default();
+        enroll_wake_sample(&mut prof, &noisy_clip).unwrap();
+        let sim = match_wake_profile(&prof, &clean_burst);
+        assert!(
+            sim >= 0.65,
+            "expected room-trimmed enrollment to match clean wake cleanly, got {sim:.3}"
+        );
+    }
+
+    #[test]
+    #[ignore = "audits real user wake_voiceprint.json and Stage-2 Parakeet on spoken Hey Fi/o"]
+    fn live_wake_and_stage2_hey_filo_audit() {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+        let app_support =
+            std::path::PathBuf::from(home).join("Library/Application Support/com.filo.app");
+        let vp_path = app_support.join("wake_voiceprint.json");
+        if vp_path.exists() {
+            let prof: WakeVoiceprintProfile =
+                serde_json::from_slice(&fs::read(&vp_path).expect("read wake profile"))
+                    .expect("parse wake profile");
+            let lens: Vec<usize> = prof.templates.iter().map(Vec::len).collect();
+            eprintln!(
+                "LIVE USER WAKE PROFILE: templates={} lens={lens:?}",
+                prof.templates.len()
+            );
+            for i in 0..prof.templates.len() {
+                for j in (i + 1)..prof.templates.len() {
+                    let s = dtw_wake_similarity(&prof.templates[i], &prof.templates[j]);
+                    eprintln!("  pair ({i},{j}) dtw={s:.3}");
+                }
+            }
+        }
+        let models_dir = app_support.join("models");
+        let engine = LocalAsrEngine::new(models_dir);
+        if !engine.is_available() || !std::path::Path::new("/usr/bin/say").exists() {
+            eprintln!("Skipping Parakeet Stage-2 live audit: models or say missing");
+            return;
+        }
+        let tmp = tempfile::tempdir().expect("tempdir");
+        for (tag, phrase, scale) in [
+            ("wake_normal", "Hey filo", 0.14_f32),
+            ("wake_whisper_scale", "Hey filo", 0.025_f32),
+            (
+                "wake_one_breath",
+                "Hey filo find Q4 forecast model",
+                0.14_f32,
+            ),
+            (
+                "non_wake_chat",
+                "Please send the email after lunch",
+                0.14_f32,
+            ),
+        ] {
+            let aiff = tmp.path().join(format!("{tag}.aiff"));
+            let wav = tmp.path().join(format!("{tag}.wav"));
+            assert!(std::process::Command::new("/usr/bin/say")
+                .args(["-o", aiff.to_str().unwrap(), phrase])
+                .status()
+                .expect("say")
+                .success());
+            assert!(std::process::Command::new("/usr/bin/afconvert")
+                .args([
+                    "-f",
+                    "WAVE",
+                    "-d",
+                    "LEF32@16000",
+                    "-c",
+                    "1",
+                    aiff.to_str().unwrap(),
+                    wav.to_str().unwrap()
+                ])
+                .status()
+                .expect("afconvert")
+                .success());
+            let bytes = std::fs::read(&wav).unwrap();
+            let pos = bytes.windows(4).position(|w| w == b"data").unwrap();
+            let mut pcm: Vec<f32> = bytes[pos + 8..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c) * scale)
+                .collect();
+            let mut seed: u32 = 0x1234_5678;
+            for s in &mut pcm {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let white = ((seed >> 9) as f32 / ((1u32 << 23) as f32)) * 2.0 - 1.0;
+                *s += white * 0.0045;
+            }
+            let raw_tx = engine
+                .transcribe_with_hints_and_mode(&pcm, &[], "off")
+                .unwrap_or_default();
+            let stage2 = verify_wake_audio_stage2(&engine, &pcm, &[], "auto");
+            eprintln!("[{tag}] scale={scale} raw_tx='{raw_tx}' -> stage2={stage2:?}");
+        }
     }
 }

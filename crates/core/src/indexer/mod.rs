@@ -31,6 +31,13 @@ pub const IGNORED_DIRS: &[&str] = &[
     "target",
     "build",
     "dist",
+    "out",
+    "coverage",
+    "vendor",
+    ".next",
+    ".nuxt",
+    ".turbo",
+    ".cache",
     ".DS_Store",
     "__pycache__",
     "venv",
@@ -102,7 +109,7 @@ pub fn file_content_hash(path: &Path, size_bytes: u64) -> Option<String> {
     Some(hasher.finalize().to_hex().to_string())
 }
 
-/// Build caches, OS junk, and incomplete download extensions excluded from indexing.
+/// Build caches, OS junk, web fonts/bundles, lockfiles, and incomplete downloads excluded from indexing.
 pub const IGNORED_FILE_SUFFIXES: &[&str] = &[
     ".tsbuildinfo",
     ".pyc",
@@ -111,6 +118,23 @@ pub const IGNORED_FILE_SUFFIXES: &[&str] = &[
     ".part",
     ".crdownload",
     ".download",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".eot",
+    ".dmg",
+    ".pkg",
+    ".iso",
+    ".min.js",
+    ".min.css",
+    ".map",
+    "cargo.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    ".o",
+    ".a",
 ];
 
 /// Returns `true` if a path component should be ignored during indexing.
@@ -569,19 +593,19 @@ fn index_file_content(
     ocr_enabled: bool,
 ) -> (bool, bool) {
     let is_cloud_stub = meta.content_hash.as_deref() == Some("cloud-stub");
-    if is_cloud_stub {
-        meta.content_hash = None;
-    }
     let fmt = classify_extension(path);
-    let ocr_active = deep_parse && ocr_enabled && !is_cloud_stub;
-    let ocr_pending_for_format =
-        ocr_active && matches!(fmt, SupportedFormat::Image | SupportedFormat::Pdf);
+    let deep_parse_this =
+        deep_parse && !is_cloud_stub && !matches!(fmt, SupportedFormat::MetadataOnly);
+    let ocr_pending_for_format = deep_parse_this
+        && ocr_enabled
+        && matches!(fmt, SupportedFormat::Image | SupportedFormat::Pdf);
 
     if !db
-        .needs_reindex_with_ocr(
+        .needs_reindex_with_mode(
             &meta.uri,
             meta.modified_at,
             meta.size_bytes,
+            deep_parse_this,
             ocr_pending_for_format,
         )
         .unwrap_or(true)
@@ -589,21 +613,35 @@ fn index_file_content(
         return (false, false);
     }
 
-    if is_cloud_stub || matches!(fmt, SupportedFormat::MetadataOnly) {
+    if is_cloud_stub {
+        meta.content_hash = Some(format!(
+            "cloud-stub:{}:{}",
+            meta.size_bytes, meta.modified_at
+        ));
         let stored = db
-            .upsert_indexed_file_with_ocr(&meta, &crate::parsers::ParsedDocument::default(), true)
+            .upsert_indexed_file_with_ocr(&meta, &crate::parsers::ParsedDocument::default(), false)
+            .is_ok();
+        return (stored, false);
+    }
+
+    if matches!(fmt, SupportedFormat::MetadataOnly) || !deep_parse {
+        meta.content_hash = Some(format!("meta:{}:{}", meta.size_bytes, meta.modified_at));
+        let stored = db
+            .upsert_indexed_file_with_ocr(&meta, &crate::parsers::ParsedDocument::default(), false)
             .is_ok();
         return (stored, false);
     }
 
     meta.content_hash = file_content_hash(path, meta.size_bytes);
-    let parsed = if deep_parse {
-        parse_file_with_options(path, meta.size_bytes, pdfium_dir, ocr_enabled).unwrap_or_default()
-    } else {
-        crate::parsers::ParsedDocument::default()
-    };
+    let parsed =
+        parse_file_with_options(path, meta.size_bytes, pdfium_dir, ocr_enabled).unwrap_or_default();
+    let had_ocr_or_pdfium_err = parsed
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("ocr_error:") || w.contains("libpdfium unavailable"));
+    let mark_ocr_done = ocr_pending_for_format && !had_ocr_or_pdfium_err;
     let stored = db
-        .upsert_indexed_file_with_ocr(&meta, &parsed, ocr_active || !ocr_pending_for_format)
+        .upsert_indexed_file_with_ocr(&meta, &parsed, mark_ocr_done)
         .is_ok();
     (stored, ocr_pending_for_format)
 }
@@ -910,6 +948,7 @@ fn run_stage2_embedding_loop(
         return;
     };
 
+    let mut consecutive_errors = 0u32;
     while !stop_flag.load(Ordering::Relaxed) {
         if !semantic_enabled.load(Ordering::Relaxed) || embedder.is_search_active() {
             thread::sleep(Duration::from_millis(120));
@@ -919,6 +958,7 @@ fn run_stage2_embedding_loop(
         if embedder.is_available() {
             if let Ok(pending) = db.unembedded_chunks(8) {
                 if !pending.is_empty() {
+                    let mut hit_err = false;
                     for (chunk_id, file_id, content) in pending {
                         if stop_flag.load(Ordering::Relaxed) {
                             return;
@@ -937,14 +977,26 @@ fn run_stage2_embedding_loop(
                         }
                         match embedder.embed_background(&content) {
                             Ok(Some(vec)) => {
+                                consecutive_errors = 0;
                                 let _ = db.insert_chunk_embedding(chunk_id, &file_id, &vec);
                             }
                             Ok(None) => {
                                 thread::sleep(Duration::from_millis(80));
                             }
-                            Err(_) => {}
+                            Err(err) => {
+                                consecutive_errors = consecutive_errors.saturating_add(1);
+                                if consecutive_errors == 1 || consecutive_errors.is_multiple_of(5) {
+                                    eprintln!("[filo-embedder] background embed error ({consecutive_errors}): {err}");
+                                }
+                                hit_err = true;
+                                break;
+                            }
                         }
                         thread::sleep(Duration::from_millis(60));
+                    }
+                    if hit_err {
+                        let backoff_ms = 250_u64.saturating_mul(1_u64 << consecutive_errors.min(5));
+                        thread::sleep(Duration::from_millis(backoff_ms.min(8_000)));
                     }
                     continue;
                 }
@@ -1213,5 +1265,40 @@ mod tests {
 
         let (count, _) = db.stats().expect("stats");
         assert_eq!(count, 1, "FullScan queued after ProcessPaths must execute");
+
+        assert!(is_ignored_component("bundle.woff2"));
+        assert!(is_ignored_component("app.min.js"));
+        assert!(is_ignored_component("Cargo.lock"));
+        assert!(is_ignored_component("package-lock.json"));
+        assert!(is_ignored_component("vendor"));
+    }
+
+    #[test]
+    fn metadata_only_and_cloud_stub_do_not_trigger_infinite_reindex_loops() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bin = dir.path().join("archive.bin");
+        let txt = dir.path().join("notes.txt");
+        std::fs::write(&bin, [0u8, 1, 2, 3, 4]).unwrap();
+        std::fs::write(&txt, "Quarterly operations roadmap notes.").unwrap();
+
+        let mut db = Database::open_in_memory().expect("open db");
+        let (_, meta_bin) = collect_metadata(&bin, &[dir.path().to_path_buf()], None).unwrap();
+        let (_, meta_txt) = collect_metadata(&txt, &[dir.path().to_path_buf()], None).unwrap();
+
+        assert!(index_file_content(&mut db, &bin, meta_bin.clone(), None, true, false).0);
+        assert!(
+            !index_file_content(&mut db, &bin, meta_bin, None, true, false).0,
+            "second pass on unchanged MetadataOnly file must not re-index endlessly"
+        );
+
+        assert!(index_file_content(&mut db, &txt, meta_txt.clone(), None, false, false).0);
+        assert!(
+            !index_file_content(&mut db, &txt, meta_txt.clone(), None, false, false).0,
+            "second metadata-only scan on unchanged text file must not re-index"
+        );
+        assert!(
+            index_file_content(&mut db, &txt, meta_txt, None, true, false).0,
+            "upgrading deep_parse from false -> true should index text content once"
+        );
     }
 }

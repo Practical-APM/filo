@@ -6,28 +6,34 @@
 
 pub mod intent;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use intent::{
     parse_command_intent, resolve_transform_for_file, CommandActionHint, ParsedCommandIntent,
 };
 
-use calamine::{open_workbook_auto, Reader};
+use calamine::{open_workbook_auto, Data, Reader};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageFormat};
+use image::{DynamicImage, GrayImage, ImageFormat, Luma};
+use ort::session::builder::GraphOptimizationLevel;
+use ort::session::Session;
+use ort::value::Tensor;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::Writer;
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
+use crate::models::{ensure_matting_model_ready, matting_ready};
 use crate::parsers::{acquire_pdfium, extract_clean_document_lines};
-use crate::{default_cache_dir, FiloError, Result};
+use crate::voice::ONNX_IDLE_TTL_SECS;
+use crate::{default_cache_dir, shared_ort_env, FiloError, Result};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -178,8 +184,9 @@ pub fn supported_actions_for_extension(
         "pdf" => vec![
             TransformActionSpec {
                 id: "pdf_to_docx".to_string(),
-                label: "-> Word (.docx)".to_string(),
-                hint: "Extract text into a clean editable Word file".to_string(),
+                label: "Extract text to Word (.docx)".to_string(),
+                hint: "Pull readable text paragraphs into an editable Word file (plain layout)"
+                    .to_string(),
                 target_extension: "docx".to_string(),
                 action: TransformAction::PdfToDocx,
             },
@@ -297,8 +304,8 @@ pub fn supported_actions_for_extension(
             },
             TransformActionSpec {
                 id: "img_to_webp".to_string(),
-                label: "-> WebP".to_string(),
-                hint: "Lightweight WebP ready for web upload".to_string(),
+                label: "-> WebP (Lossless)".to_string(),
+                hint: "Lossless WebP copy with EXIF/GPS metadata stripped".to_string(),
                 target_extension: "webp".to_string(),
                 action: TransformAction::ImageConvert {
                     format: ImageOutputFormat::Webp,
@@ -317,13 +324,13 @@ pub fn supported_actions_for_extension(
             },
             TransformActionSpec {
                 id: "img_strip_bg".to_string(),
-                label: "Strip Background".to_string(),
-                hint: "Remove solid border background -> transparent PNG".to_string(),
+                label: "Remove Background".to_string(),
+                hint: "Local AI subject cutout (u2netp.onnx) -> transparent PNG".to_string(),
                 target_extension: "png".to_string(),
                 action: TransformAction::ImageStripBackground { tolerance: 38 },
             },
         ],
-        "xlsx" | "xls" | "csv" => {
+        "xlsx" | "xls" | "ods" | "csv" | "tsv" => {
             let clean_filter = active_query.unwrap_or("").trim().to_string();
             let slice_hint = if clean_filter.is_empty() {
                 "Stage top rows as a clean standalone CSV".to_string()
@@ -376,8 +383,18 @@ pub fn execute_transform_to_cache(
     action: &TransformAction,
     pdfium_dir: Option<&Path>,
 ) -> Result<TransformOutput> {
+    execute_transform_to_cache_with_models(source_path, action, pdfium_dir, None)
+}
+
+/// Transform a source file strictly read-only into Fi/o's local staging cache with explicit models directory.
+pub fn execute_transform_to_cache_with_models(
+    source_path: &Path,
+    action: &TransformAction,
+    pdfium_dir: Option<&Path>,
+    models_dir: Option<&Path>,
+) -> Result<TransformOutput> {
     let dir = default_cache_dir().join("transforms");
-    execute_transform_in_dir(source_path, action, &dir, pdfium_dir)
+    execute_transform_in_dir_with_models(source_path, action, &dir, pdfium_dir, models_dir)
 }
 
 /// Parameterized staging directory version used by tests and benchmarks.
@@ -386,6 +403,17 @@ pub fn execute_transform_in_dir(
     action: &TransformAction,
     output_dir: &Path,
     pdfium_dir: Option<&Path>,
+) -> Result<TransformOutput> {
+    execute_transform_in_dir_with_models(source_path, action, output_dir, pdfium_dir, None)
+}
+
+/// Parameterized staging directory version with explicit local models directory for neural transforms.
+pub fn execute_transform_in_dir_with_models(
+    source_path: &Path,
+    action: &TransformAction,
+    output_dir: &Path,
+    pdfium_dir: Option<&Path>,
+    models_dir: Option<&Path>,
 ) -> Result<TransformOutput> {
     let ro_file = File::open(source_path)?;
     let source_size = ro_file.metadata()?.len();
@@ -418,8 +446,10 @@ pub fn execute_transform_in_dir(
                 filename: out_name,
                 extension: "docx".to_string(),
                 size_bytes,
-                action_label: "PDF -> Word (.docx)".to_string(),
-                summary: format!("Converted {para_count} extracted paragraphs to Word"),
+                action_label: "Extract text to Word (.docx)".to_string(),
+                summary: format!(
+                    "Extracted {para_count} readable text paragraph(s) into Word (.docx)"
+                ),
             })
         }
         TransformAction::PdfToTxt => {
@@ -534,18 +564,32 @@ pub fn execute_transform_in_dir(
             let out_path = output_dir.join(&out_name);
             write_clean_image(&img, *format, *quality, &out_path)?;
             let size_bytes = fs::metadata(&out_path)?.len();
+            let (action_label, summary) = match format {
+                ImageOutputFormat::Webp => (
+                    "-> WebP (Lossless)".to_string(),
+                    format!(
+                        "Lossless WebP copy (EXIF stripped; {} -> {})",
+                        human_bytes(source_size),
+                        human_bytes(size_bytes)
+                    ),
+                ),
+                _ => (
+                    format!("-> {}", format.extension().to_ascii_uppercase()),
+                    format!(
+                        "Converted cleanly & stripped metadata ({} -> {})",
+                        human_bytes(source_size),
+                        human_bytes(size_bytes)
+                    ),
+                ),
+            };
             Ok(TransformOutput {
                 source_path: source_path.to_string_lossy().to_string(),
                 staged_path: out_path.to_string_lossy().to_string(),
                 filename: out_name,
                 extension: format.extension().to_string(),
                 size_bytes,
-                action_label: format!("-> {}", format.extension().to_ascii_uppercase()),
-                summary: format!(
-                    "Converted cleanly & stripped metadata ({} -> {})",
-                    human_bytes(source_size),
-                    human_bytes(size_bytes)
-                ),
+                action_label,
+                summary,
             })
         }
         TransformAction::SpreadsheetSlice {
@@ -597,9 +641,14 @@ pub fn execute_transform_in_dir(
         TransformAction::DocToPdf => {
             let out_name = format!("{stem}_export_{ts_ms}.pdf");
             let out_path = output_dir.join(&out_name);
-            let page_cnt =
+            let (page_cnt, omitted_lines) =
                 build_text_pdf_from_doc(source_path, source_size, pdfium_dir, &out_path)?;
             let size_bytes = fs::metadata(&out_path)?.len();
+            let trunc_note = if omitted_lines > 0 {
+                format!(" — capped at 200 pages ({omitted_lines} trailing lines omitted)")
+            } else {
+                String::new()
+            };
             Ok(TransformOutput {
                 source_path: source_path.to_string_lossy().to_string(),
                 staged_path: out_path.to_string_lossy().to_string(),
@@ -608,7 +657,7 @@ pub fn execute_transform_in_dir(
                 size_bytes,
                 action_label: "Export -> PDF".to_string(),
                 summary: format!(
-                    "Generated {page_cnt}-page clean PDF ({})",
+                    "Generated {page_cnt}-page clean PDF ({}){trunc_note}",
                     human_bytes(size_bytes)
                 ),
             })
@@ -672,13 +721,18 @@ pub fn execute_transform_in_dir(
         } => {
             let out_name = format!("{stem}_table_{ts_ms}.pdf");
             let out_path = output_dir.join(&out_name);
-            let (matched, pages) = render_spreadsheet_to_pdf(
+            let (matched, pages, omitted_lines) = render_spreadsheet_to_pdf(
                 source_path,
                 filter_query.as_str(),
                 (*max_rows).clamp(1, 500),
                 &out_path,
             )?;
             let size_bytes = fs::metadata(&out_path)?.len();
+            let trunc_note = if omitted_lines > 0 {
+                format!(" — capped at 200 pages ({omitted_lines} trailing lines omitted)")
+            } else {
+                String::new()
+            };
             Ok(TransformOutput {
                 source_path: source_path.to_string_lossy().to_string(),
                 staged_path: out_path.to_string_lossy().to_string(),
@@ -687,14 +741,14 @@ pub fn execute_transform_in_dir(
                 size_bytes,
                 action_label: "Sheet -> PDF Table".to_string(),
                 summary: format!(
-                    "Rendered {matched} row(s) across {pages} PDF page(s) ({})",
+                    "Rendered {matched} row(s) across {pages} PDF page(s) ({}){trunc_note}",
                     human_bytes(size_bytes)
                 ),
             })
         }
-        TransformAction::ImageStripBackground { tolerance } => {
+        TransformAction::ImageStripBackground { tolerance: _ } => {
             let img = load_image_read_only(source_path)?;
-            let (out_img, removed_pct) = strip_solid_border_background(&img, *tolerance);
+            let (out_img, removed_pct) = strip_background_with_matting(&img, models_dir)?;
             let out_name = format!("{stem}_nobg_{ts_ms}.png");
             let out_path = output_dir.join(&out_name);
             out_img
@@ -707,8 +761,10 @@ pub fn execute_transform_in_dir(
                 filename: out_name,
                 extension: "png".to_string(),
                 size_bytes,
-                action_label: "Strip Background (.png)".to_string(),
-                summary: format!("Cleared {removed_pct:.0}% outer matte -> transparent PNG"),
+                action_label: "Remove Background (.png)".to_string(),
+                summary: format!(
+                    "Cut out subject locally ({removed_pct:.0}% background cleared -> transparent PNG)"
+                ),
             })
         }
         TransformAction::StageRenamedCopy { new_filename } => {
@@ -1147,11 +1203,25 @@ fn extract_text_lines_from_doc(
     extract_clean_document_lines(path, size_bytes, pdfium_dir)
 }
 
+fn sanitize_xml_text(raw: &str) -> String {
+    raw.chars()
+        .filter(|&ch| {
+            let code = ch as u32;
+            ch == '\t'
+                || ch == '\n'
+                || ch == '\r'
+                || ((0x20..=0xD7FF).contains(&code)
+                    || (0xE000..=0xFFFD).contains(&code)
+                    || (0x10000..=0x10FFFF).contains(&code))
+        })
+        .collect()
+}
+
 fn write_docx_from_paragraphs(paragraphs: &[String], out_path: &Path) -> Result<usize> {
-    let safe_paras = if paragraphs.is_empty() {
+    let safe_paras: Vec<String> = if paragraphs.is_empty() {
         vec!["Empty document".to_string()]
     } else {
-        paragraphs.to_vec()
+        paragraphs.iter().map(|p| sanitize_xml_text(p)).collect()
     };
     let document_xml = render_word_document_xml(&safe_paras)?;
     let file = File::create(out_path)?;
@@ -1168,6 +1238,12 @@ fn write_docx_from_paragraphs(paragraphs: &[String], out_path: &Path) -> Result<
     zip.start_file("word/_rels/document.xml.rels", opts)
         .map_err(zip_err)?;
     zip.write_all(DOCX_DOCUMENT_RELS_XML.as_bytes())?;
+
+    zip.start_file("word/styles.xml", opts).map_err(zip_err)?;
+    zip.write_all(DOCX_STYLES_XML.as_bytes())?;
+
+    zip.start_file("word/settings.xml", opts).map_err(zip_err)?;
+    zip.write_all(DOCX_SETTINGS_XML.as_bytes())?;
 
     zip.start_file("word/document.xml", opts).map_err(zip_err)?;
     zip.write_all(document_xml.as_bytes())?;
@@ -1189,9 +1265,40 @@ fn render_word_document_xml(paragraphs: &[String]) -> Result<String> {
         .map_err(xml_err)?;
 
     for para in paragraphs {
+        let trimmed = para.trim();
+        let (style_id, body_text): (Option<&str>, &str) =
+            if let Some(rest) = trimmed.strip_prefix("## ") {
+                let clean = rest.trim();
+                if clean.is_empty() {
+                    (None, para.as_str())
+                } else {
+                    (Some("Heading2"), clean)
+                }
+            } else if let Some(rest) = trimmed.strip_prefix("# ") {
+                let clean = rest.trim();
+                if clean.is_empty() {
+                    (None, para.as_str())
+                } else {
+                    (Some("Heading1"), clean)
+                }
+            } else {
+                (None, para.as_str())
+            };
+
         writer
             .write_event(Event::Start(BytesStart::new("w:p")))
             .map_err(xml_err)?;
+        if let Some(style) = style_id {
+            writer
+                .write_event(Event::Start(BytesStart::new("w:pPr")))
+                .map_err(xml_err)?;
+            let mut p_style = BytesStart::new("w:pStyle");
+            p_style.push_attribute(("w:val", style));
+            writer.write_event(Event::Empty(p_style)).map_err(xml_err)?;
+            writer
+                .write_event(Event::End(BytesEnd::new("w:pPr")))
+                .map_err(xml_err)?;
+        }
         writer
             .write_event(Event::Start(BytesStart::new("w:r")))
             .map_err(xml_err)?;
@@ -1199,7 +1306,7 @@ fn render_word_document_xml(paragraphs: &[String]) -> Result<String> {
         t.push_attribute(("xml:space", "preserve"));
         writer.write_event(Event::Start(t)).map_err(xml_err)?;
         writer
-            .write_event(Event::Text(BytesText::new(para)))
+            .write_event(Event::Text(BytesText::new(body_text)))
             .map_err(xml_err)?;
         writer
             .write_event(Event::End(BytesEnd::new("w:t")))
@@ -1211,6 +1318,23 @@ fn render_word_document_xml(paragraphs: &[String]) -> Result<String> {
             .write_event(Event::End(BytesEnd::new("w:p")))
             .map_err(xml_err)?;
     }
+
+    writer
+        .write_event(Event::Start(BytesStart::new("w:sectPr")))
+        .map_err(xml_err)?;
+    let mut pg_sz = BytesStart::new("w:pgSz");
+    pg_sz.push_attribute(("w:w", "12240"));
+    pg_sz.push_attribute(("w:h", "15840"));
+    writer.write_event(Event::Empty(pg_sz)).map_err(xml_err)?;
+    let mut pg_mar = BytesStart::new("w:pgMar");
+    pg_mar.push_attribute(("w:top", "1440"));
+    pg_mar.push_attribute(("w:right", "1440"));
+    pg_mar.push_attribute(("w:bottom", "1440"));
+    pg_mar.push_attribute(("w:left", "1440"));
+    writer.write_event(Event::Empty(pg_mar)).map_err(xml_err)?;
+    writer
+        .write_event(Event::End(BytesEnd::new("w:sectPr")))
+        .map_err(xml_err)?;
 
     writer
         .write_event(Event::End(BytesEnd::new("w:body")))
@@ -1476,6 +1600,19 @@ fn build_compact_pdf(
         ));
     }
 
+    // Never rasterize selectable-text/vector PDFs into blurry JPEGs: keep the crisp lossless original.
+    let mut total_native_alnum = 0usize;
+    for page in document.pages().iter() {
+        let raw_text = page.text().map(|tp| tp.all()).unwrap_or_default();
+        total_native_alnum += raw_text.chars().filter(|c| c.is_alphanumeric()).count();
+        if total_native_alnum >= 40 {
+            let mut src_file = File::open(pdf_path)?;
+            let mut out_file = File::create(out_path)?;
+            std::io::copy(&mut src_file, &mut out_file)?;
+            return Ok((total_pages, true));
+        }
+    }
+
     let (max_w, max_h, quality) = if total_pages > 40 {
         (960, 1400, 66)
     } else {
@@ -1487,7 +1624,7 @@ fn build_compact_pdf(
         .set_maximum_height(max_h)
         .set_format(PdfBitmapFormat::BGRA);
 
-    // Always process ALL pages (never drop pages silently).
+    // Scanned / image-only PDF: compress all pages (never drop pages silently).
     let mut rendered_pages = Vec::with_capacity(total_pages);
     for page in document.pages().iter() {
         let bitmap = page
@@ -1509,7 +1646,7 @@ fn build_compact_pdf(
     }
 
     let (compact_pdf, pages_written) = encode_jpeg_pages_to_pdf_bytes(&rendered_pages)?;
-    // Size-regression guard: never bloat an already-compact PDF or discard vector text unnecessarily.
+    // Size-regression guard: never bloat an already-compact PDF.
     if (compact_pdf.len() as u64) >= source_bytes {
         let mut src_file = File::open(pdf_path)?;
         let mut out_file = File::create(out_path)?;
@@ -1519,6 +1656,26 @@ fn build_compact_pdf(
 
     fs::write(out_path, compact_pdf)?;
     Ok((pages_written, false))
+}
+
+fn format_excel_cell(cell: &Data) -> String {
+    match cell {
+        Data::Empty => String::new(),
+        Data::String(s) => s.trim().to_string(),
+        Data::Int(i) => i.to_string(),
+        Data::Float(f) => {
+            if f.fract().abs() < 1e-9 {
+                format!("{f:.0}")
+            } else {
+                let rounded = (f * 1_000_000.0).round() / 1_000_000.0;
+                rounded.to_string()
+            }
+        }
+        Data::Bool(b) => b.to_string(),
+        Data::DateTime(dt) => dt.to_string(),
+        Data::DateTimeIso(s) | Data::DurationIso(s) => s.trim().to_string(),
+        Data::Error(e) => format!("{e:?}"),
+    }
 }
 
 fn collect_tabular_rows(
@@ -1548,9 +1705,13 @@ fn collect_tabular_rows(
     let mut out_headers: Vec<String> = Vec::new();
     let mut out_rows: Vec<Vec<String>> = Vec::new();
 
-    if ext == "csv" {
+    if ext == "csv" || ext == "tsv" {
         let ro = File::open(path)?;
-        let mut rdr = csv::ReaderBuilder::new().flexible(true).from_reader(ro);
+        let delim = if ext == "tsv" { b'\t' } else { b',' };
+        let mut rdr = csv::ReaderBuilder::new()
+            .delimiter(delim)
+            .flexible(true)
+            .from_reader(ro);
         if let Ok(headers) = rdr.headers() {
             out_headers = headers.iter().map(|s| s.trim().to_string()).collect();
         }
@@ -1571,6 +1732,7 @@ fn collect_tabular_rows(
         let mut workbook = open_workbook_auto(path)
             .map_err(|e| FiloError::InvalidArgument(format!("spreadsheet open failed: {e}")))?;
         let sheet_names = workbook.sheet_names();
+        let mut first_sheet_headers: Option<Vec<String>> = None;
 
         for sheet_name in sheet_names {
             if out_rows.len() >= max_rows {
@@ -1578,26 +1740,37 @@ fn collect_tabular_rows(
             }
             if let Ok(range) = workbook.worksheet_range(&sheet_name) {
                 let mut rows_iter = range.rows();
-                let headers: Vec<String> = match rows_iter.next() {
-                    Some(first) => first
-                        .iter()
-                        .map(|c| c.to_string().trim().to_string())
-                        .collect(),
-                    None => continue,
-                };
+                let mut headers: Vec<String> = Vec::new();
+                for candidate in &mut rows_iter {
+                    let cols: Vec<String> = candidate.iter().map(format_excel_cell).collect();
+                    if cols.iter().any(|c| !c.is_empty()) {
+                        headers = cols;
+                        break;
+                    }
+                }
+                if headers.is_empty() {
+                    continue;
+                }
 
+                let mut emitted_section_header = false;
                 for raw_row in rows_iter {
-                    let row: Vec<String> = raw_row
-                        .iter()
-                        .map(|c| c.to_string().trim().to_string())
-                        .collect();
+                    let row: Vec<String> = raw_row.iter().map(format_excel_cell).collect();
                     if row.iter().all(|c| c.is_empty()) {
                         continue;
                     }
                     if row_matches(&row) {
-                        if out_headers.is_empty() && !headers.is_empty() {
+                        if first_sheet_headers.is_none() {
+                            first_sheet_headers = Some(headers.clone());
                             out_headers.push("Sheet".to_string());
                             out_headers.extend(headers.iter().cloned());
+                        } else if !emitted_section_header
+                            && first_sheet_headers.as_ref() != Some(&headers)
+                        {
+                            // Preserve distinct per-sheet column headers instead of shifting columns silently.
+                            let mut sheet_cols = vec![format!("[Sheet: {sheet_name}]")];
+                            sheet_cols.extend(headers.iter().cloned());
+                            out_rows.push(sheet_cols);
+                            emitted_section_header = true;
                         }
                         let mut full_row = vec![sheet_name.clone()];
                         full_row.extend(row);
@@ -1638,7 +1811,7 @@ fn render_spreadsheet_to_pdf(
     filter_query: &str,
     max_rows: usize,
     out_path: &Path,
-) -> Result<(usize, usize)> {
+) -> Result<(usize, usize, usize)> {
     let (headers, rows) = collect_tabular_rows(path, filter_query, max_rows)?;
     let mut lines = Vec::new();
     let name = path
@@ -1657,17 +1830,17 @@ fn render_spreadsheet_to_pdf(
     lines.push(header_title);
     lines.push("-".repeat(78));
     if !headers.is_empty() {
-        lines.extend(wrap_line_ascii(&headers.join("  |  "), 88));
+        lines.extend(wrap_line_for_pdf(&headers.join("  |  "), 512.0, 9.5));
         lines.push("-".repeat(78));
     }
     for row in &rows {
-        lines.extend(wrap_line_ascii(&row.join("  |  "), 88));
+        lines.extend(wrap_line_for_pdf(&row.join("  |  "), 512.0, 9.5));
     }
     if rows.is_empty() {
         lines.push("No matching spreadsheet rows found.".to_string());
     }
-    let pages = write_text_lines_to_pdf(&lines, 40, 9.5, out_path)?;
-    Ok((rows.len(), pages))
+    let (pages, omitted) = write_text_lines_to_pdf_with_stats(&lines, 200, 9.5, out_path)?;
+    Ok((rows.len(), pages, omitted))
 }
 
 fn human_bytes(bytes: u64) -> String {
@@ -1820,53 +1993,88 @@ fn escape_pdf_literal(s: &str) -> String {
             c if (0x00A1..=0x00FF).contains(&(c as u32)) => {
                 out.push_str(&format!("\\{:03o}", c as u32));
             }
-            'Ā' | 'ā' | 'Ă' | 'ă' | 'Ą' | 'ą' => out.push(if ch.is_uppercase() { 'A' } else { 'a' }),
+            'Ā' | 'ā' | 'Ă' | 'ă' | 'Ą' | 'ą' => {
+                out.push(if ch.is_uppercase() { 'A' } else { 'a' })
+            }
             'Ć' | 'ć' | 'Č' | 'č' => out.push(if ch.is_uppercase() { 'C' } else { 'c' }),
             'Ł' | 'ł' => out.push(if ch.is_uppercase() { 'L' } else { 'l' }),
             'Ń' | 'ń' | 'Ň' | 'ň' => out.push(if ch.is_uppercase() { 'N' } else { 'n' }),
             'Ś' | 'ś' | 'Š' | 'š' => out.push(if ch.is_uppercase() { 'S' } else { 's' }),
-            'Ź' | 'ź' | 'Ż' | 'ż' | 'Ž' | 'ž' => out.push(if ch.is_uppercase() { 'Z' } else { 'z' }),
+            'Ź' | 'ź' | 'Ż' | 'ż' | 'Ž' | 'ž' => {
+                out.push(if ch.is_uppercase() { 'Z' } else { 'z' })
+            }
             _ => out.push(' '),
         }
     }
     out
 }
 
-fn wrap_line_ascii(line: &str, width: usize) -> Vec<String> {
+fn char_width_pts(ch: char, font_size: f32) -> f32 {
+    match ch {
+        ' ' => 0.28 * font_size,
+        'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '\'' | '!' | '|' | '/' | 't' | 'f'
+        | 'r' | 'j' => 0.34 * font_size,
+        'M' | 'W' | 'm' | 'w' | '@' | '%' | '&' | '#' | '€' => 0.86 * font_size,
+        c if c.is_ascii_uppercase() => 0.68 * font_size,
+        c if c.is_ascii_digit() || matches!(c, '+' | '=' | '$' | '~') => 0.56 * font_size,
+        _ => 0.53 * font_size,
+    }
+}
+
+fn wrap_line_for_pdf(line: &str, max_pt_width: f32, font_size: f32) -> Vec<String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return vec![String::new()];
     }
-    let max_w = width.max(16);
+    let budget = max_pt_width.max(120.0);
+    let space_w = 0.28 * font_size;
     let mut rows = Vec::new();
     let mut cur = String::new();
+    let mut cur_w = 0.0_f32;
+
     for word in trimmed.split_whitespace() {
-        if word.chars().count() > max_w {
+        let word_w: f32 = word.chars().map(|c| char_width_pts(c, font_size)).sum();
+        if word_w > budget {
             if !cur.is_empty() {
                 rows.push(cur);
                 cur = String::new();
+                cur_w = 0.0;
             }
             let mut chunk = String::new();
+            let mut chunk_w = 0.0_f32;
             for ch in word.chars() {
-                if chunk.chars().count() >= max_w {
+                let cw = char_width_pts(ch, font_size);
+                if chunk_w + cw > budget && !chunk.is_empty() {
                     rows.push(chunk);
                     chunk = String::new();
+                    chunk_w = 0.0;
                 }
                 chunk.push(ch);
+                chunk_w += cw;
             }
             if !chunk.is_empty() {
                 cur = chunk;
+                cur_w = chunk_w;
             }
             continue;
         }
-        if !cur.is_empty() && cur.chars().count() + 1 + word.chars().count() > max_w {
+        let needed = if cur.is_empty() {
+            word_w
+        } else {
+            cur_w + space_w + word_w
+        };
+        if !cur.is_empty() && needed > budget {
             rows.push(cur);
-            cur = String::new();
+            cur = word.to_string();
+            cur_w = word_w;
+        } else {
+            if !cur.is_empty() {
+                cur.push(' ');
+                cur_w += space_w;
+            }
+            cur.push_str(word);
+            cur_w += word_w;
         }
-        if !cur.is_empty() {
-            cur.push(' ');
-        }
-        cur.push_str(word);
     }
     if !cur.is_empty() {
         rows.push(cur);
@@ -1874,35 +2082,54 @@ fn wrap_line_ascii(line: &str, width: usize) -> Vec<String> {
     rows
 }
 
+#[cfg(test)]
+fn wrap_line_ascii(line: &str, width: usize) -> Vec<String> {
+    let approx_pt = (width.max(16) as f32) * 0.54 * 10.5;
+    wrap_line_for_pdf(line, approx_pt, 10.5)
+}
+
 fn build_text_pdf_from_doc(
     path: &Path,
     size_bytes: u64,
     pdfium_dir: Option<&Path>,
     out_path: &Path,
-) -> Result<usize> {
+) -> Result<(usize, usize)> {
     let raw_lines = extract_text_lines_from_doc(path, size_bytes, pdfium_dir)?;
     let mut wrapped: Vec<String> = Vec::new();
     for raw_line in raw_lines {
-        wrapped.extend(wrap_line_ascii(&raw_line, 86));
+        wrapped.extend(wrap_line_for_pdf(&raw_line, 512.0, 10.5));
     }
-    write_text_lines_to_pdf(&wrapped, 40, 10.5, out_path)
+    write_text_lines_to_pdf_with_stats(&wrapped, 200, 10.5, out_path)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn write_text_lines_to_pdf(
     lines: &[String],
     max_pages: usize,
     font_size: f32,
     out_path: &Path,
 ) -> Result<usize> {
+    Ok(write_text_lines_to_pdf_with_stats(lines, max_pages, font_size, out_path)?.0)
+}
+
+fn write_text_lines_to_pdf_with_stats(
+    lines: &[String],
+    max_pages: usize,
+    font_size: f32,
+    out_path: &Path,
+) -> Result<(usize, usize)> {
     let safe_lines = if lines.is_empty() {
         vec!["Empty document".to_string()]
     } else {
         lines.to_vec()
     };
 
-    const LINES_PER_PAGE: usize = 48;
+    let leading = (font_size * 1.34).round().clamp(11.0, 24.0) as usize;
+    let lines_per_page = (672 / leading).clamp(24, 62);
+    let max_kept_lines = max_pages.max(1).saturating_mul(lines_per_page);
+    let omitted_lines = safe_lines.len().saturating_sub(max_kept_lines);
     let pages: Vec<&[String]> = safe_lines
-        .chunks(LINES_PER_PAGE)
+        .chunks(lines_per_page)
         .take(max_pages.max(1))
         .collect();
 
@@ -1944,7 +2171,7 @@ fn write_text_lines_to_pdf(
             .as_bytes(),
         );
 
-        let mut stream = format!("BT\n/F1 {font_size:.1} Tf\n48 744 Td\n14 TL\n");
+        let mut stream = format!("BT\n/F1 {font_size:.1} Tf\n48 744 Td\n{leading} TL\n");
         for l in *page_lines {
             stream.push_str(&format!("({}) Tj T*\n", escape_pdf_literal(l)));
         }
@@ -1972,87 +2199,196 @@ fn write_text_lines_to_pdf(
     );
 
     fs::write(out_path, pdf)?;
-    Ok(pages.len())
+    Ok((pages.len(), omitted_lines))
 }
 
-fn strip_solid_border_background(img: &DynamicImage, tolerance: u8) -> (DynamicImage, f64) {
-    let mut rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    if w < 4 || h < 4 {
-        return (DynamicImage::ImageRgba8(rgba), 0.0);
-    }
+struct LoadedMattingSession {
+    model_path: PathBuf,
+    session: Session,
+    last_used: Instant,
+}
 
-    // Sample corner pixels to estimate outer solid matte color cleanly.
-    let corners = [
-        rgba.get_pixel(0, 0).0,
-        rgba.get_pixel(w - 1, 0).0,
-        rgba.get_pixel(0, h - 1).0,
-        rgba.get_pixel(w - 1, h - 1).0,
-    ];
-    let avg_alpha = corners.iter().map(|c| c[3] as u32).sum::<u32>() / 4;
-    if avg_alpha < 32 {
-        return (DynamicImage::ImageRgba8(rgba), 0.0);
-    }
-    let bg_r = (corners.iter().map(|c| c[0] as u32).sum::<u32>() / 4) as i32;
-    let bg_g = (corners.iter().map(|c| c[1] as u32).sum::<u32>() / 4) as i32;
-    let bg_b = (corners.iter().map(|c| c[2] as u32).sum::<u32>() / 4) as i32;
+static MATTING_SESSION: Mutex<Option<LoadedMattingSession>> = Mutex::new(None);
 
-    let hard_dist_sq = (tolerance.clamp(8, 110) as i32).pow(2) * 3;
-    let soft_dist_sq = ((tolerance.clamp(8, 110) + 18) as i32).pow(2) * 3;
-
-    let total_pixels = (w as usize) * (h as usize);
-    let mut visited = vec![false; total_pixels];
-    let mut queue = VecDeque::with_capacity((w + h) as usize * 2);
-
-    let push_if_bg = |x: u32, y: u32, vis: &mut Vec<bool>, q: &mut VecDeque<(u32, u32)>| {
-        let idx = (y as usize) * (w as usize) + (x as usize);
-        if !vis[idx] {
-            vis[idx] = true;
-            q.push_back((x, y));
-        }
+/// Unload the cached `u2netp.onnx` matting session if idle past `ONNX_IDLE_TTL_SECS`.
+pub fn maybe_unload_idle_matting() -> bool {
+    let Ok(mut guard) = MATTING_SESSION.lock() else {
+        return false;
     };
-
-    for x in 0..w {
-        push_if_bg(x, 0, &mut visited, &mut queue);
-        push_if_bg(x, h - 1, &mut visited, &mut queue);
+    if let Some(ref loaded) = *guard {
+        if loaded.last_used.elapsed() >= Duration::from_secs(ONNX_IDLE_TTL_SECS) {
+            *guard = None;
+            return true;
+        }
     }
-    for y in 0..h {
-        push_if_bg(0, y, &mut visited, &mut queue);
-        push_if_bg(w - 1, y, &mut visited, &mut queue);
+    false
+}
+
+fn resolve_matting_model_path(models_dir: Option<&Path>) -> Result<PathBuf> {
+    if let Some(dir) = models_dir {
+        return ensure_matting_model_ready(dir);
+    }
+    if let Some(default_dir) = dirs::data_dir()
+        .map(|d| d.join("com.filo.app/models"))
+        .filter(|d| matting_ready(d))
+    {
+        return Ok(default_dir.join("u2netp/u2netp.onnx"));
+    }
+    Err(FiloError::Model(
+        "Background removal requires the offline u2netp.onnx model (4.6 MB). Download models in Fi/o Setup or Settings first."
+            .to_string(),
+    ))
+}
+
+fn strip_background_with_matting(
+    img: &DynamicImage,
+    models_dir: Option<&Path>,
+) -> Result<(DynamicImage, f64)> {
+    let model_path = resolve_matting_model_path(models_dir)?;
+    remove_background_with_model_file(img, &model_path)
+}
+
+fn remove_background_with_model_file(
+    img: &DynamicImage,
+    model_path: &Path,
+) -> Result<(DynamicImage, f64)> {
+    if !model_path.exists() {
+        return Err(FiloError::Model(format!(
+            "Background removal model not found at {}",
+            model_path.display()
+        )));
+    }
+    let (orig_w, orig_h) = (img.width(), img.height());
+    if orig_w == 0 || orig_h == 0 {
+        return Err(FiloError::InvalidArgument(
+            "image has zero dimensions".to_string(),
+        ));
     }
 
+    const NET_SIZE: usize = 320;
+    const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+    const STD: [f32; 3] = [0.229, 0.224, 0.225];
+    let resized = img
+        .resize_exact(NET_SIZE as u32, NET_SIZE as u32, FilterType::Triangle)
+        .to_rgb8();
+
+    let mut nchw = vec![0.0_f32; 3 * NET_SIZE * NET_SIZE];
+    let plane = NET_SIZE * NET_SIZE;
+    for y in 0..NET_SIZE {
+        for x in 0..NET_SIZE {
+            let p = resized.get_pixel(x as u32, y as u32).0;
+            let idx = y * NET_SIZE + x;
+            nchw[idx] = ((p[0] as f32 / 255.0) - MEAN[0]) / STD[0];
+            nchw[plane + idx] = ((p[1] as f32 / 255.0) - MEAN[1]) / STD[1];
+            nchw[2 * plane + idx] = ((p[2] as f32 / 255.0) - MEAN[2]) / STD[2];
+        }
+    }
+
+    let mut guard = MATTING_SESSION
+        .lock()
+        .map_err(|_| FiloError::Model("matting session mutex poisoned".to_string()))?;
+    let need_reload = guard.as_ref().is_none_or(|s| s.model_path != model_path);
+    if need_reload {
+        let env = shared_ort_env()?;
+        let session = Session::builder(env)
+            .map_err(|e| FiloError::Model(e.to_string()))?
+            .with_optimization_level(GraphOptimizationLevel::Level3)
+            .map_err(|e| FiloError::Model(e.to_string()))?
+            .with_memory_pattern(true)
+            .map_err(|e| FiloError::Model(e.to_string()))?
+            .with_intra_threads(2)
+            .map_err(|e| FiloError::Model(e.to_string()))?
+            .commit_from_file(model_path)
+            .map_err(|e| FiloError::Model(format!("failed loading u2netp.onnx: {e}")))?;
+        *guard = Some(LoadedMattingSession {
+            model_path: model_path.to_path_buf(),
+            session,
+            last_used: Instant::now(),
+        });
+    }
+
+    let loaded = guard.as_mut().expect("matting session loaded");
+    loaded.last_used = Instant::now();
+    let input_name = loaded
+        .session
+        .inputs()
+        .first()
+        .map(|i| i.name().to_string())
+        .ok_or_else(|| FiloError::Model("u2netp.onnx missing input tensor".to_string()))?;
+    let output_name = loaded
+        .session
+        .outputs()
+        .first()
+        .map(|o| o.name().to_string())
+        .ok_or_else(|| FiloError::Model("u2netp.onnx missing output tensor".to_string()))?;
+
+    let input_tensor = Tensor::from_array(([1, 3, NET_SIZE, NET_SIZE], nchw.into_boxed_slice()))
+        .map_err(|e| FiloError::Model(e.to_string()))?;
+    let outputs = loaded
+        .session
+        .run(ort::inputs![input_name.as_str() => input_tensor])
+        .map_err(|e| FiloError::Model(format!("u2netp inference failed: {e}")))?;
+    let (_shape, raw_matte) = outputs[output_name.as_str()]
+        .try_extract_tensor::<f32>()
+        .map_err(|e| FiloError::Model(format!("u2netp matte extract failed: {e}")))?;
+
+    if raw_matte.len() < plane {
+        return Err(FiloError::Model(format!(
+            "unexpected u2netp matte length: {} < {plane}",
+            raw_matte.len()
+        )));
+    }
+    let slice = &raw_matte[..plane];
+    let has_logits = slice.iter().any(|&v| !(-0.05..=1.05).contains(&v));
+    let mut probs = Vec::with_capacity(plane);
+    let mut min_p = f32::INFINITY;
+    let mut max_p = 0.0_f32;
+    for &v in slice {
+        let p = if has_logits {
+            1.0 / (1.0 + (-v).exp())
+        } else {
+            v
+        };
+        let clean = if p.is_finite() {
+            p.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        min_p = min_p.min(clean);
+        max_p = max_p.max(clean);
+        probs.push(clean);
+    }
+
+    let span = max_p - min_p;
+    let use_norm = max_p >= 0.22 && span >= 0.15;
+    let mut mask_320 = GrayImage::new(NET_SIZE as u32, NET_SIZE as u32);
+    for (idx, p) in probs.into_iter().enumerate() {
+        let norm = if use_norm { (p - min_p) / span } else { p };
+        // Gentle S-ramp cleans soft background haze while preserving anti-aliased subject edges.
+        let shaped = ((norm - 0.08) / 0.84).clamp(0.0, 1.0);
+        let x = (idx % NET_SIZE) as u32;
+        let y = (idx / NET_SIZE) as u32;
+        mask_320.put_pixel(x, y, Luma([(shaped * 255.0).round() as u8]));
+    }
+
+    let upscaled = image::imageops::resize(&mask_320, orig_w, orig_h, FilterType::Triangle);
+    let mut rgba = img.to_rgba8();
+    let total_pixels = (orig_w as usize) * (orig_h as usize);
     let mut cleared = 0usize;
-    while let Some((x, y)) = queue.pop_front() {
-        let px = rgba.get_pixel_mut(x, y);
-        let dr = px[0] as i32 - bg_r;
-        let dg = px[1] as i32 - bg_g;
-        let db = px[2] as i32 - bg_b;
-        let dist_sq = dr * dr + dg * dg + db * db;
-        if dist_sq <= hard_dist_sq {
-            px[3] = 0;
-            cleared += 1;
-            if x > 0 {
-                push_if_bg(x - 1, y, &mut visited, &mut queue);
+    for y in 0..orig_h {
+        for x in 0..orig_w {
+            let matte_a = upscaled.get_pixel(x, y).0[0] as u32;
+            let px = rgba.get_pixel_mut(x, y);
+            let combined_a = ((px[3] as u32) * matte_a) / 255;
+            px[3] = combined_a as u8;
+            if combined_a < 24 {
+                cleared += 1;
             }
-            if x + 1 < w {
-                push_if_bg(x + 1, y, &mut visited, &mut queue);
-            }
-            if y > 0 {
-                push_if_bg(x, y - 1, &mut visited, &mut queue);
-            }
-            if y + 1 < h {
-                push_if_bg(x, y + 1, &mut visited, &mut queue);
-            }
-        } else if dist_sq <= soft_dist_sq {
-            // Feather anti-aliased foreground edges cleanly.
-            let ratio =
-                ((dist_sq - hard_dist_sq) as f32) / ((soft_dist_sq - hard_dist_sq).max(1) as f32);
-            px[3] = ((px[3] as f32) * ratio).clamp(0.0, 255.0) as u8;
         }
     }
 
     let pct = (cleared as f64 / total_pixels.max(1) as f64) * 100.0;
-    (DynamicImage::ImageRgba8(rgba), pct)
+    Ok((DynamicImage::ImageRgba8(rgba), pct))
 }
 
 const DOCX_CONTENT_TYPES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -2060,6 +2396,8 @@ const DOCX_CONTENT_TYPES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" sta
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+  <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
 </Types>"#;
 
 const DOCX_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -2068,7 +2406,38 @@ const DOCX_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="
 </Relationships>"#;
 
 const DOCX_DOCUMENT_RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#;
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+</Relationships>"#;
+
+const DOCX_STYLES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:docDefaults>
+    <w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault>
+    <w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault>
+  </w:docDefaults>
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:spacing w:before="240" w:after="100"/></w:pPr>
+    <w:rPr><w:b/><w:sz w:val="32"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading2">
+    <w:name w:val="heading 2"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:spacing w:before="200" w:after="80"/></w:pPr>
+    <w:rPr><w:b/><w:sz w:val="26"/></w:rPr>
+  </w:style>
+</w:styles>"#;
+
+const DOCX_SETTINGS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:zoom w:percent="100"/>
+</w:settings>"#;
 
 /// Strictly read-only 64x64 micro-thumbnail generator (images + optional PDF page 1) cached under `/tmp/filo-cache/thumbs/`.
 pub fn generate_micro_thumbnail_with_pdfium(
@@ -2357,7 +2726,7 @@ mod tests {
             .unwrap()
             .starts_with(b"%PDF-1.4"));
 
-        // 2. Strip white border background -> transparent PNG
+        // 2. Neural subject matting model rejects cleanly if missing offline
         let png = tmp.path().join("badge.png");
         let img = RgbaImage::from_fn(32, 32, |x, y| {
             if (8..24).contains(&x) && (8..24).contains(&y) {
@@ -2367,16 +2736,12 @@ mod tests {
             }
         });
         DynamicImage::ImageRgba8(img).save(&png).unwrap();
-        let nobg = execute_transform_in_dir(
-            &png,
-            &TransformAction::ImageStripBackground { tolerance: 30 },
-            &out_dir,
-            None,
-        )
-        .unwrap();
-        let stripped = image::open(&nobg.staged_path).unwrap().to_rgba8();
-        assert_eq!(stripped.get_pixel(0, 0).0[3], 0);
-        assert_eq!(stripped.get_pixel(16, 16).0[3], 255);
+        let dyn_img = load_image_read_only(&png).unwrap();
+        assert!(
+            remove_background_with_model_file(&dyn_img, &tmp.path().join("missing_u2netp.onnx"))
+                .is_err(),
+            "missing u2netp.onnx must error explicitly instead of corner flood-fill"
+        );
 
         // 3. Staged renamed copy leaves original untouched
         let renamed = execute_transform_in_dir(
@@ -2417,17 +2782,62 @@ mod tests {
             "Total \"EUR 450\" -> INR 1200"
         );
         assert!(wrap_line_ascii(&"a".repeat(140), 60).len() >= 3);
+        let tmp = TempDir::new().expect("tempdir");
+        let out_dir = tmp.path().join("staged");
+        fs::create_dir_all(&out_dir).unwrap();
+        assert!(wrap_line_for_pdf(&"W".repeat(80), 512.0, 10.5).len() >= 2);
+        let control_docx = out_dir.join("sanitized.docx");
+        write_docx_from_paragraphs(&["Hello\x00World\x0B!".to_string()], &control_docx).unwrap();
+        let control_txt =
+            execute_transform_in_dir(&control_docx, &TransformAction::DocToText, &out_dir, None)
+                .unwrap();
+        assert!(fs::read_to_string(&control_txt.staged_path)
+            .unwrap()
+            .contains("HelloWorld!"));
+    }
 
-        let transparent = DynamicImage::ImageRgba8(RgbaImage::from_fn(16, 16, |x, y| {
-            if (6..10).contains(&x) && (6..10).contains(&y) {
-                image::Rgba([0, 0, 0, 255])
+    #[test]
+    #[ignore = "downloads u2netp.onnx (~4.6 MB) and verifies live neural background removal"]
+    fn live_u2netp_matting_cuts_subject_cleanly() {
+        let models_dir = dirs::data_dir()
+            .expect("data dir")
+            .join("com.filo.app/models");
+        let model_path = ensure_matting_model_ready(&models_dir).expect("u2netp download+verify");
+        assert!(model_path.exists());
+
+        let tmp = TempDir::new().expect("tempdir");
+        let src = tmp.path().join("subject_card.png");
+        // High-contrast dark organic silhouette centered on bright studio backdrop
+        let img = RgbaImage::from_fn(320, 320, |x, y| {
+            let dx = x as f32 - 160.0;
+            let dy = y as f32 - 160.0;
+            if dx * dx + dy * dy <= 70.0 * 70.0 {
+                image::Rgba([28, 36, 48, 255])
             } else {
-                image::Rgba([0, 0, 0, 0])
+                image::Rgba([244, 245, 248, 255])
             }
-        }));
-        let (out_img, pct) = strip_solid_border_background(&transparent, 30);
-        assert_eq!(pct, 0.0);
-        assert!(out_img.to_rgba8().get_pixel(8, 8).0[3] == 255);
+        });
+        DynamicImage::ImageRgba8(img).save(&src).unwrap();
+
+        let t0 = Instant::now();
+        let out = execute_transform_in_dir_with_models(
+            &src,
+            &TransformAction::ImageStripBackground { tolerance: 38 },
+            tmp.path(),
+            None,
+            Some(&models_dir),
+        )
+        .expect("u2netp strip bg");
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let rgba = image::open(&out.staged_path).unwrap().to_rgba8();
+        let corner_a = rgba.get_pixel(4, 4).0[3];
+        let center_a = rgba.get_pixel(160, 160).0[3];
+        eprintln!(
+            "u2netp live cutout in {elapsed_ms:.1}ms -> corner_alpha={corner_a} center_alpha={center_a} summary={}",
+            out.summary
+        );
+        assert!(corner_a < 40, "expected corner transparent, got {corner_a}");
+        assert!(center_a > 200, "expected subject opaque, got {center_a}");
     }
 
     #[test]
@@ -2438,17 +2848,17 @@ mod tests {
         // 1. Long plain-text -> Word (.docx) must NOT duplicate 96-char overlaps across chunk boundaries
         let long_txt = tmp.path().join("long_contract.md");
         let body: String = (1..=35)
-            .map(|i| format!("Clause {i:02}: Horizon Vendor confidentiality covenant line number {i:02}."))
+            .map(|i| {
+                format!(
+                    "Clause {i:02}: Horizon Vendor confidentiality covenant line number {i:02}."
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n");
         fs::write(&long_txt, &body).unwrap();
-        let docx_res = execute_transform_in_dir(
-            &long_txt,
-            &TransformAction::TextToDocx,
-            &out_dir,
-            None,
-        )
-        .expect("long text to docx");
+        let docx_res =
+            execute_transform_in_dir(&long_txt, &TransformAction::TextToDocx, &out_dir, None)
+                .expect("long text to docx");
         let back_txt = execute_transform_in_dir(
             &PathBuf::from(&docx_res.staged_path),
             &TransformAction::DocToText,
@@ -2463,8 +2873,9 @@ mod tests {
         // 2. WinAnsi Latin-1 accents in DocToPdf are encoded cleanly (never turned into blank spaces)
         let accented = tmp.path().join("resume_cafe.txt");
         fs::write(&accented, "Café résumé — München").unwrap();
-        let acc_pdf = execute_transform_in_dir(&accented, &TransformAction::DocToPdf, &out_dir, None)
-            .expect("accented pdf");
+        let acc_pdf =
+            execute_transform_in_dir(&accented, &TransformAction::DocToPdf, &out_dir, None)
+                .expect("accented pdf");
         let pdf_bytes = fs::read(&acc_pdf.staged_path).unwrap();
         let pdf_str = String::from_utf8_lossy(&pdf_bytes);
         assert!(pdf_str.contains("/WinAnsiEncoding"));
@@ -2475,7 +2886,10 @@ mod tests {
         assert!(supported_actions_for_extension("heic", None).is_empty());
         let legacy_doc = tmp.path().join("old_memo.doc");
         fs::write(&legacy_doc, b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1fake doc").unwrap();
-        assert!(execute_transform_in_dir(&legacy_doc, &TransformAction::DocToText, &out_dir, None).is_err());
+        assert!(
+            execute_transform_in_dir(&legacy_doc, &TransformAction::DocToText, &out_dir, None)
+                .is_err()
+        );
 
         // 4. PdfCompress preserves ALL pages (25 pages > old 20-page truncation) & never bloats small text PDFs
         let pdfium_dir =
@@ -2489,7 +2903,10 @@ mod tests {
                 Some(&pdfium_dir),
             )
             .expect("tiny pdf compress");
-            assert_eq!(tiny_compressed.size_bytes, fs::metadata(&acc_pdf.staged_path).unwrap().len());
+            assert_eq!(
+                tiny_compressed.size_bytes,
+                fs::metadata(&acc_pdf.staged_path).unwrap().len()
+            );
             assert!(tiny_compressed.summary.contains("kept lossless original"));
 
             // 25-page PDF preserves all 25 pages (never truncated at 20!)
@@ -2497,7 +2914,8 @@ mod tests {
                 .map(|i| format!("Row {i:04} section text for compression verification"))
                 .collect();
             let big_text_pdf = out_dir.join("doc_25_pages.pdf");
-            let written_pages = write_text_lines_to_pdf(&lines_25, 30, 10.5, &big_text_pdf).unwrap();
+            let written_pages =
+                write_text_lines_to_pdf(&lines_25, 30, 10.5, &big_text_pdf).unwrap();
             assert_eq!(written_pages, 25);
             let comp_25 = execute_transform_in_dir(
                 &big_text_pdf,
@@ -2507,7 +2925,9 @@ mod tests {
             )
             .expect("25-page pdf compress");
             let pdfium = acquire_pdfium(Some(&pdfium_dir)).unwrap();
-            let reopened = pdfium.load_pdf_from_file(&comp_25.staged_path, None).unwrap();
+            let reopened = pdfium
+                .load_pdf_from_file(&comp_25.staged_path, None)
+                .unwrap();
             assert_eq!(reopened.pages().len(), 25);
         }
     }

@@ -929,7 +929,7 @@ fn collect_constrained_fts_candidates(
         clauses.join(" AND ")
     );
 
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(args), |row| {
         let st: String = row.get(1)?;
         let uri: String = row.get(2)?;
@@ -1060,10 +1060,12 @@ fn collect_metadata_candidates(
     if !intent.extensions.is_empty() {
         let mut placeholders = Vec::with_capacity(intent.extensions.len());
         for ext in &intent.extensions {
-            args.push(Value::Text((*ext).to_string()));
+            args.push(Value::Text(
+                ext.trim_start_matches('.').to_ascii_lowercase(),
+            ));
             placeholders.push(format!("?{}", args.len()));
         }
-        clauses.push(format!("LOWER(extension) IN ({})", placeholders.join(", ")));
+        clauses.push(format!("extension IN ({})", placeholders.join(", ")));
     }
 
     if let Some(ref folder) = intent.folder_hint {
@@ -1091,7 +1093,7 @@ fn collect_metadata_candidates(
         clauses.join(" AND ")
     );
 
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(args), |row| {
         let st: String = row.get(1)?;
         let uri: String = row.get(2)?;
@@ -1136,19 +1138,29 @@ fn dedupe_results_by_content_hash(conn: &Connection, results: &mut Vec<SearchRes
     if results.len() <= 1 {
         return;
     }
-    let mut stmt = match conn.prepare_cached("SELECT content_hash FROM files WHERE id = ?1") {
-        Ok(s) => s,
-        Err(_) => return,
-    };
+    let placeholders = vec!["?"; results.len()].join(", ");
+    let sql = format!("SELECT id, content_hash FROM files WHERE id IN ({placeholders})");
+    let mut hash_by_id = std::collections::HashMap::with_capacity(results.len());
+    if let Ok(mut stmt) = conn.prepare(&sql) {
+        let params = rusqlite::params_from_iter(results.iter().map(|r| r.file_id.as_str()));
+        if let Ok(rows) = stmt.query_map(params, |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        }) {
+            for row in rows.flatten() {
+                if let Some(h) = row.1 {
+                    hash_by_id.insert(row.0, h);
+                }
+            }
+        }
+    }
     let mut seen_hashes = std::collections::HashSet::with_capacity(results.len());
     results.retain(|res| {
-        let hash_opt: Option<String> = stmt
-            .query_row(params![&res.file_id], |row| row.get::<_, Option<String>>(0))
-            .ok()
-            .flatten();
-        if let Some(h) = hash_opt {
+        if let Some(h) = hash_by_id.get(&res.file_id) {
             let trimmed = h.trim();
-            if !trimmed.is_empty() && trimmed != "cloud-stub" {
+            if !trimmed.is_empty()
+                && !trimmed.starts_with("cloud-stub")
+                && !trimmed.starts_with("meta:")
+            {
                 return seen_hashes.insert(trimmed.to_string());
             }
         }
@@ -1289,7 +1301,7 @@ pub fn search_fts_with_options_at(
 ) -> Result<Vec<SearchResult>> {
     let max_results = limit.clamp(1, 50);
     let fetch_cap = if options.sensitive_guardrail {
-        (max_results + 6).clamp(max_results, 56)
+        (max_results * 3).clamp(32, 120)
     } else {
         max_results
     };
@@ -1382,7 +1394,8 @@ pub fn search_fts_with_options_at(
     };
     let search_text = expanded_buf.as_deref().unwrap_or(base_search_text);
 
-    let mut candidates = collect_fts_candidates(conn, search_text, 60)?;
+    let fts_fetch = if options.sensitive_guardrail { 120 } else { 60 };
+    let mut candidates = collect_fts_candidates(conn, search_text, fts_fetch)?;
     merge_constraint_candidates(conn, search_text, &intent, &mut candidates);
     let alias_boosts = collect_alias_candidates(
         conn,
@@ -1390,6 +1403,15 @@ pub fn search_fts_with_options_at(
         normalized,
         &mut candidates,
     );
+    if options.sensitive_guardrail {
+        candidates.retain(|_, cand| {
+            !is_sensitive_path(
+                &cand.result.uri,
+                &cand.result.filename,
+                &options.custom_blocked_terms,
+            )
+        });
+    }
 
     let mut results: Vec<SearchResult> = candidates
         .into_values()
@@ -1675,7 +1697,7 @@ fn collect_fts_candidates(
                 "SELECT id, filename, uri
                  FROM files
                  ORDER BY modified_at DESC
-                 LIMIT 6000",
+                 LIMIT 50000",
             )?;
             let mut rows = fuzzy_stmt.query([])?;
             let mut scratch = String::with_capacity(96);
@@ -1791,8 +1813,23 @@ fn collect_fts_candidates(
             t.chars().count() >= 3
                 && !matches!(
                     *t,
-                    "the" | "and" | "for" | "with" | "from" | "that" | "this" | "who" | "what"
-                        | "when" | "where" | "how" | "our" | "was" | "are" | "have" | "has"
+                    "the"
+                        | "and"
+                        | "for"
+                        | "with"
+                        | "from"
+                        | "that"
+                        | "this"
+                        | "who"
+                        | "what"
+                        | "when"
+                        | "where"
+                        | "how"
+                        | "our"
+                        | "was"
+                        | "are"
+                        | "have"
+                        | "has"
                 )
         })
         .take(4)
@@ -1808,14 +1845,16 @@ fn collect_fts_candidates(
             .map(|t| Value::Text(format!("\"{}\"*", t.replace('"', "\"\""))))
             .collect();
         if let Ok(mut stmt_cross) = conn.prepare(&bounded_sql) {
-            if let Ok(fid_rows) = stmt_cross.query_map(rusqlite::params_from_iter(fts_terms), |row| {
-                row.get::<_, String>(0)
-            }) {
+            if let Ok(fid_rows) = stmt_cross
+                .query_map(rusqlite::params_from_iter(fts_terms), |row| {
+                    row.get::<_, String>(0)
+                })
+            {
                 let matched_fids: Vec<String> = fid_rows.flatten().collect();
                 if !matched_fids.is_empty() {
                     if let Ok(mut hyd) = conn.prepare_cached(
                         "SELECT f.source_type, f.uri, f.filename, f.extension, f.modified_at,
-                                (SELECT searchable_text FROM fts_index WHERE file_id = f.id AND entity_type = 'chunk' LIMIT 1)
+                                (SELECT searchable_text FROM fts_index WHERE rowid = (SELECT fts_rowid FROM fts_refs WHERE file_id = f.id AND entity_type = 'chunk' LIMIT 1))
                          FROM files f
                          WHERE f.id = ?1",
                     ) {
@@ -2079,8 +2118,22 @@ pub fn search_hybrid_with_options_at(
     };
     let effective_query = expanded_buf.as_deref().unwrap_or(base_effective_query);
 
+    struct SearchActiveGuard<'a>(Option<&'a EmbeddingEngine>);
+    impl Drop for SearchActiveGuard<'_> {
+        fn drop(&mut self) {
+            if let Some(eng) = self.0 {
+                eng.set_search_active(false);
+            }
+        }
+    }
+    let _active_guard = embedder.map(|eng| {
+        eng.set_search_active(true);
+        SearchActiveGuard(Some(eng))
+    });
+
+    let fts_fetch = if options.sensitive_guardrail { 100 } else { 50 };
     let mut merged: HashMap<String, RankedCandidate> = if mode == SearchMode::Hybrid {
-        collect_fts_candidates(conn, effective_query, 50)?
+        collect_fts_candidates(conn, effective_query, fts_fetch)?
     } else {
         HashMap::new()
     };
@@ -2104,8 +2157,11 @@ pub fn search_hybrid_with_options_at(
     let topic_tokens: Vec<&str> = lowered.split_whitespace().collect();
     if !looks_like_exact_filename || merged.is_empty() {
         if let Some(engine) = embedder.filter(|e| e.is_available()) {
+            let vec_fetch = if options.sensitive_guardrail { 50 } else { 25 };
             if let Ok(query_vec) = engine.embed_query(effective_query) {
-                if let Ok(vec_hits) = search_vec_with_tokens(conn, &query_vec, &topic_tokens, 25) {
+                if let Ok(vec_hits) =
+                    search_vec_with_tokens(conn, &query_vec, &topic_tokens, vec_fetch)
+                {
                     for (idx, hit) in vec_hits.into_iter().enumerate() {
                         let cos_score = hit.score;
                         // For extension-shaped queries with no FTS hit, require strong semantic confidence.
@@ -2369,12 +2425,21 @@ fn apply_context_and_frecency(
         return;
     }
 
-    // Batch-load usage counts in one query instead of 1 query per result row.
-    let mut usage_map: HashMap<String, (i64, i64)> = HashMap::new();
-    if let Ok(mut stmt) =
-        conn.prepare_cached("SELECT file_id, select_count, last_selected_at FROM file_usage")
-    {
-        if let Ok(rows) = stmt.query_map([], |r| {
+    // Batch-load usage counts strictly for the matched candidate file_ids (never scan full table).
+    let mut usage_map: HashMap<String, (i64, i64)> = HashMap::with_capacity(results.len());
+    let placeholders: String = (1..=results.len())
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let usage_sql = format!(
+        "SELECT file_id, select_count, last_selected_at FROM file_usage WHERE file_id IN ({placeholders})"
+    );
+    if let Ok(mut stmt) = conn.prepare_cached(&usage_sql) {
+        let id_vals: Vec<Value> = results
+            .iter()
+            .map(|r| Value::Text(r.file_id.clone()))
+            .collect();
+        if let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(id_vals), |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, i64>(1)?,
@@ -3292,7 +3357,8 @@ mod tests {
             .unwrap();
         db.upsert_indexed_file(&dup_new, &ParsedDocument::default())
             .unwrap();
-        let dedup_hits = search_fts_with_options_at(db.conn(), "Signed_MSA", 5, now, &opts).unwrap();
+        let dedup_hits =
+            search_fts_with_options_at(db.conn(), "Signed_MSA", 5, now, &opts).unwrap();
         assert_eq!(dedup_hits.len(), 1);
         assert_eq!(dedup_hits[0].filename, "Signed_MSA_final.pdf");
 
@@ -3335,7 +3401,8 @@ mod tests {
             content_hash: Some("sha256_cross".to_string()),
             local_cache_path: None,
         };
-        db.upsert_indexed_file(&multi_meta, &multi_chunk_doc).unwrap();
+        db.upsert_indexed_file(&multi_meta, &multi_chunk_doc)
+            .unwrap();
         let cross_hits =
             search_fts_with_options_at(db.conn(), "zenith escrow", 5, now, &opts).unwrap();
         assert!(cross_hits
@@ -3399,7 +3466,8 @@ mod tests {
             local_cache_path: None,
         };
         for m in [&epoch_old, &year_old, &week_new] {
-            db.upsert_indexed_file(m, &ParsedDocument::default()).unwrap();
+            db.upsert_indexed_file(m, &ParsedDocument::default())
+                .unwrap();
         }
         let recent_hits =
             search_fts_with_options_at(db.conn(), "last proposal", 5, now, &opts).unwrap();

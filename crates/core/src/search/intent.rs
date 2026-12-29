@@ -112,7 +112,10 @@ pub fn parse_overlay_voice_command(
     ) {
         return Some(VoiceOverlayCommand::RevealInFolder);
     }
-    if matches!(joined.as_str(), "preview" | "open preview" | "actions" | "show actions") {
+    if matches!(
+        joined.as_str(),
+        "preview" | "open preview" | "actions" | "show actions"
+    ) {
         return Some(VoiceOverlayCommand::OpenPreview);
     }
 
@@ -140,16 +143,24 @@ pub fn parse_overlay_voice_command(
     // Quick verbal transforms (`"convert to word"`, `"make it pdf"`, `"compress it"`)
     if tokens.len() <= 4 {
         if joined.contains("to word") || joined.contains("to docx") || joined == "word" {
-            return Some(VoiceOverlayCommand::TransformAndCopy("pdf_to_docx".to_string()));
+            return Some(VoiceOverlayCommand::TransformAndCopy(
+                "pdf_to_docx".to_string(),
+            ));
         }
         if joined.contains("to pdf") || joined.contains("make it pdf") {
-            return Some(VoiceOverlayCommand::TransformAndCopy("doc_to_pdf".to_string()));
+            return Some(VoiceOverlayCommand::TransformAndCopy(
+                "doc_to_pdf".to_string(),
+            ));
         }
         if joined.contains("compress") || joined.contains("shrink") {
-            return Some(VoiceOverlayCommand::TransformAndCopy("pdf_compress".to_string()));
+            return Some(VoiceOverlayCommand::TransformAndCopy(
+                "pdf_compress".to_string(),
+            ));
         }
         if joined.contains("to webp") {
-            return Some(VoiceOverlayCommand::TransformAndCopy("img_to_webp".to_string()));
+            return Some(VoiceOverlayCommand::TransformAndCopy(
+                "img_to_webp".to_string(),
+            ));
         }
     }
 
@@ -167,6 +178,16 @@ pub fn strip_wake_prefix(transcript: &str) -> (bool, String) {
     if words.is_empty() {
         return (false, String::new());
     }
+    // Handle hyphenated transcripts like "hey-filo find invoice" cleanly.
+    let expanded_hyphen = if words[0].contains('-') {
+        let rep = trimmed.replacen('-', " ", 1);
+        Some(rep)
+    } else {
+        None
+    };
+    let effective = expanded_hyphen.as_deref().unwrap_or(trimmed);
+    let words: Vec<&str> = effective.split_whitespace().collect();
+
     let norm = |w: &str| -> String {
         w.trim_matches(|c: char| !c.is_alphanumeric() && c != '/')
             .to_ascii_lowercase()
@@ -179,23 +200,47 @@ pub fn strip_wake_prefix(transcript: &str) -> (bool, String) {
     let filo_word = |w: &str| {
         matches!(
             w,
-            "filo" | "fi/o" | "philo" | "feelow" | "fyelow" | "fylo" | "filow" | "feelo" | "phylo"
+            "filo"
+                | "fi/o"
+                | "philo"
+                | "feelow"
+                | "fyelow"
+                | "fylo"
+                | "filow"
+                | "feelo"
+                | "phylo"
+                | "phyllo"
+                | "feylo"
+                | "fielo"
+                | "fileo"
         )
     };
+    // Common English ASR approximations of "Fi/o" ONLY accepted right after "Hey / Okay / Yo / Hi".
+    let greeted_filo_word =
+        |w: &str| filo_word(w) || matches!(w, "follow" | "fellow" | "vilo" | "filou" | "phileo");
 
-    // 3-word wake (`"hey fee low"`, `"hey fye low"`, `"hey fi lo"`)
+    // 3-word wake (`"hey fee low"`, `"hey feel oh"`, `"hey fye low"`, `"hey fi lo"`)
     if words.len() >= 3
-        && matches!(w0.as_str(), "hey" | "hay" | "okay" | "ok" | "yo")
-        && matches!(w1.as_str(), "fee" | "fye" | "fi" | "phy" | "hi")
-        && matches!(w2.as_str(), "low" | "lo" | "o")
+        && matches!(
+            w0.as_str(),
+            "hey" | "hay" | "okay" | "ok" | "yo" | "hi" | "a"
+        )
+        && matches!(
+            w1.as_str(),
+            "fee" | "fye" | "fi" | "phy" | "hi" | "feel" | "fill" | "file" | "eye"
+        )
+        && matches!(w2.as_str(), "low" | "lo" | "o" | "oh" | "ow")
     {
         return (true, words[3..].join(" ").trim().to_string());
     }
 
-    // 2-word wake (`"hey filo"`, `"okay filo"`, `"yo filo"`, `"a filo"`)
+    // 2-word wake (`"hey filo"`, `"hey follow"`, `"hey fellow"`, `"okay filo"`, `"yo filo"`)
     if words.len() >= 2
-        && matches!(w0.as_str(), "hey" | "hay" | "okay" | "ok" | "yo" | "hi" | "a")
-        && filo_word(&w1)
+        && matches!(
+            w0.as_str(),
+            "hey" | "hay" | "okay" | "ok" | "yo" | "hi" | "a"
+        )
+        && greeted_filo_word(&w1)
     {
         return (true, words[2..].join(" ").trim().to_string());
     }
@@ -234,9 +279,7 @@ impl QueryIntent {
             !self.extensions.is_empty() && self.extensions.iter().any(|e| *e == ext_lower);
         let folder_match = self.folder_hint.as_ref().is_some_and(|hint| {
             let norm_uri = uri.replace('\\', "/").to_ascii_lowercase();
-            let parent = norm_uri
-                .rsplit_once('/')
-                .map_or("", |(dir, _)| dir);
+            let parent = norm_uri.rsplit_once('/').map_or("", |(dir, _)| dir);
             parent == hint
                 || parent.ends_with(&format!("/{hint}"))
                 || parent.contains(&format!("/{hint}/"))
@@ -1011,7 +1054,9 @@ mod tests {
         );
         assert_eq!(
             parse_overlay_voice_command("convert to word", true),
-            Some(VoiceOverlayCommand::TransformAndCopy("pdf_to_docx".to_string()))
+            Some(VoiceOverlayCommand::TransformAndCopy(
+                "pdf_to_docx".to_string()
+            ))
         );
         assert_eq!(
             parse_overlay_voice_command("cancel", false),
@@ -1040,9 +1085,15 @@ mod tests {
         let last_sheet = parse_query_intent("last excel sheet in downloads", now);
         assert!(last_sheet.extensions.contains(&"xlsx"));
         assert_eq!(last_sheet.folder_hint.as_deref(), Some("downloads"));
-        assert!(last_sheet
-            .evaluate("xlsx", r"C:\Users\Alice\Downloads\FY26_Budget.xlsx", now - 60)
-            .2);
+        assert!(
+            last_sheet
+                .evaluate(
+                    "xlsx",
+                    r"C:\Users\Alice\Downloads\FY26_Budget.xlsx",
+                    now - 60
+                )
+                .2
+        );
 
         // Verify civil_mday_from_days computes Dec 18 for 2026-12-18 (days = 20805)
         let utc = utc_fallback_calendar(1_797_595_200);

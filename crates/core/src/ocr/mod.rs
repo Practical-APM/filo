@@ -113,9 +113,10 @@ pub fn recognize_image_bytes(bytes: &[u8]) -> Result<String> {
         let requests = NSArray::from_slice(&[base_request]);
 
         if let Err(err) = handler.performRequests_error(&requests) {
-            // Corrupted or unsupported raster subformats shouldn't abort folder scans.
-            let _ = err.localizedDescription();
-            return Ok(String::new());
+            return Err(FiloError::Model(format!(
+                "Vision OCR request failed: {}",
+                err.localizedDescription()
+            )));
         }
 
         let Some(observations) = request.results() else {
@@ -179,7 +180,7 @@ pub fn recognize_image_bytes(bytes: &[u8]) -> Result<String> {
         Ok(result.Text()?.to_string())
     };
 
-    Ok(run().unwrap_or_default())
+    run().map_err(|e| FiloError::Model(format!("Windows WinRT OCR failed: {e}")))
 }
 
 /// Linux native zero-extra-download OCR via system `tesseract` when installed (`tesseract-ocr`).
@@ -192,24 +193,23 @@ pub fn recognize_image_bytes(bytes: &[u8]) -> Result<String> {
         return Ok(String::new());
     }
 
-    let Ok(mut child) = Command::new("tesseract")
+    let mut child = Command::new("tesseract")
         .args(["stdin", "stdout", "--psm", "6"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-    else {
-        return Ok(String::new());
-    };
+        .map_err(|e| FiloError::Model(format!("tesseract OCR unavailable: {e}")))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(bytes);
     }
-    let Ok(output) = child.wait_with_output() else {
-        return Ok(String::new());
-    };
+    let output = child
+        .wait_with_output()
+        .map_err(|e| FiloError::Model(format!("tesseract wait failed: {e}")))?;
     if !output.status.success() {
-        return Ok(String::new());
+        let err_msg = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(FiloError::Model(format!("tesseract OCR failed: {err_msg}")));
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
@@ -217,7 +217,9 @@ pub fn recognize_image_bytes(bytes: &[u8]) -> Result<String> {
 /// Fallback compile stub on unsupported Unix targets.
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub fn recognize_image_bytes(_bytes: &[u8]) -> Result<String> {
-    Ok(String::new())
+    Err(FiloError::Model(
+        "Local OCR is unavailable on this platform".to_string(),
+    ))
 }
 
 #[cfg(test)]
@@ -366,11 +368,11 @@ pub(crate) mod tests {
     fn recognizes_text_from_synthesized_invoice_image() {
         let (width, height, rgba) =
             render_text_rgba(&["INVOICE 8849", "ACME CORP", "TOTAL 4200"], 8, 48);
-        let recognized = recognize_rgba_bytes(width, height, &rgba).expect("ocr succeeds");
-        let _ = &recognized;
+        let ocr_res = recognize_rgba_bytes(width, height, &rgba);
 
         #[cfg(target_os = "macos")]
         {
+            let recognized = ocr_res.expect("ocr succeeds");
             let upper = recognized.to_ascii_uppercase();
             assert!(
                 upper.contains("INVOICE") && upper.contains("8849"),
@@ -380,6 +382,10 @@ pub(crate) mod tests {
                 upper.contains("4200"),
                 "expected Vision OCR to extract 4200, got: {recognized:?}"
             );
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = ocr_res;
         }
     }
 }

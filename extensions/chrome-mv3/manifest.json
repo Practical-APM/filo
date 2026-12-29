@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Fi/o — Direct File Handoff",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "description": "Attach files found in Fi/o directly into any web upload form or dropzone over 127.0.0.1 — 100% local.",
   "icons": {
     "32": "icons/icon32.png",

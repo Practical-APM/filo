@@ -39,6 +39,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test -p filo-core
+      - run: cargo test -p filo-core --release --test perf_suite -- --nocapture --test-threads=1
       - run: cargo test -p filo-desktop
 
   rust-and-desktop-windows:
@@ -67,6 +68,7 @@ jobs:
           }
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test -p filo-core
+      - run: cargo test -p filo-core --release --test perf_suite -- --nocapture --test-threads=1
       - run: cargo test -p filo-desktop
       - run: cd desktop && pnpm tauri build --bundles nsis,msi --config src-tauri/tauri.ci.conf.json
 
@@ -99,6 +101,7 @@ jobs:
           fi
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test -p filo-core
+      - run: cargo test -p filo-core --release --test perf_suite -- --nocapture --test-threads=1
       - run: cargo test -p filo-desktop
       - env:
           NO_STRIP: "true"

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 
 export type ReleaseDemoId =
+  | 'v0.5.0'
   | 'v0.4.4'
   | 'v0.4.3'
   | 'v0.4.1'
@@ -42,6 +43,20 @@ interface ReleaseSceneTab {
 }
 
 const DEMO_TABS: Record<ReleaseDemoId, ReleaseSceneTab[]> = {
+  'v0.5.0': [
+    {
+      label: 'Hold Right ⌥ Voice',
+      caption: 'Zero 24/7 background mic dot by default — hold Right Option / Right Alt for boosted offline speech.',
+    },
+    {
+      label: 'AI Cutouts & PDFs',
+      caption: 'Local AI background removal, crisp Word text extraction, and lossless smaller PDFs without touching originals.',
+    },
+    {
+      label: '4-Step Setup & Settings',
+      caption: 'Uncluttered 4-step studio onboarding, calm 3-tab Fi/o Settings, and macOS + Windows 10/11 feature parity.',
+    },
+  ],
   'v0.4.4': [
     {
       label: 'Pick Exact Files',
@@ -275,6 +290,7 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
 
       {/* Live Realistic Desktop Canvas */}
       <div className="relative min-h-[272px] bg-gradient-to-br from-[#EAE6DC] via-[#E3DEC9] to-[#D8D2C5] p-3.5 sm:min-h-[288px] sm:p-5">
+        {releaseId === 'v0.5.0' && <DemoV050 step={stepIdx} />}
         {releaseId === 'v0.4.4' && <DemoV044 step={stepIdx} />}
         {releaseId === 'v0.4.3' && <DemoV043 step={stepIdx} />}
         {releaseId === 'v0.4.1' && <DemoV041 step={stepIdx} />}
@@ -314,6 +330,88 @@ export function ReleaseDemoStage({ releaseId }: { releaseId: ReleaseDemoId }) {
           })}
         </div>
         <p className="mt-2.5 text-[12.5px] leading-[1.5] text-[#57534E]">{activeTab.caption}</p>
+      </div>
+    </div>
+  )
+}
+
+function DemoV050({ step }: { step: number }) {
+  if (step === 0) {
+    return (
+      <div className="space-y-3 rounded-[12px] border border-black/10 bg-white p-4 shadow-md">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/8 pb-2.5 text-[11.5px]">
+          <span className="flex items-center gap-1.5 font-semibold text-[#141413]">
+            <Mic className="h-3.5 w-3.5 text-[#1D4ED8]" /> Hold Right ⌥ / Right Alt to Speak
+          </span>
+          <span className="rounded-full bg-[#EEF5F0] px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#15803D]">
+            Zero 24/7 mic dot
+          </span>
+        </div>
+        <div className="rounded-[10px] border border-[#1D4ED8]/20 bg-[#FAF8F5] p-3">
+          <div className="text-[11px] text-[#57534E]">Whispered query · Offline Parakeet</div>
+          <div className="mt-1 font-mono text-[13px] font-semibold text-[#141413]">
+            “northwind invoice february”
+          </div>
+        </div>
+        <div className="flex items-center justify-between rounded-[10px] bg-[#EEF5F0] px-3 py-2 text-[11.5px]">
+          <span className="font-medium text-[#141413]">Northwind_Invoice_Feb_2026.pdf</span>
+          <span className="font-mono text-[10.5px] font-semibold text-[#15803D]">Matched #1 · ⌘↵ Paste</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (step === 1) {
+    return (
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-[12px] border border-black/10 bg-white p-3.5 shadow-sm">
+          <div className="flex items-center justify-between text-[11.5px] font-semibold text-[#141413]">
+            <span className="flex items-center gap-1.5">
+              <ImageIcon className="h-3.5 w-3.5 text-[#1D4ED8]" /> AI Cutout (PNG)
+            </span>
+            <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 font-mono text-[10px] text-[#1D4ED8]">
+              100% Local
+            </span>
+          </div>
+          <div className="mt-2.5 rounded-lg bg-[#FAF8F5] p-2.5 text-[11px] text-[#57534E]">
+            Clean subject mask &amp; feathering for photos, logos, and product shots — zero cloud uploads.
+          </div>
+        </div>
+        <div className="rounded-[12px] border border-black/10 bg-white p-3.5 shadow-sm">
+          <div className="flex items-center justify-between text-[11.5px] font-semibold text-[#141413]">
+            <span className="flex items-center gap-1.5">
+              <FileText className="h-3.5 w-3.5 text-[#15803D]" /> Lossless PDF Shrink
+            </span>
+            <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 font-mono text-[10px] text-[#15803D]">
+              Text sharp
+            </span>
+          </div>
+          <div className="mt-2.5 rounded-lg bg-[#FAF8F5] p-2.5 text-[11px] text-[#57534E]">
+            Keeps text selectable and crisp while trimming bloat, plus honest Extract text to Word (.docx).
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="rounded-[12px] border border-black/10 bg-white p-4 shadow-md text-[11.5px]">
+      <div className="flex items-center justify-between border-b border-black/8 pb-2">
+        <span className="font-semibold text-[#141413]">Studio 4-Step Setup &amp; Fi/o Settings</span>
+        <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[10px] font-medium text-[#1D4ED8]">
+          Mac + Windows Parity
+        </span>
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2 text-center font-medium">
+        {['Overview', 'Files & Actions', 'Voice & Safety'].map((tab) => (
+          <div key={tab} className="rounded-lg border border-black/8 bg-[#FAF8F5] px-2 py-2.5 text-[#141413]">
+            {tab}
+          </div>
+        ))}
+      </div>
+      <div className="mt-2.5 flex items-center justify-between rounded-lg bg-[#FAF8F5] px-3 py-2 text-[#57534E]">
+        <span>Free &amp; complete locally · Verified via SHA-256</span>
+        <span className="font-mono text-[10px] text-[#15803D]">v0.5.0</span>
       </div>
     </div>
   )
@@ -681,7 +779,7 @@ function DemoV036({ step }: { step: number }) {
 
   return (
     <div className="rounded-[12px] border border-black/10 bg-white p-3.5 shadow-md text-[11.5px]">
-      <div className="font-semibold">Command Center · Voice &amp; Local AI</div>
+      <div className="font-semibold">Fi/o Settings · Voice &amp; Local AI</div>
       <div className="mt-2.5 space-y-2">
         <div className="flex items-center justify-between rounded-lg bg-[#FAF8F5] px-3 py-2">
           <span>Voice Search &amp; Noise Cleanup</span>

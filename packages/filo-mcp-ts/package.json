@@ -1,6 +1,6 @@
 {
   "name": "@filo/mcp-client",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "description": "Zero-dependency local MCP client & agent tool adapter for Fi/o (stdio + 127.0.0.1 HTTP).",
   "type": "module",
   "main": "./index.mjs",

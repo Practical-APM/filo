@@ -1,6 +1,13 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import {
+  getSupabaseConfig,
+  sbDeleteAll,
+  sbInsert,
+  sbPatchFeedback,
+  sbSelectAll,
+} from './supabase.js'
 
 export interface NodeReq {
   method?: string
@@ -72,35 +79,10 @@ export interface CommunityBenchmarkRecord {
   metrics: Array<{ area: string; measured: string; target: string; status: string }>
 }
 
-export interface ReferralRecord {
-  id: string
-  referralCode: string
-  inviterInstallId?: string | null
-  inviteeInstallId: string
-  grabsProgress: number
-  activationTarget: number
-  unlocked: boolean
-  bonusDays: number
-  createdAtUtc: string
-  unlockedAtUtc?: string | null
-}
-
-export interface LicenseRecord {
-  licenseKey: string
-  planTier: 'pro_global' | 'pro_india' | 'team_pack' | 'referral_bonus'
-  regionCurrency: string
-  priceCents: number
-  installId?: string | null
-  active: boolean
-  issuedAtUtc: string
-}
-
 interface InternalStoreData {
   telemetry: TelemetryEventRecord[]
   complaints: FeedbackComplaint[]
   benchmarks: CommunityBenchmarkRecord[]
-  referrals: ReferralRecord[]
-  licenses: LicenseRecord[]
   complianceBlockedCount: number
   sampleSeeded: boolean
 }
@@ -144,8 +126,6 @@ function readStore(): InternalStoreData {
         telemetry: Array.isArray(parsed.telemetry) ? parsed.telemetry : [],
         complaints: Array.isArray(parsed.complaints) ? parsed.complaints : [],
         benchmarks: Array.isArray(parsed.benchmarks) ? parsed.benchmarks : [],
-        referrals: Array.isArray(parsed.referrals) ? parsed.referrals : [],
-        licenses: Array.isArray(parsed.licenses) ? parsed.licenses : [],
         complianceBlockedCount: Number(parsed.complianceBlockedCount ?? 0),
         sampleSeeded: Boolean(parsed.sampleSeeded),
       }
@@ -157,8 +137,6 @@ function readStore(): InternalStoreData {
     telemetry: [],
     complaints: [],
     benchmarks: [],
-    referrals: [],
-    licenses: [],
     complianceBlockedCount: 0,
     sampleSeeded: false,
   }
@@ -170,8 +148,6 @@ function writeStore(data: InternalStoreData): void {
     telemetry: data.telemetry.slice(-5000),
     complaints: data.complaints.slice(0, 500),
     benchmarks: data.benchmarks.slice(0, 200),
-    referrals: (data.referrals ?? []).slice(0, 1000),
-    licenses: (data.licenses ?? []).slice(0, 1000),
     complianceBlockedCount: data.complianceBlockedCount,
     sampleSeeded: data.sampleSeeded,
   }
@@ -179,70 +155,6 @@ function writeStore(data: InternalStoreData): void {
     fs.writeFileSync(STORE_PATH, JSON.stringify(trimmed, null, 2), 'utf8')
   } catch {
     // Non-fatal in read-only or ephemeral sandbox edge cases
-  }
-}
-
-async function supabaseInsert(table: string, row: unknown): Promise<void> {
-  const url = process.env.SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) return
-  try {
-    await fetch(`${url.replace(/\/+$/, '')}/rest/v1/${table}`, {
-      method: 'POST',
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
-      },
-      body: JSON.stringify(row),
-    })
-  } catch {
-    // Non-fatal mirror
-  }
-}
-
-async function supabaseSelectAll<T>(
-  table: string,
-  orderCol: string,
-  limit: number,
-): Promise<T[] | null> {
-  const url = process.env.SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) return null
-  try {
-    const resp = await fetch(
-      `${url.replace(/\/+$/, '')}/rest/v1/${table}?select=*&order=${orderCol}.desc&limit=${limit}`,
-      {
-        headers: { apikey: key, Authorization: `Bearer ${key}` },
-      },
-    )
-    if (!resp.ok) return null
-    return (await resp.json()) as T[]
-  } catch {
-    return null
-  }
-}
-
-async function supabaseUpdateFeedback(
-  id: string,
-  patch: { status?: ComplaintStatus; pmNote?: string },
-): Promise<void> {
-  const url = process.env.SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) return
-  try {
-    await fetch(`${url.replace(/\/+$/, '')}/rest/v1/filo_feedback_items?id=eq.${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(patch),
-    })
-  } catch {
-    // Non-fatal
   }
 }
 
@@ -473,7 +385,7 @@ export async function handleTelemetryPost(req: NodeReq, res: NodeRes): Promise<v
     const appVersion =
       typeof body.appVersion === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+/.test(body.appVersion)
         ? body.appVersion.slice(0, 16)
-        : '0.3.6'
+        : '0.5.0'
     const os = safeStr(body.os, ['macos', 'windows', 'linux'], 'macos') as TelemetryEventRecord['os']
     const osMajor =
       typeof body.osMajor === 'string'
@@ -568,10 +480,17 @@ export async function handleTelemetryPost(req: NodeReq, res: NodeRes): Promise<v
       })
     }
 
-    const store = readStore()
-    store.telemetry.push(...accepted)
-    writeStore(store)
-    void supabaseInsert('filo_telemetry_events', accepted)
+    if (getSupabaseConfig()) {
+      const sbRes = await sbInsert('filo_telemetry_events', accepted)
+      if (!sbRes.ok) {
+        sendJson(res, 502, { ok: false, error: sbRes.error || 'Telemetry storage error' })
+        return
+      }
+    } else {
+      const store = readStore()
+      store.telemetry.push(...accepted)
+      writeStore(store)
+    }
 
     sendJson(res, 200, { ok: true, accepted: accepted.length })
   } catch (err) {
@@ -631,10 +550,17 @@ export async function handleFeedbackPost(req: NodeReq, res: NodeRes): Promise<vo
       pmNote: '',
     }
 
-    const store = readStore()
-    store.complaints.unshift(item)
-    writeStore(store)
-    void supabaseInsert('filo_feedback_items', item)
+    if (getSupabaseConfig()) {
+      const sbRes = await sbInsert('filo_feedback_items', item)
+      if (!sbRes.ok) {
+        sendJson(res, 502, { ok: false, error: sbRes.error || 'Feedback storage error' })
+        return
+      }
+    } else {
+      const store = readStore()
+      store.complaints.unshift(item)
+      writeStore(store)
+    }
 
     sendJson(res, 200, {
       ok: true,
@@ -671,17 +597,33 @@ export async function handleBenchmarksPost(req: NodeReq, res: NodeRes): Promise<
         }
       }),
     }
-    const store = readStore()
-    store.benchmarks.unshift(run)
-    writeStore(store)
-    void supabaseInsert('filo_benchmark_runs', run)
+    if (getSupabaseConfig()) {
+      const sbRes = await sbInsert('filo_benchmark_runs', run)
+      if (!sbRes.ok) {
+        sendJson(res, 502, { ok: false, error: sbRes.error || 'Benchmark storage error' })
+        return
+      }
+    } else {
+      const store = readStore()
+      store.benchmarks.unshift(run)
+      writeStore(store)
+    }
     sendJson(res, 200, { ok: true, id: run.id })
   } catch (err) {
     sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Bad request' })
   }
 }
 
-export function handleBenchmarksGet(_req: NodeReq, res: NodeRes): void {
+export async function handleBenchmarksGet(_req: NodeReq, res: NodeRes): Promise<void> {
+  if (getSupabaseConfig()) {
+    const sbRes = await sbSelectAll<CommunityBenchmarkRecord>('filo_benchmark_runs', 'createdAtUtc', 50)
+    if (!sbRes.ok) {
+      sendJson(res, 502, { ok: false, error: sbRes.error || 'Benchmark query failed', runs: [] })
+      return
+    }
+    sendJson(res, 200, { runs: (sbRes.data ?? []).slice(0, 30) })
+    return
+  }
   const store = readStore()
   sendJson(res, 200, { runs: store.benchmarks.slice(0, 30) })
 }
@@ -751,10 +693,10 @@ function buildSampleData(): {
     `${new Date(now - hoursAgo * 3600 * 1000).toISOString().slice(0, 13)}:00:00Z`
 
   const installs: Array<{ id: string; os: 'macos' | 'windows' | 'linux'; arch: 'aarch64' | 'x86_64'; ver: string }> = [
-    { id: 'rot-m1-alpha01', os: 'macos', arch: 'aarch64', ver: '0.3.2' },
-    { id: 'rot-m2-beta02', os: 'macos', arch: 'aarch64', ver: '0.3.2' },
-    { id: 'rot-win-gamma03', os: 'windows', arch: 'x86_64', ver: '0.3.2' },
-    { id: 'rot-lin-delta04', os: 'linux', arch: 'x86_64', ver: '0.3.1' },
+    { id: 'rot-m1-alpha01', os: 'macos', arch: 'aarch64', ver: '0.5.0' },
+    { id: 'rot-m2-beta02', os: 'macos', arch: 'aarch64', ver: '0.5.0' },
+    { id: 'rot-win-gamma03', os: 'windows', arch: 'x86_64', ver: '0.5.0' },
+    { id: 'rot-lin-delta04', os: 'linux', arch: 'x86_64', ver: '0.5.0' },
   ]
 
   const telemetry: TelemetryEventRecord[] = []
@@ -806,7 +748,7 @@ function buildSampleData(): {
 
   const complaints: FeedbackComplaint[] = [
     {
-      id: 'sample-c1',
+      id: '00000000-0000-4000-8000-000000000001',
       referenceId: 'FILO-SAMPLE1',
       createdAtUtc: hourIso(3),
       source: 'desktop_app',
@@ -814,8 +756,8 @@ function buildSampleData(): {
       categoryLabel: 'Voice heard the wrong words or cut off',
       note: 'AirPods switched to Bluetooth hands-free mode in a coffee shop and cut off the last two words.',
       platform: 'macos',
-      appVersion: '0.3.2',
-      page: 'Command Center',
+      appVersion: '0.5.0',
+      page: 'Settings',
       safeDiagnostics: {
         voiceEngine: 'offline_neural',
         noiseCancellationMode: 'auto',
@@ -826,13 +768,13 @@ function buildSampleData(): {
       pmNote: 'Review trailing silence hangover window for HFP headsets.',
     },
     {
-      id: 'sample-c2',
+      id: '00000000-0000-4000-8000-000000000002',
       referenceId: 'FILO-SAMPLE2',
       createdAtUtc: hourIso(14),
       source: 'website',
       symptomId: 'installer',
       categoryLabel: "Installer wouldn't open or finish setup",
-      note: 'Wanted a direct Windows .exe installer link instead of the build-it-yourself Setup Kit zip.',
+      note: 'Checked Windows setup checksum after download and wanted clearer SmartScreen guidance.',
       platform: 'windows',
       appVersion: 'web',
       page: '/help',
@@ -841,7 +783,7 @@ function buildSampleData(): {
       pmNote: '',
     },
     {
-      id: 'sample-c3',
+      id: '00000000-0000-4000-8000-000000000003',
       referenceId: 'FILO-SAMPLE3',
       createdAtUtc: hourIso(30),
       source: 'desktop_app',
@@ -849,8 +791,8 @@ function buildSampleData(): {
       categoryLabel: "Couldn't find a file I know exists",
       note: 'Added Downloads folder cleanly and PDF appeared after hitting Re-index.',
       platform: 'linux',
-      appVersion: '0.3.1',
-      page: 'Command Center',
+      appVersion: '0.5.0',
+      page: 'Settings',
       safeDiagnostics: { indexedFiles: 640, ocrEnabled: true },
       status: 'resolved',
       pmNote: 'Resolved — folder watcher delay cleared.',
@@ -878,19 +820,35 @@ export async function handleAdminOverviewGet(req: NodeReq, res: NodeRes): Promis
   const cutoffMs = Date.now() - days * 24 * 60 * 60 * 1000
 
   const localStore = readStore()
-  const [sbTelemetry, sbComplaints, sbBenchmarks] = await Promise.all([
-    supabaseSelectAll<TelemetryEventRecord>('filo_telemetry_events', 'receivedAtUtc', 4000),
-    supabaseSelectAll<FeedbackComplaint>('filo_feedback_items', 'createdAtUtc', 300),
-    supabaseSelectAll<CommunityBenchmarkRecord>('filo_benchmark_runs', 'createdAtUtc', 50),
-  ])
-  const store: InternalStoreData = {
-    telemetry: sbTelemetry ?? localStore.telemetry,
-    complaints: sbComplaints ?? localStore.complaints,
-    benchmarks: sbBenchmarks ?? localStore.benchmarks,
-    referrals: localStore.referrals,
-    licenses: localStore.licenses,
-    complianceBlockedCount: localStore.complianceBlockedCount,
-    sampleSeeded: localStore.sampleSeeded,
+  let store: InternalStoreData = localStore
+
+  if (getSupabaseConfig()) {
+    const [sbTelemetry, sbComplaints, sbBenchmarks] = await Promise.all([
+      sbSelectAll<TelemetryEventRecord>('filo_telemetry_events', 'receivedAtUtc', 4000),
+      sbSelectAll<FeedbackComplaint>('filo_feedback_items', 'createdAtUtc', 300),
+      sbSelectAll<CommunityBenchmarkRecord>('filo_benchmark_runs', 'createdAtUtc', 50),
+    ])
+    if (!sbTelemetry.ok || !sbComplaints.ok || !sbBenchmarks.ok) {
+      sendJson(res, 502, {
+        ok: false,
+        error:
+          sbTelemetry.error ||
+          sbComplaints.error ||
+          sbBenchmarks.error ||
+          'Failed to query Supabase admin data.',
+      })
+      return
+    }
+    const complaints = sbComplaints.data ?? []
+    store = {
+      telemetry: sbTelemetry.data ?? [],
+      complaints,
+      benchmarks: sbBenchmarks.data ?? [],
+      complianceBlockedCount: localStore.complianceBlockedCount,
+      sampleSeeded:
+        complaints.some((c) => c.id === '00000000-0000-4000-8000-000000000001') ||
+        localStore.sampleSeeded,
+    }
   }
   const events = store.telemetry.filter((ev) => {
     const t = Date.parse(ev.receivedAtUtc || ev.tsHour)
@@ -1068,9 +1026,33 @@ export async function handleAdminOverviewAction(req: NodeReq, res: NodeRes): Pro
   }
   const body = await readJsonBody<{ action?: string }>(req)
   const store = readStore()
+  const useSupabase = Boolean(getSupabaseConfig())
+
   if (body.action === 'seed_sample') {
     const sample = buildSampleData()
-    store.telemetry = [...sample.telemetry, ...store.telemetry.filter((t) => !t.installId.startsWith('rot-m') && !t.installId.startsWith('rot-win-') && !t.installId.startsWith('rot-lin-'))]
+    if (useSupabase) {
+      const telRes = await sbInsert('filo_telemetry_events', sample.telemetry)
+      if (!telRes.ok) {
+        sendJson(res, 502, { ok: false, error: telRes.error || 'Failed to seed Supabase telemetry' })
+        return
+      }
+      const fbRes = await sbInsert('filo_feedback_items', sample.complaints, {
+        upsertOnConflict: 'id',
+      })
+      if (!fbRes.ok) {
+        sendJson(res, 502, { ok: false, error: fbRes.error || 'Failed to seed Supabase complaints' })
+        return
+      }
+    }
+    store.telemetry = [
+      ...sample.telemetry,
+      ...store.telemetry.filter(
+        (t) =>
+          !t.installId.startsWith('rot-m') &&
+          !t.installId.startsWith('rot-win-') &&
+          !t.installId.startsWith('rot-lin-'),
+      ),
+    ]
     const existingIds = new Set(store.complaints.map((c) => c.id))
     for (const c of sample.complaints) {
       if (!existingIds.has(c.id)) {
@@ -1082,13 +1064,26 @@ export async function handleAdminOverviewAction(req: NodeReq, res: NodeRes): Pro
     sendJson(res, 200, { ok: true })
     return
   }
+
   if (body.action === 'clear_all') {
+    if (useSupabase) {
+      const [rTel, rFb, rBench] = await Promise.all([
+        sbDeleteAll('filo_telemetry_events'),
+        sbDeleteAll('filo_feedback_items'),
+        sbDeleteAll('filo_benchmark_runs'),
+      ])
+      if (!rTel.ok || !rFb.ok || !rBench.ok) {
+        sendJson(res, 502, {
+          ok: false,
+          error: rTel.error || rFb.error || rBench.error || 'Failed to clear Supabase tables',
+        })
+        return
+      }
+    }
     writeStore({
       telemetry: [],
       complaints: [],
       benchmarks: [],
-      referrals: [],
-      licenses: [],
       complianceBlockedCount: 0,
       sampleSeeded: false,
     })
@@ -1111,249 +1106,48 @@ export async function handleAdminFeedbackPatch(req: NodeReq, res: NodeRes): Prom
       sendJson(res, 400, { ok: false, error: 'Complaint id is required' })
       return
     }
+    const patch: { status?: ComplaintStatus; pmNote?: string } = {}
+    if (body.status && ['new', 'investigating', 'resolved', 'wont_fix'].includes(body.status)) {
+      patch.status = body.status as ComplaintStatus
+    }
+    if (typeof body.pmNote === 'string') {
+      patch.pmNote = body.pmNote.slice(0, 600)
+    }
+
+    if (getSupabaseConfig()) {
+      const sbRes = await sbPatchFeedback(id, patch)
+      if (!sbRes.ok) {
+        sendJson(res, 502, { ok: false, error: sbRes.error || 'Failed to update Supabase complaint' })
+        return
+      }
+      if (!sbRes.data?.found) {
+        sendJson(res, 404, { ok: false, error: 'Complaint not found' })
+        return
+      }
+      const store = readStore()
+      const cached = store.complaints.find((c) => c.id === id)
+      if (cached) {
+        if (patch.status) cached.status = patch.status
+        if (patch.pmNote !== undefined) cached.pmNote = patch.pmNote
+        writeStore(store)
+      }
+      sendJson(res, 200, { ok: true, id, ...patch })
+      return
+    }
+
     const store = readStore()
     const target = store.complaints.find((c) => c.id === id)
     if (!target) {
       sendJson(res, 404, { ok: false, error: 'Complaint not found' })
       return
     }
-    if (body.status && ['new', 'investigating', 'resolved', 'wont_fix'].includes(body.status)) {
-      target.status = body.status as ComplaintStatus
-    }
-    if (typeof body.pmNote === 'string') {
-      target.pmNote = body.pmNote.slice(0, 600)
-    }
+    if (patch.status) target.status = patch.status
+    if (patch.pmNote !== undefined) target.pmNote = patch.pmNote
     writeStore(store)
-    void supabaseUpdateFeedback(id, { status: target.status, pmNote: target.pmNote })
     sendJson(res, 200, { ok: true, item: target })
   } catch (err) {
     sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Bad request' })
   }
 }
 
-export async function handleReferralsGet(req: NodeReq, res: NodeRes): Promise<void> {
-  const urlStr = req.url ?? ''
-  const qIdx = urlStr.indexOf('?')
-  const params = new URLSearchParams(qIdx >= 0 ? urlStr.slice(qIdx + 1) : '')
-  const code = (params.get('code') ?? '').trim().toUpperCase()
-  const store = readStore()
-  const sbRows = await supabaseSelectAll<Record<string, unknown>>('filo_referrals', 'created_at_utc', 200)
-  const items: ReferralRecord[] = sbRows
-    ? sbRows.map((r) => ({
-        id: String(r.id ?? ''),
-        referralCode: String(r.referral_code ?? ''),
-        inviterInstallId: r.inviter_install_id ? String(r.inviter_install_id) : null,
-        inviteeInstallId: String(r.invitee_install_id ?? ''),
-        grabsProgress: Number(r.grabs_progress ?? 0),
-        activationTarget: Number(r.activation_target ?? 10),
-        unlocked: Boolean(r.unlocked),
-        bonusDays: Number(r.bonus_days ?? 30),
-        createdAtUtc: String(r.created_at_utc ?? ''),
-        unlockedAtUtc: r.unlocked_at_utc ? String(r.unlocked_at_utc) : null,
-      }))
-    : store.referrals
-  const matching = code ? items.filter((r) => r.referralCode === code) : items
-  sendJson(res, 200, {
-    ok: true,
-    activationTarget: 10,
-    bonusDays: 30,
-    referrals: matching.slice(0, 50),
-  })
-}
 
-export async function handleReferralsPost(req: NodeReq, res: NodeRes): Promise<void> {
-  try {
-    const body = await readJsonBody<Record<string, unknown>>(req)
-    const forbidden = findForbiddenKey(body)
-    if (forbidden) {
-      sendJson(res, 400, {
-        ok: false,
-        error: `Disallowed field '${forbidden}' rejected.`,
-      })
-      return
-    }
-    const referralCode =
-      typeof body.referralCode === 'string' && /^[A-Z0-9-]{4,24}$/i.test(body.referralCode.trim())
-        ? body.referralCode.trim().toUpperCase()
-        : 'FILO-EARLY'
-    const inviteeInstallId =
-      typeof body.inviteeInstallId === 'string' &&
-      /^[a-zA-Z0-9_-]{4,48}$/.test(body.inviteeInstallId.trim())
-        ? body.inviteeInstallId.trim()
-        : `ref-${crypto.randomUUID().slice(0, 12)}`
-    const inviterInstallId =
-      typeof body.inviterInstallId === 'string' &&
-      /^[a-zA-Z0-9_-]{4,48}$/.test(body.inviterInstallId.trim())
-        ? body.inviterInstallId.trim()
-        : null
-    const grabsProgress = Math.max(0, Math.min(1000, Number(body.grabsProgress ?? 0) || 0))
-    const activationTarget = 10
-    const unlocked = grabsProgress >= activationTarget
-    const nowUtc = new Date().toISOString()
-
-    const rec: ReferralRecord = {
-      id: crypto.randomUUID(),
-      referralCode,
-      inviterInstallId,
-      inviteeInstallId,
-      grabsProgress,
-      activationTarget,
-      unlocked,
-      bonusDays: 30,
-      createdAtUtc: nowUtc,
-      unlockedAtUtc: unlocked ? nowUtc : null,
-    }
-
-    const store = readStore()
-    const existingIdx = store.referrals.findIndex((r) => r.inviteeInstallId === inviteeInstallId)
-    if (existingIdx >= 0) {
-      rec.id = store.referrals[existingIdx].id
-      store.referrals[existingIdx] = rec
-    } else {
-      store.referrals.unshift(rec)
-    }
-    writeStore(store)
-
-    await supabaseInsert('filo_referrals', {
-      id: rec.id,
-      referral_code: rec.referralCode,
-      inviter_install_id: rec.inviterInstallId,
-      invitee_install_id: rec.inviteeInstallId,
-      grabs_progress: rec.grabsProgress,
-      activation_target: rec.activationTarget,
-      unlocked: rec.unlocked,
-      bonus_days: rec.bonusDays,
-      created_at_utc: rec.createdAtUtc,
-      unlocked_at_utc: rec.unlockedAtUtc,
-    })
-
-    sendJson(res, 200, {
-      ok: true,
-      referralCode: rec.referralCode,
-      grabsProgress: rec.grabsProgress,
-      activationTarget,
-      unlocked: rec.unlocked,
-      bonusDays: rec.bonusDays,
-      message: unlocked
-        ? '10 real grabs reached! 30 bonus Pro days unlocked.'
-        : `Complete ${activationTarget - grabsProgress} more real file grabs to unlock 30 Pro days.`,
-    })
-  } catch (err) {
-    sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Bad request' })
-  }
-}
-
-function decodeBase64UrlNoPad(input: string): Buffer | null {
-  if (!input || !/^[A-Za-z0-9_-]+$/.test(input)) return null
-  try {
-    const b64 = input.replace(/-/g, '+').replace(/_/g, '/')
-    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4))
-    return Buffer.from(b64 + pad, 'base64')
-  } catch {
-    return null
-  }
-}
-
-function verifyEd25519OfflineProKey(rawKey: string): boolean {
-  const clean = rawKey.trim()
-  const prefix = clean.slice(0, 9).toUpperCase()
-  if (prefix !== 'FILO-PRO-' && prefix !== 'FILO-REF-') return false
-  const expectedKind = prefix === 'FILO-REF-' ? 'REF' : 'PRO'
-  const rest = clean.slice(9)
-  const dotIdx = rest.indexOf('.')
-  if (dotIdx <= 0) return false
-  const payloadB64 = rest.slice(0, dotIdx)
-  const sigB64 = rest.slice(dotIdx + 1)
-  if (!payloadB64 || !sigB64 || sigB64.includes('.')) return false
-
-  const payloadBytes = decodeBase64UrlNoPad(payloadB64)
-  const sigBytes = decodeBase64UrlNoPad(sigB64)
-  if (!payloadBytes || payloadBytes.length === 0 || payloadBytes.length > 128) return false
-  if (!sigBytes || sigBytes.length !== 64) return false
-
-  const payloadParts = payloadBytes.toString('utf8').split(':')
-  if (
-    payloadParts.length !== 3 ||
-    payloadParts[0] !== expectedKind ||
-    !payloadParts[1]?.trim() ||
-    !/^\d{8}$/.test(payloadParts[2] ?? '')
-  ) {
-    return false
-  }
-  const todayUtc = new Date().toISOString().slice(0, 10).replace(/-/g, '')
-  if (Number(payloadParts[2]) < Number(todayUtc)) return false
-
-  const rawHex = (process.env.FILO_PRO_ED25519_PUBKEY_HEX ?? '').trim()
-  if (!/^[0-9a-fA-F]{64}$/.test(rawHex)) return false
-  try {
-    const spkiDer = Buffer.concat([
-      Buffer.from('302a300506032b6570032100', 'hex'),
-      Buffer.from(rawHex, 'hex'),
-    ])
-    const pubKey = crypto.createPublicKey({ key: spkiDer, format: 'der', type: 'spki' })
-    return crypto.verify(null, Buffer.from(payloadB64, 'utf8'), pubKey, sigBytes)
-  } catch {
-    return false
-  }
-}
-
-export async function handleLicensesPost(req: NodeReq, res: NodeRes): Promise<void> {
-  try {
-    const body = await readJsonBody<Record<string, unknown>>(req)
-    const rawLicenseKey = typeof body.licenseKey === 'string' ? body.licenseKey.trim() : ''
-    const licenseKey = rawLicenseKey.toUpperCase()
-    const isValidOfflineKey = verifyEd25519OfflineProKey(rawLicenseKey)
-    const store = readStore()
-    const sbUrl = process.env.SUPABASE_URL
-    const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-
-    let dbHit: LicenseRecord | null =
-      store.licenses.find((l) => l.licenseKey === rawLicenseKey || l.licenseKey === licenseKey) ??
-      null
-    if (!dbHit && sbUrl && sbKey && rawLicenseKey) {
-      try {
-        const resp = await fetch(
-          `${sbUrl.replace(/\/+$/, '')}/rest/v1/filo_licenses?license_key=eq.${encodeURIComponent(licenseKey)}&active=eq.true&limit=1`,
-          { headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` } },
-        )
-        if (resp.ok) {
-          const rows = (await resp.json()) as Array<Record<string, unknown>>
-          if (rows[0]) {
-            dbHit = {
-              licenseKey: String(rows[0].license_key ?? rawLicenseKey),
-              planTier: String(rows[0].plan_tier ?? 'pro_global') as LicenseRecord['planTier'],
-              regionCurrency: String(rows[0].region_currency ?? 'USD'),
-              priceCents: Number(rows[0].price_cents ?? 1200),
-              installId: rows[0].install_id ? String(rows[0].install_id) : null,
-              active: Boolean(rows[0].active ?? true),
-              issuedAtUtc: String(rows[0].issued_at_utc ?? new Date().toISOString()),
-            }
-          }
-        }
-      } catch {
-        // fallback cleanly
-      }
-    }
-
-    if (!dbHit && !isValidOfflineKey) {
-      sendJson(res, 400, {
-        ok: false,
-        active: false,
-        error: 'Invalid or unsigned Pro license key.',
-      })
-      return
-    }
-
-    sendJson(res, 200, {
-      ok: true,
-      active: true,
-      planTier: dbHit?.planTier ?? 'pro_global',
-      pricing: {
-        globalUsd: '$12/mo',
-        indiaInr: '₹320/mo',
-      },
-    })
-  } catch (err) {
-    sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Bad request' })
-  }
-}

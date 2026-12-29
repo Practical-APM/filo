@@ -33,13 +33,15 @@ async function installFiloBridge(page: Page) {
         singleKeyTrigger: 'right_option',
         ambientPillEnabled: true,
         ideAtPathEnabled: true,
-        account: null as null | {
-          provider: string
-          name: string
-          email?: string | null
-          handle?: string | null
-          signedInAt: number
-        },
+        handsFreeEnabled: false,
+      },
+      handsFreeStatus: {
+        enabled: false,
+        active: false,
+        pauseReason: null as string | null,
+        calibrated: false,
+        sampleCount: 0,
+        wakePhrase: 'Hey Filo',
       },
       perms: {
         fullDiskAccess: false,
@@ -75,21 +77,6 @@ async function installFiloBridge(page: Page) {
           confirmCount: 2,
         },
       ],
-      quota: {
-        tier: 'free',
-        softMetered: true,
-        weeklyDeepLimit: 30,
-        weeklyDeepUsed: 7,
-        weekId: 'W-20261221',
-        resetsHint: 'Resets Monday',
-        bonusProDays: 0,
-        referralCode: 'FILO-TEST88',
-        referralGrabsProgress: 10,
-        referralGrabsTarget: 10,
-        referralUnlocked: false,
-        pricingGlobalUsd: '$12/mo',
-        pricingIndiaInr: '₹320/mo',
-      },
       resizedHeights: [] as number[],
     }
 
@@ -261,20 +248,6 @@ async function installFiloBridge(page: Page) {
               customRoots: state.settings.watchedFolders,
               activeRoots: ['/Users/sakar/Desktop', '/Users/sakar/Documents', '/Users/sakar/Downloads', ...state.settings.watchedFolders],
             }
-          case 'get_oauth_capabilities':
-            return { githubConfigured: false, googleConfigured: false }
-          case 'sign_in_local_profile':
-            state.settings.account = {
-              provider: 'local',
-              name: String(args?.name ?? 'Sakar'),
-              email: args?.email ? String(args.email) : null,
-              handle: 'sakar',
-              signedInAt: 1700000000,
-            }
-            return state.settings.account
-          case 'sign_out_account':
-            state.settings.account = null
-            return null
           case 'get_mcp_clients_status':
             return [
               {
@@ -600,7 +573,7 @@ async function installFiloBridge(page: Page) {
             return state.aliases
           case 'get_diagnostic_packet':
             return {
-              appVersion: '0.3.2',
+              appVersion: '0.5.0',
               os: 'macos',
               arch: 'aarch64',
               voiceEngine: 'offline_neural',
@@ -632,11 +605,25 @@ async function installFiloBridge(page: Page) {
           case 'check_for_updates':
             return {
               available: false,
-              currentVersion: '0.2.0',
+              currentVersion: '0.5.0',
               version: null,
               notes: null,
               error: null,
             }
+          case 'get_app_version':
+            return '0.5.0'
+          case 'get_hands_free_status':
+            return state.handsFreeStatus
+          case 'capture_wake_calibration_sample':
+            state.handsFreeStatus = {
+              ...state.handsFreeStatus,
+              sampleCount: 3,
+              calibrated: true,
+            }
+            emit('wake-calibration:updated', state.handsFreeStatus)
+            return state.handsFreeStatus
+          case 'save_text_file':
+            return true
           case 'get_just_landed_files':
             return [
               {
@@ -732,8 +719,6 @@ async function installFiloBridge(page: Page) {
             )
           case 'import_team_alias_pack_json':
             return { imported: 1, unmatched: [], skippedSensitive: 0 }
-          case 'get_quota_status':
-            return state.quota
           case 'get_impact_summary':
             return {
               totalGrabs: 24,
@@ -746,19 +731,7 @@ async function installFiloBridge(page: Page) {
               pasteAttempts: 12,
               topApp: 'ide',
               avgWakeMs: 9,
-              activationProgress: 10,
-              activationTarget: 10,
-              activationUnlocked: state.quota.referralUnlocked,
             }
-          case 'activate_offline_pro_key':
-            if (!String(args?.key ?? '').includes('.')) {
-              throw new Error('Invalid unsigned Pro key')
-            }
-            state.quota = { ...state.quota, tier: 'pro' }
-            return state.quota
-          case 'claim_activation_referral':
-            state.quota = { ...state.quota, tier: 'referral_pro', referralUnlocked: true, bonusProDays: 30 }
-            return state.quota
           default:
             return null
         }
@@ -932,30 +905,43 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     expect(cancelCall).toBe(true)
   })
 
-  test('onboarding wizard handles zero-wall 2-step setup with direct toggles and completion', async ({
+  test('onboarding wizard handles calm 4-step studio setup with opt-in controls and completion', async ({
     page,
   }) => {
     await installFiloBridge(page)
     await page.goto(`${DESKTOP_URL}#onboarding`)
 
-    // Step 1 defaults to Manual Folders (no silent full-disk access) with quick standard folder pills
+    // Step 1: Folders (Manual Folders default + optional Full System Access)
+    await expect(page.getByTestId('onboarding-step-1')).toBeVisible()
     await expect(page.getByText('Continue & Open macOS Prompt')).toHaveCount(0)
     await page.getByTestId('onboarding-add-desktop').click()
     await page.getByTestId('toggle-folders-permission').check()
     await expect(page.getByText('Full Access')).toBeVisible()
+    await page.getByTestId('onboarding-next').click()
 
+    // Step 2: Voice & Engine (Mic slider + Offline Pack)
+    await expect(page.getByTestId('onboarding-step-2')).toBeVisible()
     await page.getByTestId('toggle-mic-permission').check()
     await expect(page.getByText('Allowed', { exact: true })).toBeVisible()
-
-    // Toggle semantic search off in Step 1, then advance to Step 2 and verify click-to-listen stays active.
     await page.getByTestId('toggle-semantic-enabled').uncheck()
     await page.getByTestId('onboarding-next').click()
+
+    // Step 3: Trigger & Paste (Single-Key default + Auto-Paste + Opt-in Hands-Free disclosure)
+    await expect(page.getByTestId('onboarding-step-3')).toBeVisible()
+    await page.getByTestId('onboarding-toggle-direct-handoff').check()
+    await expect(page.getByTestId('onboarding-autopaste-ready')).toBeVisible()
+    await expect(page.getByTestId('onboarding-toggle-hands-free')).not.toBeChecked()
+    await page.getByTestId('onboarding-toggle-hands-free').check()
+    await expect(page.getByTestId('onboarding-hands-free-disclosure')).toBeVisible()
+    await page.getByTestId('onboarding-toggle-hands-free').uncheck()
+    await page.getByTestId('onboarding-next').click()
+
+    // Step 4: Try Live & Complete
+    await expect(page.getByTestId('onboarding-step-4')).toBeVisible()
     const testMic = page.getByTestId('onboarding-test-mic')
     await expect(testMic).toBeVisible()
     await testMic.click()
     await expect(testMic).toContainText('Stop')
-    await page.getByTestId('onboarding-toggle-direct-handoff').check()
-    await expect(page.getByTestId('onboarding-autopaste-ready')).toBeVisible()
     await page.getByTestId('onboarding-finish').click()
 
     const called = await page.evaluate(() =>
@@ -969,41 +955,33 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     expect(called).toContain('complete_onboarding')
   })
 
-  test('command center records custom hotkeys, adds folders, installs 1-click MCP, checks updates, and manages account', async ({
+  test('settings window manages overview hotkeys, files & aliases, voice & safety, MCP tools, and feedback', async ({
     page,
   }) => {
     await installFiloBridge(page)
     await page.goto(`${DESKTOP_URL}#preferences`)
 
-    // Default Hotkeys tab: record custom Command+Shift+K for Search Hotkey & toggle Phase 3 Direct Handoff
+    // Overview tab: record custom Command+Shift+K, verify Single-Key trigger, Auto-Paste, Telemetry & Updates
     const recorder = page.getByTestId('recorder-search-hotkey')
     await recorder.click()
     await expect(recorder).toContainText('Press keys')
     await page.keyboard.press('Meta+Shift+KeyK')
     await expect(recorder).toHaveText('⌘ ⇧ K')
+    await expect(page.getByTestId('cc-single-key-chord-status')).toContainText('Chord-safe hook active')
+    await page.getByTestId('cc-single-key-left_option').click()
     await page.getByTestId('prefs-toggle-direct-handoff').check()
     await expect(page.getByText('Ready', { exact: true })).toBeVisible()
+    await page.getByTestId('cc-toggle-telemetry').check()
+    await expect(page.getByTestId('cc-reflex-stats-panel')).toContainText('12 / 9')
+    await page.getByTestId('cc-check-updates').click()
+    await expect(page.getByTestId('cc-update-status')).toContainText('v0.5.0 is up to date')
 
-    // Folders tab: add custom folder & switch manual vs full-system mode
-    await page.getByTestId('cc-tab-folders').click()
+    // Files & Actions tab: add folder + voice alias CRUD
+    await page.getByTestId('cc-tab-files').click()
     await page.getByTestId('prefs-quick-add-downloads').click()
     await expect(page.getByText('/Users/sakar/Downloads')).toBeVisible()
     await page.getByTestId('cc-add-folder').click()
     await expect(page.getByText('/Users/sakar/Projects')).toBeVisible()
-
-    // Voice & AI tab: streamlined main card with collapsible advanced local engines
-    await page.getByTestId('cc-tab-voice').click()
-    await expect(page.getByTestId('cc-toggle-advanced-engines')).toBeVisible()
-    await page.getByTestId('cc-toggle-advanced-engines').click()
-    await expect(page.getByLabel('Image and Scanned Document OCR')).toBeVisible()
-
-    // Safety & Aliases tab: Sensitive-File Guardrail, Confirm Preview, custom blocked keywords & inline voice alias composer
-    await page.getByTestId('cc-tab-safety').click()
-    await expect(page.getByTestId('cc-toggle-guardrail')).toBeChecked()
-    await page.getByTestId('cc-toggle-confirm-buffer').check()
-    await page.getByTestId('cc-blocked-term-input').fill('tax_return')
-    await page.getByTestId('cc-blocked-term-add').click()
-    await expect(page.getByText('tax_return')).toBeVisible()
     await page.getByTestId('cc-alias-search-input').fill('document')
     await expect(page.getByTestId('cc-alias-pick-0')).toContainText('document_1.pdf')
     await page.getByTestId('cc-alias-pick-0').click()
@@ -1015,40 +993,43 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await page.getByTestId('cc-alias-edit-save').click()
     await expect(page.getByTestId('cc-alias-row')).toContainText('Q4 tax id')
 
-    // MCP tab: 1-click Add to Claude, folder scope toggle & live Test Connection
+    // Voice & Safety tab: Hands-free Beta calibration guard, disclosure, Guardrail & Confirm Preview
+    await page.getByTestId('cc-tab-voice').click()
+    await expect(page.getByTestId('cc-hands-free-disclosure')).toBeVisible()
+    await expect(page.getByTestId('cc-toggle-hands-free')).not.toBeChecked()
+    await page.getByTestId('cc-toggle-hands-free').click()
+    await expect(page.getByTestId('cc-toggle-hands-free')).not.toBeChecked()
+    await page.getByTestId('cc-record-wake-sample').click()
+    await page.getByTestId('cc-toggle-hands-free').check()
+    await expect(page.getByTestId('cc-toggle-hands-free')).toBeChecked()
+    await expect(page.getByTestId('cc-toggle-guardrail')).toBeChecked()
+    await page.getByTestId('cc-toggle-confirm-buffer').check()
+    await page.getByTestId('cc-blocked-term-input').fill('tax_return')
+    await page.getByTestId('cc-blocked-term-add').click()
+    await expect(page.getByText('tax_return')).toBeVisible()
+
+    // Advanced & Help -> AI Tools (MCP) + Advanced Engine Toggles
+    await page.getByTestId('cc-toggle-advanced-nav').click()
     await page.getByTestId('cc-tab-mcp').click()
     await page.getByTestId('mcp-client-claude').getByRole('button').click()
     await expect(page.getByTestId('mcp-client-claude')).toContainText('Added')
     await expect(page.getByTestId('cc-mcp-folder-scope')).toBeVisible()
     await page.getByTestId('cc-test-mcp').click()
     await expect(page.getByTestId('cc-mcp-test-result')).toContainText('Verified live stdio MCP')
+    await expect(page.getByTestId('cc-toggle-advanced-engines')).toBeVisible()
+    await page.getByTestId('cc-toggle-advanced-engines').click()
+    await expect(page.getByLabel('Image and Scanned Document OCR')).toBeVisible()
 
-    // Account & Privacy tab: shows honest offline OAuth notice, local sign-in/out & opt-in reflex telemetry
-    await page.getByTestId('cc-tab-account').click()
-    await expect(page.getByTestId('cc-oauth-offline-note')).toBeVisible()
-    await page.getByTestId('cc-local-name').fill('Sakar')
-    await page.getByTestId('cc-local-signin-btn').click()
-    await expect(page.getByTestId('cc-account-name')).toHaveText('Sakar')
-    await page.getByTestId('cc-toggle-telemetry').check()
-    await expect(page.getByTestId('cc-reflex-stats-panel')).toContainText('12 / 9')
-    await page.getByTestId('cc-sign-out').click()
-    await expect(page.getByTestId('cc-local-name')).toBeVisible()
-
-    // Support / Report Issue tab: non-tech 1-tap symptom picker & transparent privacy-safe receipt
+    // Advanced & Help -> Report Issue tab: non-tech 1-tap symptom picker & transparent privacy-safe receipt
     await page.getByTestId('cc-tab-feedback').click()
     await expect(page.getByTestId('cc-feedback-section')).toBeVisible()
     await page.getByTestId('feedback-symptom-search_miss').click()
     await page.getByTestId('cc-feedback-note').fill('Could not find Q4 vendor tax receipt')
     await page.getByTestId('cc-toggle-receipt').click()
     await expect(page.getByTestId('cc-diagnostic-preview')).toContainText('indexed files')
-    await expect(page.getByTestId('cc-diagnostic-preview')).toContainText('v0.3.2')
+    await expect(page.getByTestId('cc-diagnostic-preview')).toContainText('v0.5.0')
     await page.getByTestId('cc-feedback-direct').click()
     await expect(page.getByTestId('cc-feedback-banner')).toContainText('FILO-TEST01')
-
-    // Updates tab: check for updates
-    await page.getByTestId('cc-tab-updates').click()
-    await page.getByTestId('cc-check-updates').click()
-    await expect(page.getByTestId('cc-update-status')).toContainText('v0.2.0 is up to date')
   })
 
   test('overlay Phase 4 human-buffer preview, local transform staging, voice aliases, and context ranking', async ({
@@ -1175,7 +1156,7 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     ])
   })
 
-  test('moat loop: Just-Landed shelf, Alt+1 transform, IDE @filepath, 3-rep rehearsal & quota', async ({
+  test('moat loop: Just-Landed shelf, Alt+1 transform, IDE @filepath, 4-step rehearsal & settings impact', async ({
     page,
   }) => {
     await installFiloBridge(page)
@@ -1225,8 +1206,10 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     )
     expect(quickTransformCall?.args).toEqual({ fileId: 'landed-1', preset: '1' })
 
-    // 2) Onboarding 3-rep rehearsal + real external hotkey rep event
+    // 2) Onboarding 4-step live rehearsal + real external hotkey rep event
     await page.goto(`${DESKTOP_URL}/?view=onboarding#onboarding`)
+    await page.getByTestId('onboarding-next').click()
+    await page.getByTestId('onboarding-next').click()
     await page.getByTestId('onboarding-next').click()
     await expect(page.getByTestId('onboarding-3rep-rehearsal')).toBeVisible()
     await page.evaluate(() => {
@@ -1242,30 +1225,22 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await page.getByTestId('onboarding-rep3-pin').click()
     await expect(page.getByText('2/3 complete')).toBeVisible()
 
-    // 3) Preferences single-key trigger, chord-safety badge, learned aliases + team pack, and impact/quota cards
+    // 3) Settings overview impact & single-key trigger, voice swaps & team alias pack export
     await page.goto(`${DESKTOP_URL}/?view=prefs#preferences`)
+    await expect(page.getByTestId('cc-impact-summary')).toContainText('92%')
     await expect(page.getByTestId('cc-single-key-chord-status')).toContainText('Chord-safe hook active')
     await page.getByTestId('cc-single-key-left_option').click()
     await expect(page.getByTestId('cc-single-key-left_option')).toHaveClass(/bg-\[#1D4ED8\]/)
 
-    await page.getByTestId('cc-tab-safety').click()
-    await expect(page.getByText('vendor contract')).toBeVisible()
+    await page.getByTestId('cc-tab-voice').click()
     await expect(page.getByTestId('cc-voice-corrections-card')).toContainText('exl')
     await expect(page.getByTestId('cc-voice-corrections-card')).toContainText('excel')
     await page.getByTestId('cc-remove-vc-exl').click()
     await expect(page.getByTestId('cc-voice-corrections-card')).toContainText('No learned voice swaps yet')
+
+    await page.getByTestId('cc-tab-files').click()
+    await expect(page.getByText('vendor contract')).toBeVisible()
     await page.getByTestId('cc-export-team-pack').click()
     await expect(page.getByTestId('cc-team-pack-notice')).toContainText('.filo-aliases.json')
-
-    await page.getByTestId('cc-tab-account').click()
-    await expect(page.getByTestId('cc-impact-summary')).toContainText('92%')
-    await expect(page.getByTestId('cc-weekly-quota')).toContainText('7/30 deep voice')
-    await page.getByTestId('cc-claim-referral').click()
-    await expect(page.getByTestId('cc-weekly-quota')).toContainText('Referral Pro (30d left)')
-    await page.getByTestId('cc-offline-pro-key').fill(
-      'FILO-PRO-UFJPOkVBUkxZMjY6MjAyNjEyMzE.4Tl70te7GcYMzUig_k-599mGkDIhM1m4PPThFYxZB6MQ8A0BHCv0kBBSIm5cJAjovIzqhUqf-T2FIMJL2tQCAQ',
-    )
-    await page.getByTestId('cc-activate-pro-key').click()
-    await expect(page.getByTestId('cc-weekly-quota')).toContainText('Pro Key Active')
   })
 })

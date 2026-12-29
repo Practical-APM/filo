@@ -35,12 +35,19 @@ export class FiloMcpClient {
   constructor(options = {}) {
     this.transport = options.transport || 'stdio'
     this.binaryPath = options.binaryPath || resolveFiloBinary()
-    this.httpUrl = options.httpUrl || 'http://127.0.0.1:3791'
+    this.httpUrl = (options.httpUrl || 'http://127.0.0.1:3791').replace(/\/+$/, '')
+    this.token = options.token || process.env.FILO_MCP_TOKEN || ''
     this.allowedFolders = Array.isArray(options.allowedFolders) ? options.allowedFolders : []
     this._proc = null
     this._reqId = 1
     this._pending = new Map()
     this._buffer = ''
+  }
+
+  _httpHeaders(extra = {}) {
+    const headers = { ...extra }
+    if (this.token) headers['X-Filo-Token'] = this.token
+    return headers
   }
 
   async connect() {
@@ -82,11 +89,16 @@ export class FiloMcpClient {
 
   async request(method, params = {}) {
     if (this.transport === 'http') {
+      const headers = this._httpHeaders({ 'Content-Type': 'application/json' })
       const res = await fetch(`${this.httpUrl}/mcp`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ jsonrpc: '2.0', id: this._reqId++, method, params }),
       })
+      if (!res.ok) {
+        const msg = await res.text().catch(() => res.statusText)
+        throw new Error(`Fi/o MCP HTTP ${res.status}: ${msg}`)
+      }
       const payload = await res.json()
       if (payload.error) throw new Error(payload.error.message)
       return payload.result
@@ -104,9 +116,13 @@ export class FiloMcpClient {
     if (this.transport === 'http') {
       const res = await fetch(`${this.httpUrl}/v1/call`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this._httpHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ name, arguments: args }),
       })
+      if (!res.ok) {
+        const msg = await res.text().catch(() => res.statusText)
+        throw new Error(`Fi/o MCP HTTP ${res.status}: ${msg}`)
+      }
       const payload = await res.json()
       if (payload.error) throw new Error(payload.error.message)
       return payload.result?.structuredContent ?? payload.result

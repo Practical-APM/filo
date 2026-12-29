@@ -9,7 +9,7 @@ import {
 export default async function handler(req: NodeReq, res: NodeRes): Promise<void> {
   const m = (req.method ?? '').toUpperCase()
   if (m === 'GET') {
-    handleBenchmarksGet(req, res)
+    await handleBenchmarksGet(req, res)
     return
   }
   if (m === 'POST') {

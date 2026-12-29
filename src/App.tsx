@@ -27,21 +27,21 @@ function resolveVisitorDownload(): {
     if (sig.includes('win')) {
       return {
         href: WIN_DOWNLOAD_PATH,
-        filename: 'Filo_0.4.4_x64-setup.exe',
+        filename: 'Filo_0.5.0_x64-setup.exe',
         caption: 'Windows 10 & 11 · You pick the folders',
       }
     }
     if (sig.includes('linux') && !sig.includes('android')) {
       return {
         href: LINUX_DOWNLOAD_PATH,
-        filename: 'Filo_0.4.4_amd64.AppImage',
-        caption: 'Linux · You pick the folders',
+        filename: 'Filo_0.5.0_amd64.AppImage',
+        caption: 'Linux (Beta · X11) · You pick the folders',
       }
     }
   }
   return {
     href: DMG_DOWNLOAD_PATH,
-    filename: 'Filo_0.4.4_aarch64.dmg',
+    filename: 'Filo_0.5.0_aarch64.dmg',
     caption: 'Apple Silicon Macs · You pick the folders',
   }
 }
@@ -122,7 +122,7 @@ export function App() {
           </h1>
 
           <p className="font-narrative mx-auto mt-4 max-w-[520px] text-[15.5px] leading-[1.6] text-[#57534E] sm:mt-5 sm:text-[17px]">
-            Type a few words or just say “Hey Fi/o”—and drop the right file straight into your work.
+            Speak or type to find any file.
           </p>
 
           <div className="mt-7 flex flex-col items-center gap-3 sm:mt-8">
@@ -136,7 +136,7 @@ export function App() {
               Download
             </a>
             <span className="max-w-[460px] text-[12px] leading-[1.5] text-[#8C877E] sm:max-w-none sm:text-[12.5px]">
-              {primaryDownload.caption} · Free search forever · Optional Pro from $12/mo (₹320/mo)
+              {primaryDownload.caption} · Free &amp; 100% local on your machine
             </span>
           </div>
 

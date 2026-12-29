@@ -95,6 +95,7 @@ const ROADMAP_PHASES: RoadmapPhase[] = [
       'Speak, type natural commands ("find my resume convert pdf to docx"), or drop fast slash shortcuts (/pdf, /docx, /txt, /webp, /nobg, /split) and press Run & Copy to convert and paste in one move.',
       'Full local manipulation suite without editing originals: PDF ↔ Word/Text/PNG, All Pages → PNG (.zip), Split/Merge PDFs, Spreadsheets → Filtered CSV or PDF Table, Images/Receipts → Multi-Page PDF + Resize/WebP/Background Strip, Batch Prefix Rename, and ZIP bundles.',
       'Pin personal voice aliases ("my PAN card", "Q4 deck"), rank files automatically by the open app (Cursor vs Slack/Gmail), and keep password vaults, SSH keys & credentials hidden via Sensitive-File Guardrail.',
+      'Studio v0.5 upgrades: Parakeet-only whisper enhancement, real local AI background cutouts, lossless PDF shrinking, clean 4-step Setup, and macOS + Windows 10/11 parity.',
     ],
     outcome: 'Find, verify, transform safely, and drop the right file into your workflow without opening heavy editors.',
   },

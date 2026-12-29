@@ -22,15 +22,6 @@ export interface IndexStatus {
   lastUpdated: number
 }
 
-export interface UserIdentity {
-  provider: 'github' | 'google' | 'local' | string
-  name: string
-  email?: string | null
-  handle?: string | null
-  avatarUrl?: string | null
-  signedInAt: number
-}
-
 export interface AppSettings {
   hotkey: string
   voiceHotkey: string
@@ -54,7 +45,6 @@ export interface AppSettings {
   onboardingCompleted: boolean
   onboardingVersion: number
   telemetryOptIn: boolean
-  account: UserIdentity | null
   sensitiveGuardrailEnabled?: boolean
   customBlockedTerms?: string[]
   confirmBeforeInsert?: boolean
@@ -203,22 +193,6 @@ export interface TeamAliasImportReport {
   skippedSensitive: number
 }
 
-export interface QuotaStatus {
-  tier: string
-  softMetered: boolean
-  weeklyDeepLimit: number
-  weeklyDeepUsed: number
-  weekId: string
-  resetsHint: string
-  bonusProDays: number
-  referralCode: string
-  referralGrabsProgress: number
-  referralGrabsTarget: number
-  referralUnlocked: boolean
-  pricingGlobalUsd: string
-  pricingIndiaInr: string
-}
-
 export interface ImpactSummary {
   totalGrabs: number
   weeklyGrabs: number
@@ -230,9 +204,6 @@ export interface ImpactSummary {
   pasteAttempts: number
   topApp?: string | null
   avgWakeMs: number
-  activationProgress: number
-  activationTarget: number
-  activationUnlocked: boolean
 }
 
 export interface HandoffOutcome {
@@ -262,11 +233,6 @@ export interface UpdateCheckPayload {
   version: string | null
   notes: string | null
   error: string | null
-}
-
-export interface OAuthCapabilities {
-  githubConfigured: boolean
-  googleConfigured: boolean
 }
 
 export interface McpClientStatus {
@@ -308,12 +274,6 @@ export interface McpAuditEntry {
   summary: string
   fileIds: string[]
   resultCount: number
-}
-
-export interface DeviceCodePrompt {
-  provider: string
-  userCode: string
-  verificationUri: string
 }
 
 export interface LocalReflexStats {
