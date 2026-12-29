@@ -574,6 +574,16 @@ pub fn extract_clean_document_lines(
     size_bytes: u64,
     pdfium_dir: Option<&Path>,
 ) -> Result<Vec<String>> {
+    extract_clean_document_lines_with_warnings(path, size_bytes, pdfium_dir).map(|(lines, _)| lines)
+}
+
+/// Extract clean, non-overlapping document lines plus any explicit truncation warnings
+/// (such as the 20-page scanned PDF OCR cap or 1 MB plaintext read limit).
+pub fn extract_clean_document_lines_with_warnings(
+    path: &Path,
+    size_bytes: u64,
+    pdfium_dir: Option<&Path>,
+) -> Result<(Vec<String>, Vec<String>)> {
     if size_bytes > MAX_CONTENT_BYTES {
         return Err(FiloError::InvalidArgument(
             "File exceeds 50 MB read-only conversion limit".to_string(),
@@ -587,6 +597,7 @@ pub fn extract_clean_document_lines(
         .unwrap_or_default();
 
     let mut lines: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
     match ext.as_str() {
         "pdf" => {
             use pdfium_render::prelude::{PdfBitmapFormat, PdfRenderConfig};
@@ -606,6 +617,7 @@ pub fn extract_clean_document_lines(
                 .set_format(PdfBitmapFormat::BGRA);
 
             let mut ocr_pages = 0usize;
+            let mut capped_warned = false;
             for page in document.pages().iter() {
                 let raw_text = page.text().map(|tp| tp.all()).unwrap_or_default();
                 let trimmed = raw_text.trim();
@@ -627,6 +639,10 @@ pub fn extract_clean_document_lines(
                         trimmed.to_string()
                     }
                 } else {
+                    if !capped_warned {
+                        warnings.push(format!("OCR capped at {MAX_OCR_PDF_PAGES} scanned pages"));
+                        capped_warned = true;
+                    }
                     trimmed.to_string()
                 };
                 for raw_line in page_text.lines() {
@@ -675,6 +691,9 @@ pub fn extract_clean_document_lines(
             let mut bytes = Vec::new();
             file.take(MAX_PLAINTEXT_PARSE_BYTES)
                 .read_to_end(&mut bytes)?;
+            if size_bytes > MAX_PLAINTEXT_PARSE_BYTES {
+                warnings.push("Text capped at 1 MB limit".to_string());
+            }
             let cleaned = strip_html_or_xml_tags(&String::from_utf8_lossy(&bytes));
             for raw_line in cleaned.lines() {
                 let clean = raw_line.trim();
@@ -689,6 +708,9 @@ pub fn extract_clean_document_lines(
             let mut bytes = Vec::new();
             file.take(MAX_PLAINTEXT_PARSE_BYTES)
                 .read_to_end(&mut bytes)?;
+            if size_bytes > MAX_PLAINTEXT_PARSE_BYTES {
+                warnings.push("Text capped at 1 MB limit".to_string());
+            }
             for raw_line in String::from_utf8_lossy(&bytes).lines() {
                 let clean = raw_line.trim();
                 if !clean.is_empty() {
@@ -717,7 +739,7 @@ pub fn extract_clean_document_lines(
                 .unwrap_or("document")
         )));
     }
-    Ok(lines)
+    Ok((lines, warnings))
 }
 
 fn extract_word_xml_text(xml_bytes: &[u8]) -> String {
@@ -1288,12 +1310,21 @@ const MAX_PLAINTEXT_PARSE_BYTES: u64 = 1024 * 1024;
 
 fn parse_plain_text(path: &Path) -> Result<ParsedDocument> {
     let file = File::open(path)?;
+    let total_len = file.metadata().map(|m| m.len()).unwrap_or(0);
     let mut bytes = Vec::new();
     file.take(MAX_PLAINTEXT_PARSE_BYTES)
         .read_to_end(&mut bytes)?;
+    let mut warnings = Vec::new();
+    if total_len > MAX_PLAINTEXT_PARSE_BYTES {
+        warnings.push(format!(
+            "Plaintext indexing capped at 1 MB for {}",
+            path.display()
+        ));
+    }
     let text = String::from_utf8_lossy(&bytes);
     Ok(ParsedDocument {
         chunks: chunk_text(&text, 720, 96),
+        warnings,
         ..Default::default()
     })
 }

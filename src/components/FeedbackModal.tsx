@@ -147,7 +147,7 @@ export function FeedbackModal({ open, activeRoute, onClose }: FeedbackModalProps
     `[Feedback] ${activeSymptom.title}`,
   )}&body=${encodeURIComponent(buildReportBody())}`
 
-  const mailtoUrl = `mailto:support@filo.app?subject=${encodeURIComponent(
+  const mailtoUrl = `mailto:duskiflake@gmail.com?subject=${encodeURIComponent(
     `Fi/o Feedback — ${activeSymptom.title}`,
   )}&body=${encodeURIComponent(buildReportBody())}`
 

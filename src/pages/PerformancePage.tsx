@@ -1805,8 +1805,7 @@ export default function PerformancePage() {
               Test Fi/o on your own computer
             </h2>
             <p className="mt-2.5 text-[14.5px] leading-[1.6] text-[#57534E]">
-              Curious how fast it runs on your Mac or PC? Run our quick test and upload your saved
-              report here to view it.
+              Curious how fast Fi/o runs on your Mac or PC? Open <strong>Fi/o Settings → Overview → Run Speed Check</strong> inside the app to save your machine report in one click, or run the developer suite below and upload it here.
             </p>
           </div>
 

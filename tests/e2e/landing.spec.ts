@@ -264,7 +264,7 @@ test.describe('Fi/o Landing Page', () => {
   }) => {
     const uniqueNote = `Automated E2E check note ${Date.now()}`
 
-    // Compliance shield must strictly reject disallowed PII/content fields
+    // Compliance shield must strictly reject disallowed PII/content & malformed JSON
     const badTelemetry = await request.post(`${BASE}/api/telemetry`, {
       data: {
         installId: 'rot-test-compliance',
@@ -274,6 +274,17 @@ test.describe('Fi/o Landing Page', () => {
       },
     })
     expect(badTelemetry.status()).toBe(400)
+
+    const malformedTelemetry = await request.post(`${BASE}/api/telemetry`, {
+      headers: { 'Content-Type': 'application/json' },
+      data: '{bad-json',
+    })
+    expect(malformedTelemetry.status()).toBe(400)
+
+    const emptyBench = await request.post(`${BASE}/api/benchmarks`, {
+      data: { platform: 'macos', metrics: [] },
+    })
+    expect(emptyBench.status()).toBe(400)
 
     // Safe telemetry ping succeeds cleanly
     const goodTelemetry = await request.post(`${BASE}/api/telemetry`, {
@@ -320,7 +331,7 @@ test.describe('Fi/o Landing Page', () => {
     // Direct navigation to /admin shows Login screen (never on public nav)
     await page.goto(`${BASE}/admin`)
     await expect(page.getByTestId('admin-login-page')).toBeVisible()
-    await page.getByTestId('admin-login-email').fill('founder@filo.app')
+    await page.getByTestId('admin-login-email').fill('duskiflake@gmail.com')
     await page.getByTestId('admin-login-password').fill('filo-dev-admin')
     await page.getByTestId('admin-login-submit').click()
 

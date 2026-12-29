@@ -228,12 +228,49 @@ fn append_audit_event(
     }
 }
 
+fn append_denied_audit_event(policy: &McpPolicy, tool: &str, target: &str, reason: &str) {
+    let Some(ref path) = policy.audit_log_path else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let entry = json!({
+        "timestampMs": now_ms(),
+        "tool": tool,
+        "target": target,
+        "denied": true,
+        "reason": reason,
+        "resultCount": 0,
+    });
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{entry}");
+    }
+}
+
 /// Read the latest MCP audit trail events (newest first) for Command Center compliance inspection.
 pub fn read_mcp_audit_logs(path: &Path, limit: usize) -> Vec<Value> {
-    let Ok(raw) = fs::read_to_string(path) else {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+
+    const TAIL_BYTES: u64 = 128 * 1024;
+    let Ok(mut file) = fs::File::open(path) else {
         return Vec::new();
     };
-    let mut rows: Vec<Value> = raw
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let truncated = len > TAIL_BYTES;
+    if truncated && file.seek(SeekFrom::End(-(TAIL_BYTES as i64))).is_err() {
+        return Vec::new();
+    }
+    let mut raw = String::new();
+    if file.read_to_string(&mut raw).is_err() {
+        return Vec::new();
+    }
+    let slice = if truncated {
+        raw.split_once('\n').map_or("", |(_, rest)| rest)
+    } else {
+        raw.as_str()
+    };
+    let mut rows: Vec<Value> = slice
         .lines()
         .filter(|l| !l.trim().is_empty())
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -504,7 +541,13 @@ pub fn handle_mcp_request_with_policy(
                     );
                     let body = chunks
                         .into_iter()
-                        .map(|(_, c)| c)
+                        .map(|(_, c)| {
+                            if policy.sensitive_guardrail {
+                                crate::guardrails::scrub_secrets(&c)
+                            } else {
+                                c
+                            }
+                        })
                         .collect::<Vec<_>>()
                         .join("\n\n");
                     JsonRpcResponse {
@@ -520,14 +563,22 @@ pub fn handle_mcp_request_with_policy(
                         error: None,
                     }
                 }
-                (Ok(Some(_)), _) => JsonRpcResponse {
-                    jsonrpc: "2.0",
-                    id,
-                    result: None,
-                    error: Some(
-                        json!({ "code": -32001, "message": "file outside allowed MCP folder scope" }),
-                    ),
-                },
+                (Ok(Some(_)), _) => {
+                    append_denied_audit_event(
+                        policy,
+                        "resources/read",
+                        uri,
+                        "outside_allowed_folders",
+                    );
+                    JsonRpcResponse {
+                        jsonrpc: "2.0",
+                        id,
+                        result: None,
+                        error: Some(
+                            json!({ "code": -32001, "message": "file outside allowed MCP folder scope" }),
+                        ),
+                    }
+                }
                 _ => JsonRpcResponse {
                     jsonrpc: "2.0",
                     id,
@@ -550,7 +601,36 @@ pub fn handle_mcp_request_with_policy(
     serde_json::to_string(&response).ok()
 }
 
-fn scope_denied_response(id: Value, file_id: &str) -> JsonRpcResponse {
+fn scrub_json_text_fields(val: &mut Value) {
+    match val {
+        Value::String(s) => *s = crate::guardrails::scrub_secrets(s),
+        Value::Array(items) => {
+            for item in items {
+                scrub_json_text_fields(item);
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                if matches!(
+                    k.as_str(),
+                    "fileId" | "filename" | "extension" | "uri" | "sourceType"
+                ) {
+                    continue;
+                }
+                scrub_json_text_fields(v);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn scope_denied_response(
+    policy: &McpPolicy,
+    id: Value,
+    tool: &str,
+    file_id: &str,
+) -> JsonRpcResponse {
+    append_denied_audit_event(policy, tool, file_id, "outside_allowed_folders");
     JsonRpcResponse {
         jsonrpc: "2.0",
         id,
@@ -620,6 +700,11 @@ fn handle_tool_call(
                 Ok(mut results) => {
                     results.retain(|r| policy.is_record_allowed(&r.uri, &r.filename));
                     results.truncate(limit);
+                    if policy.sensitive_guardrail {
+                        for r in &mut results {
+                            r.snippet = crate::guardrails::scrub_secrets(&r.snippet);
+                        }
+                    }
                     let ids: Vec<String> = results.iter().map(|r| r.file_id.clone()).collect();
                     append_audit_event(policy, "search_local_files", query, &ids, results.len());
                     let citations: Vec<Value> = results
@@ -668,7 +753,7 @@ fn handle_tool_call(
             match db.get_file_by_id(file_id) {
                 Ok(Some(record)) => {
                     if !policy.is_record_allowed(&record.uri, &record.filename) {
-                        return scope_denied_response(id, file_id);
+                        return scope_denied_response(policy, id, "get_file_handle", file_id);
                     }
                     let local_path = record
                         .local_cache_path
@@ -748,7 +833,7 @@ fn handle_tool_call(
             ) {
                 (Ok(Some(rec)), Ok((total, chunks))) => {
                     if !policy.is_record_allowed(&rec.uri, &rec.filename) {
-                        return scope_denied_response(id, file_id);
+                        return scope_denied_response(policy, id, "read_file_excerpt", file_id);
                     }
                     append_audit_event(
                         policy,
@@ -829,7 +914,7 @@ fn handle_tool_call(
             let rec = match db.get_file_by_id(file_id) {
                 Ok(Some(r)) => {
                     if !policy.is_record_allowed(&r.uri, &r.filename) {
-                        return scope_denied_response(id, file_id);
+                        return scope_denied_response(policy, id, "read_spreadsheet_rows", file_id);
                     }
                     r
                 }
@@ -866,11 +951,17 @@ fn handle_tool_call(
                         "fileId": file_id,
                         "filename": rec.filename,
                         "uri": rec.uri,
-                        "rows": rows.into_iter().map(|(location, cells)| json!({
-                            "location": location,
-                            "citation": format_citation(&rec.filename, &location),
-                            "cells": cells
-                        })).collect::<Vec<_>>()
+                        "rows": rows.into_iter().map(|(location, cells)| {
+                            let mut cells_val = serde_json::to_value(&cells).unwrap_or(Value::Null);
+                            if policy.sensitive_guardrail {
+                                scrub_json_text_fields(&mut cells_val);
+                            }
+                            json!({
+                                "location": location,
+                                "citation": format_citation(&rec.filename, &location),
+                                "cells": cells_val
+                            })
+                        }).collect::<Vec<_>>()
                     });
                     let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
                     JsonRpcResponse {
@@ -950,7 +1041,7 @@ fn handle_tool_call(
             match db.get_document_outline(file_id) {
                 Ok(Some(outline)) => {
                     if !policy.is_record_allowed(&outline.record.uri, &outline.record.filename) {
-                        return scope_denied_response(id, file_id);
+                        return scope_denied_response(policy, id, "get_document_outline", file_id);
                     }
                     append_audit_event(
                         policy,
@@ -959,7 +1050,10 @@ fn handle_tool_call(
                         std::slice::from_ref(&outline.record.id),
                         1,
                     );
-                    let payload = serde_json::to_value(&outline).unwrap_or_default();
+                    let mut payload = serde_json::to_value(&outline).unwrap_or_default();
+                    if policy.sensitive_guardrail {
+                        scrub_json_text_fields(&mut payload);
+                    }
                     let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
                     JsonRpcResponse {
                         jsonrpc: "2.0",
@@ -1016,6 +1110,12 @@ fn handle_tool_call(
             for fid in &file_ids {
                 if let Ok(Some(rec)) = db.get_file_by_id(fid) {
                     if !policy.is_record_allowed(&rec.uri, &rec.filename) {
+                        append_denied_audit_event(
+                            policy,
+                            "read_files_batch",
+                            fid,
+                            "outside_allowed_folders",
+                        );
                         documents.push(json!({ "fileId": fid, "error": "outside_scope" }));
                         continue;
                     }
@@ -1050,11 +1150,17 @@ fn handle_tool_call(
                                 "content": safe_content
                             })
                         }).collect::<Vec<_>>(),
-                        "spreadsheetRows": sheet_rows.into_iter().map(|(loc, cells)| json!({
-                            "location": loc,
-                            "citation": format_citation(&fname, &loc),
-                            "cells": cells
-                        })).collect::<Vec<_>>()
+                        "spreadsheetRows": sheet_rows.into_iter().map(|(loc, cells)| {
+                            let mut cells_val = serde_json::to_value(&cells).unwrap_or(Value::Null);
+                            if policy.sensitive_guardrail {
+                                scrub_json_text_fields(&mut cells_val);
+                            }
+                            json!({
+                                "location": loc,
+                                "citation": format_citation(&fname, &loc),
+                                "cells": cells_val
+                            })
+                        }).collect::<Vec<_>>()
                     }));
                 } else {
                     documents.push(json!({ "fileId": fid, "error": "not_found" }));
@@ -1101,7 +1207,25 @@ pub fn run_mcp_stdio_with_policy(
 ) -> crate::Result<()> {
     let db = Database::open(db_path)?;
     let _ = db.configure_read_only();
-    let embedder = EmbeddingEngine::new(models_dir);
+    let embedder = Arc::new(EmbeddingEngine::new(models_dir));
+    let stop_watchdog = Arc::new(AtomicBool::new(false));
+    let wd_stop = Arc::clone(&stop_watchdog);
+    let wd_embedder = Arc::clone(&embedder);
+    let watchdog = std::thread::Builder::new()
+        .name("filo-mcp-idle-watchdog".to_string())
+        .spawn(move || {
+            let mut ticks = 0u32;
+            while !wd_stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(500));
+                ticks += 1;
+                if ticks >= 30 {
+                    ticks = 0;
+                    let _ = wd_embedder.maybe_unload_idle();
+                }
+            }
+        })
+        .ok();
+
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut reader = BufReader::new(stdin.lock());
@@ -1118,11 +1242,16 @@ pub fn run_mcp_stdio_with_policy(
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(reply) = handle_mcp_request_with_policy(trimmed, &db, Some(&embedder), &policy)
+        if let Some(reply) =
+            handle_mcp_request_with_policy(trimmed, &db, Some(embedder.as_ref()), &policy)
         {
             writeln!(writer, "{reply}")?;
             writer.flush()?;
         }
+    }
+    stop_watchdog.store(true, Ordering::Release);
+    if let Some(handle) = watchdog {
+        let _ = handle.join();
     }
     Ok(())
 }
@@ -1785,8 +1914,57 @@ mod tests {
         assert!(allowed.contains("Taxes.pdf"));
 
         let logs = read_mcp_audit_logs(audit_tmp.path(), 10);
-        assert_eq!(logs.len(), 1);
+        assert_eq!(logs.len(), 2);
         assert_eq!(logs[0]["tool"], "get_file_handle");
+        assert_eq!(logs[1]["denied"], true);
+
+        // Verify read_spreadsheet_rows, resources/read, and get_document_outline scrub inline secrets.
+        let secret_meta = FileMetadata {
+            source_type: SourceType::Local,
+            external_id: None,
+            uri: "/Users/sakar/Private/notes.csv".to_string(),
+            filename: "notes.csv".to_string(),
+            extension: "csv".to_string(),
+            size_bytes: 512,
+            modified_at: 1_700_000_001,
+            content_hash: None,
+            local_cache_path: None,
+        };
+        let secret_doc = ParsedDocument {
+            chunks: vec!["Contact Alice sk-live1234567890abcdef token=xyz987".to_string()],
+            tabular_cells: vec![TabularCell {
+                sheet_name: "Sheet1".to_string(),
+                row_index: 2,
+                col_header: "Note".to_string(),
+                cell_value: "Bearer ghp_1234567890abcdef9999 safe_cell".to_string(),
+            }],
+            warnings: vec![],
+        };
+        let secret_id = db
+            .upsert_indexed_file(&secret_meta, &secret_doc)
+            .expect("upsert secret");
+        let rows_out = handle_mcp_request_with_policy(
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"read_spreadsheet_rows","arguments":{{"file_id":"{secret_id}"}}}}}}"#
+            ),
+            &db,
+            None,
+            &allowed_policy,
+        )
+        .expect("rows");
+        assert!(!rows_out.contains("ghp_1234567890abcdef9999"));
+        assert!(rows_out.contains("safe_cell"));
+        let res_out = handle_mcp_request_with_policy(
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{{"uri":"filo://file/{secret_id}"}}}}"#
+            ),
+            &db,
+            None,
+            &allowed_policy,
+        )
+        .expect("res");
+        assert!(!res_out.contains("sk-live1234567890abcdef"));
+        assert!(res_out.contains("Contact Alice"));
     }
 
     #[test]

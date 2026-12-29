@@ -51,7 +51,7 @@ const RELEASES: ReleaseEntry[] = [
         badge: 'Fixed',
         title: 'Calm 4-step Setup, 3-tab Settings & macOS/Windows parity',
         detail:
-          'Removed cluttered menus and half-finished toggles so everything on Mac and Windows 10/11 works as promised (Linux stays clearly labeled Beta X11).',
+          'Removed cluttered menus and half-finished toggles so everything on Mac and Windows 10/11 works smoothly—plus one-click VS Code MCP setup, BMP/TIFF scan OCR, and an in-app Speed Check export.',
       },
     ],
   },

@@ -57,8 +57,8 @@ Add these **GitHub Repository Secrets** (`Settings → Secrets and variables →
    - Connect `Practical-APM/filo` on `vercel.com` → root directory `/` → `pnpm build` → output `dist`.
    - All client routes (`/roadmap`, `/performance`, `/mcp`, `/releases`, `/help`) rewrite cleanly via `vercel.json`.
 2. **Attach Your Domain & SSL**
-   - Point your domain (`getfilo.com` or `filo.app`) CNAME/A records to Vercel.
-   - Update canonical URLs in `index.html`, `README.md`, and `server.json` (for MCP listing).
+   - Point your domain (`Filosearch.com`) CNAME/A records to Vercel.
+   - Canonical URLs (`Filosearch.com`) are wired in `server.json`, `desktop/src-tauri/tauri.conf.json`, and `desktop/src-tauri/src/telemetry.rs` (with automatic fallback to `filo-search.vercel.app` until DNS propagates).
 
 ---
 
@@ -76,7 +76,7 @@ To make uploaded rig reports **save globally for all website visitors**:
 ## 5. Browser Extension Listing (Chrome & Edge Stores)
 
 Instead of asking users to turn on Chrome Developer Mode for `extensions/chrome-mv3/`:
-1. Register a Chrome Web Store Developer account ($5 one-time fee) and upload `Filo_Chrome_Edge_Extension_v0.3.0.zip`.
+1. Register a Chrome Web Store Developer account ($5 one-time fee) and upload `Filo_Chrome_Edge_Extension_v0.5.0.zip`.
 2. Submit the same zip to Microsoft Partner Center (**Edge Add-ons** — free).
 3. Update `HelpPage.tsx` (`chrome://extensions` guide) with your one-click **Add to Chrome** / **Add to Edge** store URLs.
 
@@ -121,7 +121,7 @@ Instead of asking users to turn on Chrome Developer Mode for `extensions/chrome-
 The repository now includes the hidden internal dashboard (`/admin`), privacy-safe telemetry endpoint (`/api/telemetry`), direct complaint collector (`/api/feedback`), and shared benchmark endpoint (`/api/benchmarks`).
 
 1. **Add Vercel Environment Variables (`Vercel Project → Settings → Environment Variables`):**
-   - `FILO_ADMIN_EMAIL`: your team login email (e.g., `founder@filo.app`)
+   - `FILO_ADMIN_EMAIL`: your team login email (e.g., `duskiflake@gmail.com`)
    - `FILO_ADMIN_PASSWORD`: strong private passcode for `/admin`
    - `FILO_ADMIN_SESSION_SECRET`: random 64-char hex string to sign HTTP-only cookies
 2. **Enable Durable Storage Across Serverless Restarts (Supabase Postgres):**

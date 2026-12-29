@@ -56,9 +56,28 @@ pub fn api_origin() -> String {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .or_else(|| option_env!("FILO_API_ORIGIN").map(str::to_string))
-        .unwrap_or_else(|| "https://filo-search.vercel.app".to_string())
+        .unwrap_or_else(|| "https://filosearch.com".to_string())
         .trim_end_matches('/')
         .to_string()
+}
+
+fn post_json_with_fallback<T: Serialize + ?Sized>(
+    client: &reqwest::blocking::Client,
+    path: &str,
+    body: &T,
+) -> std::result::Result<reqwest::blocking::Response, reqwest::Error> {
+    let primary = api_origin();
+    let endpoint = format!("{primary}{path}");
+    match client.post(&endpoint).json(body).send() {
+        Ok(resp) => Ok(resp),
+        Err(err)
+            if std::env::var("FILO_API_ORIGIN").is_err() && primary == "https://filosearch.com" =>
+        {
+            let fallback = format!("https://filo-search.vercel.app{path}");
+            client.post(&fallback).json(body).send().or(Err(err))
+        }
+        Err(err) => Err(err),
+    }
 }
 
 pub fn current_ts_hour_utc() -> String {
@@ -72,6 +91,20 @@ pub fn current_ts_hour_utc() -> String {
     let hour = rem / 3_600;
     let (y, m, d) = civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}T{hour:02}:00:00Z")
+}
+
+pub fn current_ts_utc() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
+    let (y, m, d) = civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
 }
 
 fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
@@ -146,6 +179,34 @@ pub fn bucket_results(count: usize) -> &'static str {
     }
 }
 
+pub fn bucket_search_us(us: u64) -> &'static str {
+    if us == 0 {
+        "na"
+    } else if us < 2_000 {
+        "lt_2ms"
+    } else if us < 10_000 {
+        "2_10ms"
+    } else if us <= 30_000 {
+        "10_30ms"
+    } else {
+        "gt_30ms"
+    }
+}
+
+pub fn bucket_voice_ms(ms: u64) -> &'static str {
+    if ms == 0 {
+        "na"
+    } else if ms < 200 {
+        "lt_200ms"
+    } else if ms < 500 {
+        "200_500ms"
+    } else if ms <= 1_200 {
+        "500_1200ms"
+    } else {
+        "gt_1200ms"
+    }
+}
+
 fn queue_path() -> PathBuf {
     AppSettings::app_support_dir().join("telemetry_queue.json")
 }
@@ -197,7 +258,6 @@ pub fn flush_queue_if_ready(
         return Ok(0);
     }
 
-    let endpoint = format!("{}/api/telemetry", api_origin());
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(6))
         .build()
@@ -213,11 +273,8 @@ pub fn flush_queue_if_ready(
         events: chunk,
     };
 
-    let resp = client
-        .post(&endpoint)
-        .json(&payload)
-        .send()
-        .map_err(|e| e.to_string())?;
+    let resp =
+        post_json_with_fallback(&client, "/api/telemetry", &payload).map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!(
             "Telemetry endpoint returned HTTP {}",
@@ -250,7 +307,6 @@ pub fn submit_feedback_direct(
         error: Option<String>,
     }
 
-    let endpoint = format!("{}/api/feedback", api_origin());
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(8))
         .build()
@@ -280,7 +336,7 @@ pub fn submit_feedback_direct(
         }
     });
 
-    let resp = client.post(&endpoint).json(&body).send().map_err(|e| {
+    let resp = post_json_with_fallback(&client, "/api/feedback", &body).map_err(|e| {
         format!(
             "Could not reach Fi/o feedback server ({e}). You can copy or email the report below."
         )

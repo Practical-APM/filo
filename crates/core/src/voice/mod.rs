@@ -17,15 +17,14 @@ use earshot::{Detector, FRAME_SIZE};
 use nnnoiseless::DenoiseState;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
-use ort::value::{DynValue, Tensor};
+use ort::value::Tensor;
 use realfft::RealFftPlanner;
 use ringbuf::traits::{Consumer, Producer, Split};
 use ringbuf::HeapRb;
 use rubato::{FftFixedIn, Resampler};
 use serde::{Deserialize, Serialize};
-use tokenizers::{DecodeOptions, Tokenizer};
 
-use crate::models::{models_status, moonshine_ready, parakeet_ready, PARAKEET_MODEL_DIR};
+use crate::models::{models_status, parakeet_ready, PARAKEET_MODEL_DIR};
 use crate::shared_ort_env;
 use crate::worker::MlWorkerClient;
 use crate::{FiloError, Result};
@@ -45,8 +44,6 @@ pub const DEFAULT_VOICE_TRIGGER: &str = "Tab";
 pub const SAMPLE_RATE_16K: u32 = 16_000;
 const RNN_SAMPLE_RATE: u32 = 48_000;
 const RNN_FRAME_SIZE: usize = DenoiseState::FRAME_SIZE;
-const BOS_TOKEN_ID: i64 = 1;
-const EOS_TOKEN_ID: i64 = 2;
 
 /// Number of dense 16 ms frames (~80 ms) required to confirm near-field speech onset without false-triggering on room air.
 const MIN_VOICED_FRAMES: usize = 5;
@@ -1182,32 +1179,11 @@ struct LoadedParakeet110m {
     last_used: Instant,
 }
 
-struct LoadedMoonshine {
-    encoder: Session,
-    decoder: Session,
-    tokenizer: Tokenizer,
-    last_used: Instant,
-}
-
-enum LoadedAsrBackend {
-    Parakeet110m(LoadedParakeet110m),
-    Moonshine(LoadedMoonshine),
-}
-
-impl LoadedAsrBackend {
-    fn last_used(&self) -> Instant {
-        match self {
-            Self::Parakeet110m(p) => p.last_used,
-            Self::Moonshine(m) => m.last_used,
-        }
-    }
-}
-
-/// Lazy-loading compact offline ONNX ASR engine preferring NVIDIA Parakeet 110M INT8
-/// (~126 MB, 36k hours trained) with optional `--ml-worker` process isolation and Moonshine V2 fallback.
+/// Lazy-loading compact offline ONNX ASR engine using NVIDIA Parakeet 110M INT8
+/// (~132 MB, 36k hours trained) with `--ml-worker` process isolation.
 pub struct LocalAsrEngine {
     models_dir: PathBuf,
-    state: Mutex<Option<LoadedAsrBackend>>,
+    state: Mutex<Option<LoadedParakeet110m>>,
     worker: Option<Arc<MlWorkerClient>>,
     warming: AtomicBool,
     ttl: Duration,
@@ -1753,14 +1729,12 @@ impl LocalAsrEngine {
     }
 
     pub fn is_available(&self) -> bool {
-        models_status(&self.models_dir).asr_ready || moonshine_ready(&self.models_dir)
+        models_status(&self.models_dir).asr_ready
     }
 
     pub fn active_model_label(&self) -> &'static str {
         if parakeet_ready(&self.models_dir) {
             "parakeet-tdt-ctc-110m"
-        } else if moonshine_ready(&self.models_dir) {
-            "moonshine-small-streaming-en"
         } else {
             "none"
         }
@@ -1820,7 +1794,7 @@ impl LocalAsrEngine {
             return false;
         };
         if let Some(ref loaded) = *guard {
-            if loaded.last_used().elapsed() >= self.ttl {
+            if loaded.last_used.elapsed() >= self.ttl {
                 *guard = None;
                 return true;
             }
@@ -1837,14 +1811,9 @@ impl LocalAsrEngine {
         }
     }
 
-    fn load_sessions(&self) -> Result<LoadedAsrBackend> {
+    fn load_sessions(&self) -> Result<LoadedParakeet110m> {
         if parakeet_ready(&self.models_dir) {
-            return self
-                .load_parakeet_110m()
-                .map(LoadedAsrBackend::Parakeet110m);
-        }
-        if moonshine_ready(&self.models_dir) {
-            return self.load_moonshine().map(LoadedAsrBackend::Moonshine);
+            return self.load_parakeet_110m();
         }
         Err(FiloError::Model(
             "Local voice recognition model is not downloaded yet".to_string(),
@@ -1926,51 +1895,6 @@ impl LocalAsrEngine {
             blank_idx,
             mel_filters,
             hann_window,
-            last_used: Instant::now(),
-        })
-    }
-
-    fn load_moonshine(&self) -> Result<LoadedMoonshine> {
-        let enc_path = self
-            .models_dir
-            .join("moonshine-small-streaming-en/encoder_model_quantized.onnx");
-        let dec_path = self
-            .models_dir
-            .join("moonshine-small-streaming-en/decoder_model_merged_quantized.onnx");
-        let tok_path = self
-            .models_dir
-            .join("moonshine-small-streaming-en/tokenizer.json");
-
-        let env = shared_ort_env()?;
-        let encoder = Session::builder(env)
-            .map_err(|e| FiloError::Model(e.to_string()))?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(|e| FiloError::Model(e.to_string()))?
-            .with_memory_pattern(true)
-            .map_err(|e| FiloError::Model(e.to_string()))?
-            .with_intra_threads(4)
-            .map_err(|e| FiloError::Model(e.to_string()))?
-            .commit_from_file(&enc_path)
-            .map_err(|e| FiloError::Model(e.to_string()))?;
-
-        let decoder = Session::builder(env)
-            .map_err(|e| FiloError::Model(e.to_string()))?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(|e| FiloError::Model(e.to_string()))?
-            .with_memory_pattern(true)
-            .map_err(|e| FiloError::Model(e.to_string()))?
-            .with_intra_threads(4)
-            .map_err(|e| FiloError::Model(e.to_string()))?
-            .commit_from_file(&dec_path)
-            .map_err(|e| FiloError::Model(e.to_string()))?;
-
-        let tokenizer = tokenizers::from_file(&tok_path)
-            .map_err(|e| FiloError::Model(format!("ASR tokenizer load error: {e}")))?;
-
-        Ok(LoadedMoonshine {
-            encoder,
-            decoder,
-            tokenizer,
             last_used: Instant::now(),
         })
     }
@@ -2089,14 +2013,10 @@ impl LocalAsrEngine {
             *guard = Some(self.load_sessions()?);
         }
         let backend = guard.as_mut().expect("just loaded");
-        match backend {
-            LoadedAsrBackend::Parakeet110m(p) => {
-                Self::transcribe_parakeet_110m(p, conditioned, context_hints)
-            }
-            LoadedAsrBackend::Moonshine(m) => Self::transcribe_moonshine(m, conditioned),
-        }
+        Self::transcribe_parakeet_110m(backend, conditioned, context_hints)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn clip_15s_start(audio_16k: &[f32]) -> &[f32] {
         let max_samples = SAMPLE_RATE_16K as usize * 15;
         if audio_16k.len() > max_samples {
@@ -2106,236 +2026,102 @@ impl LocalAsrEngine {
         }
     }
 
+    /// Split long (>15s) recordings into quiet-gap-aligned `<= 15s` windows so speech past 15s is preserved.
+    fn split_15s_windows(audio_16k: &[f32]) -> Vec<&[f32]> {
+        let max_samples = SAMPLE_RATE_16K as usize * 15;
+        if audio_16k.len() <= max_samples {
+            return vec![audio_16k];
+        }
+        let mut windows = Vec::new();
+        let mut start = 0usize;
+        while start < audio_16k.len() {
+            let remaining = audio_16k.len() - start;
+            if remaining <= max_samples {
+                windows.push(&audio_16k[start..]);
+                break;
+            }
+            let min_cut = start + SAMPLE_RATE_16K as usize * 12;
+            let max_cut = start + max_samples;
+            let mut best_cut = max_cut;
+            let mut lowest_rms = f32::INFINITY;
+            let mut pos = min_cut;
+            while pos + 320 <= max_cut {
+                let win = &audio_16k[pos..pos + 320];
+                let rms = (win.iter().map(|&s| s * s).sum::<f32>() / 320.0).sqrt();
+                if rms < lowest_rms {
+                    lowest_rms = rms;
+                    best_cut = pos + 160;
+                }
+                pos += 320;
+            }
+            windows.push(&audio_16k[start..best_cut]);
+            start = best_cut;
+        }
+        windows
+    }
+
     fn transcribe_parakeet_110m(
         loaded: &mut LoadedParakeet110m,
         audio_16k: &[f32],
         context_hints: &[String],
     ) -> Result<String> {
         loaded.last_used = Instant::now();
-        let raw_slice = Self::clip_15s_start(audio_16k);
-
-        let (feats, num_frames) =
-            compute_nemo_fbank80(raw_slice, &loaded.mel_filters, &loaded.hann_window);
-        if num_frames == 0 || feats.is_empty() {
-            return Ok(String::new());
-        }
-
-        let sig_tensor = Tensor::from_array(([1, 80, num_frames], feats.into_boxed_slice()))
-            .map_err(|e| FiloError::Model(e.to_string()))?;
-        let len_tensor = Tensor::from_array(([1], vec![num_frames as i64].into_boxed_slice()))
-            .map_err(|e| FiloError::Model(e.to_string()))?;
-
-        let out_name = loaded.output_name.clone();
-        let outputs = loaded
-            .session
-            .run(ort::inputs![
-                loaded.input_signal_name.as_str() => sig_tensor,
-                loaded.input_len_name.as_str() => len_tensor
-            ])
-            .map_err(|e| FiloError::Model(format!("Parakeet 110M inference failed: {e}")))?;
-
-        let (shape, data) = outputs
-            .get(out_name.as_str())
-            .unwrap_or(&outputs[0])
-            .try_extract_tensor::<f32>()
-            .map_err(|e| FiloError::Model(e.to_string()))?;
-        if shape.len() < 3 || shape[1] <= 0 || shape[2] <= 0 {
-            return Err(FiloError::Model(format!(
-                "Parakeet output tensor shape unexpected: {:?}",
-                &shape[..]
-            )));
-        }
-        let t_out = shape[1] as usize;
-        let vocab_sz = shape[2] as usize;
-
         let lexicon = DomainVoiceLexicon::from_hints(context_hints);
-        let text = ctc_prefix_beam_decode(
-            data,
-            t_out,
-            vocab_sz,
-            &loaded.vocab,
-            loaded.blank_idx,
-            &lexicon,
-        );
+        let out_name = loaded.output_name.clone();
+        let mut parts: Vec<String> = Vec::new();
 
-        Ok(crate::search::normalize_search_query(&text))
-    }
+        for raw_slice in Self::split_15s_windows(audio_16k) {
+            if raw_slice.len() < 1_600 {
+                continue;
+            }
+            let (feats, num_frames) =
+                compute_nemo_fbank80(raw_slice, &loaded.mel_filters, &loaded.hann_window);
+            if num_frames == 0 || feats.is_empty() {
+                continue;
+            }
 
-    fn transcribe_moonshine(loaded: &mut LoadedMoonshine, audio_16k: &[f32]) -> Result<String> {
-        loaded.last_used = Instant::now();
-
-        let raw_slice = Self::clip_15s_start(audio_16k);
-        let real_len = raw_slice.len();
-        let padded_len = real_len.div_ceil(80) * 80;
-        let mut padded_audio = Vec::with_capacity(padded_len);
-        padded_audio.extend_from_slice(raw_slice);
-        padded_audio.resize(padded_len, 0.0);
-
-        let enc_wants_mask = loaded
-            .encoder
-            .inputs()
-            .iter()
-            .any(|i| i.name() == "attention_mask");
-        let audio_tensor = Tensor::from_array(([1, padded_len], padded_audio.into_boxed_slice()))
-            .map_err(|e| FiloError::Model(e.to_string()))?;
-
-        let enc_outputs = if enc_wants_mask {
-            let mut mask = vec![1_i64; real_len];
-            mask.resize(padded_len, 0);
-            let mask_tensor = Tensor::from_array(([1, padded_len], mask.into_boxed_slice()))
+            let sig_tensor = Tensor::from_array(([1, 80, num_frames], feats.into_boxed_slice()))
                 .map_err(|e| FiloError::Model(e.to_string()))?;
-            loaded
-                .encoder
+            let len_tensor = Tensor::from_array(([1], vec![num_frames as i64].into_boxed_slice()))
+                .map_err(|e| FiloError::Model(e.to_string()))?;
+
+            let outputs = loaded
+                .session
                 .run(ort::inputs![
-                    "input_values" => audio_tensor,
-                    "attention_mask" => mask_tensor
+                    loaded.input_signal_name.as_str() => sig_tensor,
+                    loaded.input_len_name.as_str() => len_tensor
                 ])
-                .map_err(|e| FiloError::Model(format!("encoder run failed: {e}")))?
-        } else {
-            loaded
-                .encoder
-                .run(ort::inputs!["input_values" => audio_tensor])
-                .map_err(|e| FiloError::Model(format!("encoder run failed: {e}")))?
-        };
+                .map_err(|e| FiloError::Model(format!("Parakeet 110M inference failed: {e}")))?;
 
-        let (enc_shape, enc_data) = enc_outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|e| FiloError::Model(e.to_string()))?;
-        let enc_dims: Vec<usize> = enc_shape.iter().map(|&d| d as usize).collect();
-        let enc_vec = enc_data.to_vec();
-
-        let dec_input_names: Vec<String> = loaded
-            .decoder
-            .inputs()
-            .iter()
-            .map(|i| i.name().to_string())
-            .collect();
-        let dec_output_names: Vec<String> = loaded
-            .decoder
-            .outputs()
-            .iter()
-            .map(|o| o.name().to_string())
-            .collect();
-        let ids_key = if dec_input_names.iter().any(|n| n == "input_ids") {
-            "input_ids"
-        } else {
-            "decoder_input_ids"
-        };
-        let uses_cache_branch = dec_input_names.iter().any(|n| n == "use_cache_branch");
-        let wants_enc_mask = dec_input_names
-            .iter()
-            .any(|n| n == "encoder_attention_mask");
-        let past_keys: Vec<String> = dec_input_names
-            .iter()
-            .filter(|n| n.starts_with("past_key_values."))
-            .cloned()
-            .collect();
-
-        let max_tokens = ((padded_len as f32 / SAMPLE_RATE_16K as f32) * 14.0)
-            .ceil()
-            .clamp(8.0, 64.0) as usize;
-
-        let mut tokens: Vec<i64> = vec![BOS_TOKEN_ID];
-        let mut past_tensors: HashMap<String, (Vec<usize>, Vec<f32>)> = HashMap::new();
-
-        for step in 0..max_tokens {
-            let step_ids = if !past_keys.is_empty() && step > 0 {
-                vec![*tokens.last().unwrap_or(&BOS_TOKEN_ID)]
-            } else {
-                tokens.clone()
-            };
-
-            let mut inputs: Vec<(String, DynValue)> = Vec::new();
-            let ids_t = Tensor::from_array(([1, step_ids.len()], step_ids.into_boxed_slice()))
-                .map_err(|e| FiloError::Model(e.to_string()))?;
-            inputs.push((ids_key.to_string(), ids_t.into_dyn()));
-
-            let enc_t = Tensor::from_array((enc_dims.clone(), enc_vec.clone().into_boxed_slice()))
-                .map_err(|e| FiloError::Model(e.to_string()))?;
-            inputs.push(("encoder_hidden_states".to_string(), enc_t.into_dyn()));
-
-            if wants_enc_mask {
-                let enc_frames = *enc_dims.get(1).unwrap_or(&1);
-                let mask_t = Tensor::from_array((
-                    [1, enc_frames],
-                    vec![1_i64; enc_frames].into_boxed_slice(),
-                ))
-                .map_err(|e| FiloError::Model(e.to_string()))?;
-                inputs.push(("encoder_attention_mask".to_string(), mask_t.into_dyn()));
-            }
-
-            if uses_cache_branch {
-                let branch_flag = Tensor::from_array(([1], vec![step > 0].into_boxed_slice()))
-                    .map_err(|e| FiloError::Model(e.to_string()))?;
-                inputs.push(("use_cache_branch".to_string(), branch_flag.into_dyn()));
-            }
-
-            for pk in &past_keys {
-                let (shape, buf) = past_tensors
-                    .get(pk)
-                    .cloned()
-                    .unwrap_or_else(|| (vec![1, 8, 0, 64], Vec::new()));
-                let t = Tensor::from_array((shape, buf.into_boxed_slice()))
-                    .map_err(|e| FiloError::Model(e.to_string()))?;
-                inputs.push((pk.clone(), t.into_dyn()));
-            }
-
-            let dec_out = loaded
-                .decoder
-                .run(inputs)
-                .map_err(|e| FiloError::Model(format!("decoder run failed: {e}")))?;
-
-            let logits_idx = dec_output_names
-                .iter()
-                .position(|n| n == "logits")
-                .unwrap_or(0);
-            let (logits_shape, logits_data) = dec_out[logits_idx]
+            let (shape, data) = outputs
+                .get(out_name.as_str())
+                .unwrap_or(&outputs[0])
                 .try_extract_tensor::<f32>()
                 .map_err(|e| FiloError::Model(e.to_string()))?;
-            let seq_len = logits_shape[1] as usize;
-            let vocab = logits_shape[2] as usize;
-            let last_offset = (seq_len - 1) * vocab;
-            let last_logits = &logits_data[last_offset..last_offset + vocab];
-
-            let next_token = last_logits
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
-                .map_or(EOS_TOKEN_ID, |(idx, _)| idx as i64);
-
-            if next_token == EOS_TOKEN_ID {
-                break;
+            if shape.len() < 3 || shape[1] <= 0 || shape[2] <= 0 {
+                return Err(FiloError::Model(format!(
+                    "Parakeet output tensor shape unexpected: {:?}",
+                    &shape[..]
+                )));
             }
-            tokens.push(next_token);
+            let t_out = shape[1] as usize;
+            let vocab_sz = shape[2] as usize;
 
-            if !past_keys.is_empty() {
-                for (idx, out_name) in dec_output_names.iter().enumerate() {
-                    let Some(suffix) = out_name.strip_prefix("present.") else {
-                        continue;
-                    };
-                    let pk_name = format!("past_key_values.{suffix}");
-                    if step > 0 && pk_name.contains(".encoder.") {
-                        continue;
-                    }
-                    if let Ok((s, d)) = dec_out[idx].try_extract_tensor::<f32>() {
-                        let dims: Vec<usize> = s.iter().map(|&x| x as usize).collect();
-                        past_tensors.insert(pk_name, (dims, d.to_vec()));
-                    }
-                }
+            let decoded = ctc_prefix_beam_decode(
+                data,
+                t_out,
+                vocab_sz,
+                &loaded.vocab,
+                loaded.blank_idx,
+                &lexicon,
+            );
+            let clean = decoded.trim();
+            if !clean.is_empty() {
+                parts.push(clean.to_string());
             }
         }
 
-        let u32_tokens: Vec<u32> = tokens
-            .into_iter()
-            .skip(1)
-            .filter_map(|id| u32::try_from(id).ok())
-            .collect();
-        let text = loaded
-            .tokenizer
-            .decode(&u32_tokens, &DecodeOptions::default())
-            .map_err(|e| FiloError::Model(format!("decode failed: {e}")))?;
-
-        Ok(crate::search::normalize_search_query(&text))
+        Ok(crate::search::normalize_search_query(&parts.join(" ")))
     }
 }
 
@@ -2360,9 +2146,7 @@ fn device_display_name(device: &cpal::Device) -> String {
 fn looks_like_builtin_wideband(name: &str, sample_rate: u32) -> bool {
     let lower = name.to_ascii_lowercase();
     sample_rate >= 44_100
-        && !lower.contains("hands-free")
-        && !lower.contains("ag audio")
-        && !lower.contains("headset")
+        && !wake::is_bluetooth_hfp_device(&lower)
         && (lower.contains("macbook")
             || lower.contains("built-in")
             || lower.contains("internal")
@@ -2389,10 +2173,7 @@ pub fn list_audio_input_devices() -> Vec<AudioInputDeviceInfo> {
         let sample_rate = cfg.sample_rate();
         let channels = cfg.channels();
         let is_default = default_name.as_deref() == Some(name.as_str());
-        let lower_name = name.to_ascii_lowercase();
-        let is_bluetooth_hfp = sample_rate <= 16_000
-            || lower_name.contains("hands-free")
-            || lower_name.contains("ag audio");
+        let is_bluetooth_hfp = sample_rate <= 24_000 || wake::is_bluetooth_hfp_device(&name);
         out.push(AudioInputDeviceInfo {
             name,
             sample_rate,
@@ -2407,8 +2188,8 @@ pub fn list_audio_input_devices() -> Vec<AudioInputDeviceInfo> {
 /// Resolve the active `cpal` input device.
 ///
 /// In `"auto"` mode (default), wideband `>= 44.1 kHz` built-in MacBook microphones automatically
-/// take priority if macOS System Default is stuck on a narrowband `<= 16 kHz` Bluetooth HFP
-/// speaker/headset (e.g. `PartyPal 30`), preventing BT SCO wakeup silence and A2DP audio drops.
+/// take priority if the system default is a narrowband `<= 24 kHz` Bluetooth HFP device,
+/// preventing BT SCO wakeup silence and A2DP audio drops.
 pub fn resolve_input_device(preferred: Option<&str>) -> Result<(cpal::Device, String)> {
     let host = cpal::default_host();
     let pref = preferred.map(str::trim).filter(|s| !s.is_empty());
@@ -2439,12 +2220,12 @@ pub fn resolve_input_device(preferred: Option<&str>) -> Result<(cpal::Device, St
         return Ok((default_dev, default_name));
     }
 
-    // In "auto" mode, prefer wideband built-in mic if macOS default is a <=16 kHz BT HFP device.
+    // In "auto" mode, prefer wideband built-in mic if system default is BT HFP or <=24 kHz narrowband.
     let default_rate = default_dev
         .default_input_config()
         .map(|c| c.sample_rate())
         .unwrap_or(48_000);
-    if default_rate <= 16_000 {
+    if default_rate <= 24_000 || wake::is_bluetooth_hfp_device(&default_name) {
         if let Ok(devs) = host.input_devices() {
             for dev in devs {
                 let name = device_display_name(&dev);
@@ -3980,6 +3761,10 @@ mod tests {
             *clipped.last().expect("non-empty"),
             (SAMPLE_RATE_16K as usize * 15 - 1) as f32
         );
+        let windows = LocalAsrEngine::split_15s_windows(&samples);
+        assert_eq!(windows.len(), 2);
+        let rebuilt: usize = windows.iter().map(|w| w.len()).sum();
+        assert_eq!(rebuilt, total);
     }
 
     #[test]

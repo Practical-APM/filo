@@ -31,7 +31,7 @@ use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
 use crate::models::{ensure_matting_model_ready, matting_ready};
-use crate::parsers::{acquire_pdfium, extract_clean_document_lines};
+use crate::parsers::{acquire_pdfium, extract_clean_document_lines_with_warnings};
 use crate::voice::ONNX_IDLE_TTL_SECS;
 use crate::{default_cache_dir, shared_ort_env, FiloError, Result};
 
@@ -79,10 +79,7 @@ pub enum TransformAction {
         #[serde(default = "default_jpg_quality")]
         quality: u8,
     },
-    ImageStripBackground {
-        #[serde(default = "default_bg_tolerance")]
-        tolerance: u8,
-    },
+    ImageStripBackground,
     SpreadsheetSlice {
         #[serde(default)]
         filter_query: String,
@@ -98,10 +95,6 @@ pub enum TransformAction {
     StageRenamedCopy {
         new_filename: String,
     },
-}
-
-fn default_bg_tolerance() -> u8 {
-    38
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -268,7 +261,7 @@ pub fn supported_actions_for_extension(
                 action: TransformAction::DocToText,
             },
         ],
-        "png" | "jpg" | "jpeg" | "webp" => vec![
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif" => vec![
             TransformActionSpec {
                 id: "img_to_pdf".to_string(),
                 label: "-> PDF (.pdf)".to_string(),
@@ -327,7 +320,7 @@ pub fn supported_actions_for_extension(
                 label: "Remove Background".to_string(),
                 hint: "Local AI subject cutout (u2netp.onnx) -> transparent PNG".to_string(),
                 target_extension: "png".to_string(),
-                action: TransformAction::ImageStripBackground { tolerance: 38 },
+                action: TransformAction::ImageStripBackground,
             },
         ],
         "xlsx" | "xls" | "ods" | "csv" | "tsv" => {
@@ -437,9 +430,15 @@ pub fn execute_transform_in_dir_with_models(
         TransformAction::PdfToDocx => {
             let out_name = format!("{stem}_{ts_ms}.docx");
             let out_path = output_dir.join(&out_name);
-            let lines = extract_text_lines_from_doc(source_path, source_size, pdfium_dir)?;
+            let (lines, warnings) =
+                extract_text_lines_from_doc(source_path, source_size, pdfium_dir)?;
             let para_count = write_docx_from_paragraphs(&lines, &out_path)?;
             let size_bytes = fs::metadata(&out_path)?.len();
+            let note = if warnings.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", warnings.join("; "))
+            };
             Ok(TransformOutput {
                 source_path: source_path.to_string_lossy().to_string(),
                 staged_path: out_path.to_string_lossy().to_string(),
@@ -448,16 +447,22 @@ pub fn execute_transform_in_dir_with_models(
                 size_bytes,
                 action_label: "Extract text to Word (.docx)".to_string(),
                 summary: format!(
-                    "Extracted {para_count} readable text paragraph(s) into Word (.docx)"
+                    "Extracted {para_count} readable text paragraph(s) into Word (.docx){note}"
                 ),
             })
         }
         TransformAction::PdfToTxt => {
             let out_name = format!("{stem}_text_{ts_ms}.txt");
             let out_path = output_dir.join(&out_name);
-            let lines = extract_text_lines_from_doc(source_path, source_size, pdfium_dir)?;
+            let (lines, warnings) =
+                extract_text_lines_from_doc(source_path, source_size, pdfium_dir)?;
             fs::write(&out_path, lines.join("\n"))?;
             let size_bytes = fs::metadata(&out_path)?.len();
+            let note = if warnings.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", warnings.join("; "))
+            };
             Ok(TransformOutput {
                 source_path: source_path.to_string_lossy().to_string(),
                 staged_path: out_path.to_string_lossy().to_string(),
@@ -465,7 +470,10 @@ pub fn execute_transform_in_dir_with_models(
                 extension: "txt".to_string(),
                 size_bytes,
                 action_label: "PDF -> Text (.txt)".to_string(),
-                summary: format!("Extracted {} lines cleanly into plain text", lines.len()),
+                summary: format!(
+                    "Extracted {} lines cleanly into plain text{note}",
+                    lines.len()
+                ),
             })
         }
         TransformAction::PdfToPng { page_index } => {
@@ -641,13 +649,20 @@ pub fn execute_transform_in_dir_with_models(
         TransformAction::DocToPdf => {
             let out_name = format!("{stem}_export_{ts_ms}.pdf");
             let out_path = output_dir.join(&out_name);
-            let (page_cnt, omitted_lines) =
+            let (page_cnt, omitted_lines, warnings) =
                 build_text_pdf_from_doc(source_path, source_size, pdfium_dir, &out_path)?;
             let size_bytes = fs::metadata(&out_path)?.len();
-            let trunc_note = if omitted_lines > 0 {
-                format!(" — capped at 200 pages ({omitted_lines} trailing lines omitted)")
-            } else {
+            let mut notes = Vec::new();
+            if omitted_lines > 0 {
+                notes.push(format!(
+                    "capped at 200 pages ({omitted_lines} trailing lines omitted)"
+                ));
+            }
+            notes.extend(warnings);
+            let trunc_note = if notes.is_empty() {
                 String::new()
+            } else {
+                format!(" — {}", notes.join("; "))
             };
             Ok(TransformOutput {
                 source_path: source_path.to_string_lossy().to_string(),
@@ -665,9 +680,15 @@ pub fn execute_transform_in_dir_with_models(
         TransformAction::DocToText => {
             let out_name = format!("{stem}_clean_{ts_ms}.txt");
             let out_path = output_dir.join(&out_name);
-            let lines = extract_text_lines_from_doc(source_path, source_size, pdfium_dir)?;
+            let (lines, warnings) =
+                extract_text_lines_from_doc(source_path, source_size, pdfium_dir)?;
             fs::write(&out_path, lines.join("\n"))?;
             let size_bytes = fs::metadata(&out_path)?.len();
+            let note = if warnings.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", warnings.join("; "))
+            };
             Ok(TransformOutput {
                 source_path: source_path.to_string_lossy().to_string(),
                 staged_path: out_path.to_string_lossy().to_string(),
@@ -675,15 +696,21 @@ pub fn execute_transform_in_dir_with_models(
                 extension: "txt".to_string(),
                 size_bytes,
                 action_label: "Export -> Text (.txt)".to_string(),
-                summary: format!("Extracted {} clean lines into text", lines.len()),
+                summary: format!("Extracted {} clean lines into text{note}", lines.len()),
             })
         }
         TransformAction::TextToDocx => {
             let out_name = format!("{stem}_{ts_ms}.docx");
             let out_path = output_dir.join(&out_name);
-            let lines = extract_text_lines_from_doc(source_path, source_size, pdfium_dir)?;
+            let (lines, warnings) =
+                extract_text_lines_from_doc(source_path, source_size, pdfium_dir)?;
             let para_count = write_docx_from_paragraphs(&lines, &out_path)?;
             let size_bytes = fs::metadata(&out_path)?.len();
+            let note = if warnings.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", warnings.join("; "))
+            };
             Ok(TransformOutput {
                 source_path: source_path.to_string_lossy().to_string(),
                 staged_path: out_path.to_string_lossy().to_string(),
@@ -691,7 +718,7 @@ pub fn execute_transform_in_dir_with_models(
                 extension: "docx".to_string(),
                 size_bytes,
                 action_label: "Text -> Word (.docx)".to_string(),
-                summary: format!("Packaged {para_count} paragraph(s) into Word"),
+                summary: format!("Packaged {para_count} paragraph(s) into Word{note}"),
             })
         }
         TransformAction::ImageToPdf => {
@@ -746,7 +773,7 @@ pub fn execute_transform_in_dir_with_models(
                 ),
             })
         }
-        TransformAction::ImageStripBackground { tolerance: _ } => {
+        TransformAction::ImageStripBackground => {
             let img = load_image_read_only(source_path)?;
             let (out_img, removed_pct) = strip_background_with_matting(&img, models_dir)?;
             let out_name = format!("{stem}_nobg_{ts_ms}.png");
@@ -1012,7 +1039,10 @@ pub fn inspect_file_media_meta(
                 meta.page_count = Some(doc.pages().len() as usize);
             }
         }
-    } else if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+    } else if matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif"
+    ) {
         if let Ok((w, h)) = image::image_dimensions(path) {
             meta.dimensions = Some((w, h));
         }
@@ -1199,8 +1229,8 @@ fn extract_text_lines_from_doc(
     path: &Path,
     size_bytes: u64,
     pdfium_dir: Option<&Path>,
-) -> Result<Vec<String>> {
-    extract_clean_document_lines(path, size_bytes, pdfium_dir)
+) -> Result<(Vec<String>, Vec<String>)> {
+    extract_clean_document_lines_with_warnings(path, size_bytes, pdfium_dir)
 }
 
 fn sanitize_xml_text(raw: &str) -> String {
@@ -2093,13 +2123,14 @@ fn build_text_pdf_from_doc(
     size_bytes: u64,
     pdfium_dir: Option<&Path>,
     out_path: &Path,
-) -> Result<(usize, usize)> {
-    let raw_lines = extract_text_lines_from_doc(path, size_bytes, pdfium_dir)?;
+) -> Result<(usize, usize, Vec<String>)> {
+    let (raw_lines, warnings) = extract_text_lines_from_doc(path, size_bytes, pdfium_dir)?;
     let mut wrapped: Vec<String> = Vec::new();
     for raw_line in raw_lines {
         wrapped.extend(wrap_line_for_pdf(&raw_line, 512.0, 10.5));
     }
-    write_text_lines_to_pdf_with_stats(&wrapped, 200, 10.5, out_path)
+    let (pages, omitted) = write_text_lines_to_pdf_with_stats(&wrapped, 200, 10.5, out_path)?;
+    Ok((pages, omitted, warnings))
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -2268,15 +2299,33 @@ fn remove_background_with_model_file(
     const NET_SIZE: usize = 320;
     const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
     const STD: [f32; 3] = [0.229, 0.224, 0.225];
-    let resized = img
-        .resize_exact(NET_SIZE as u32, NET_SIZE as u32, FilterType::Triangle)
+
+    // Preserve aspect ratio by letterboxing onto a square 320x320 canvas padded with border color,
+    // then cropping back out before upscaling to (orig_w, orig_h).
+    let fit = img
+        .resize(NET_SIZE as u32, NET_SIZE as u32, FilterType::Triangle)
         .to_rgb8();
+    let fit_w = fit.width().max(1);
+    let fit_h = fit.height().max(1);
+    let pad_x = (NET_SIZE as u32 - fit_w) / 2;
+    let pad_y = (NET_SIZE as u32 - fit_h) / 2;
+    let c0 = fit.get_pixel(0, 0).0;
+    let c1 = fit.get_pixel(fit_w - 1, 0).0;
+    let c2 = fit.get_pixel(0, fit_h - 1).0;
+    let c3 = fit.get_pixel(fit_w - 1, fit_h - 1).0;
+    let pad_color = image::Rgb([
+        ((u16::from(c0[0]) + u16::from(c1[0]) + u16::from(c2[0]) + u16::from(c3[0])) / 4) as u8,
+        ((u16::from(c0[1]) + u16::from(c1[1]) + u16::from(c2[1]) + u16::from(c3[1])) / 4) as u8,
+        ((u16::from(c0[2]) + u16::from(c1[2]) + u16::from(c2[2]) + u16::from(c3[2])) / 4) as u8,
+    ]);
+    let mut padded = image::RgbImage::from_pixel(NET_SIZE as u32, NET_SIZE as u32, pad_color);
+    image::imageops::replace(&mut padded, &fit, i64::from(pad_x), i64::from(pad_y));
 
     let mut nchw = vec![0.0_f32; 3 * NET_SIZE * NET_SIZE];
     let plane = NET_SIZE * NET_SIZE;
     for y in 0..NET_SIZE {
         for x in 0..NET_SIZE {
-            let p = resized.get_pixel(x as u32, y as u32).0;
+            let p = padded.get_pixel(x as u32, y as u32).0;
             let idx = y * NET_SIZE + x;
             nchw[idx] = ((p[0] as f32 / 255.0) - MEAN[0]) / STD[0];
             nchw[plane + idx] = ((p[1] as f32 / 255.0) - MEAN[1]) / STD[1];
@@ -2371,7 +2420,8 @@ fn remove_background_with_model_file(
         mask_320.put_pixel(x, y, Luma([(shaped * 255.0).round() as u8]));
     }
 
-    let upscaled = image::imageops::resize(&mask_320, orig_w, orig_h, FilterType::Triangle);
+    let cropped_mask = image::imageops::crop_imm(&mask_320, pad_x, pad_y, fit_w, fit_h).to_image();
+    let upscaled = image::imageops::resize(&cropped_mask, orig_w, orig_h, FilterType::Triangle);
     let mut rgba = img.to_rgba8();
     let total_pixels = (orig_w as usize) * (orig_h as usize);
     let mut cleared = 0usize;
@@ -2452,7 +2502,10 @@ pub fn generate_micro_thumbnail_with_pdfium(
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase())?;
-    let is_image = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp");
+    let is_image = matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif"
+    );
     let is_pdf = ext == "pdf";
     if !is_image && !is_pdf {
         return None;
@@ -2822,7 +2875,7 @@ mod tests {
         let t0 = Instant::now();
         let out = execute_transform_in_dir_with_models(
             &src,
-            &TransformAction::ImageStripBackground { tolerance: 38 },
+            &TransformAction::ImageStripBackground,
             tmp.path(),
             None,
             Some(&models_dir),

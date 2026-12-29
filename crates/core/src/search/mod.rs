@@ -1186,6 +1186,28 @@ fn compute_metadata_boost(intent: &QueryIntent, res: &SearchResult) -> f64 {
     boost
 }
 
+fn matches_explicit_constraints(intent: &QueryIntent, res: &SearchResult) -> bool {
+    let (date_ok, ext_ok, folder_ok) = intent.evaluate(&res.extension, &res.uri, res.modified_at);
+    (intent.modified_range.is_none() || date_ok)
+        && (intent.extensions.is_empty() || ext_ok)
+        && (intent.folder_hint.is_none() || folder_ok)
+}
+
+fn merge_soft_screen_candidates(
+    conn: &Connection,
+    entities: &[String],
+    merged: &mut HashMap<String, RankedCandidate>,
+) {
+    for ent in entities {
+        if let Ok(ent_hits) = collect_fts_candidates(conn, ent, 12) {
+            for (fid, mut cand) in ent_hits {
+                cand.fts_rank = cand.fts_rank.map(|r| r + 24);
+                merged.entry(fid).or_insert(cand);
+            }
+        }
+    }
+}
+
 /// Execute sub-2ms FTS5 + metadata search across filenames, text chunks, and structured Excel cells.
 pub fn search_fts(conn: &Connection, query: &str, limit: usize) -> Result<Vec<SearchResult>> {
     search_fts_with_options_at(
@@ -1377,7 +1399,7 @@ pub fn search_fts_with_options_at(
         return Ok(meta_hits);
     }
 
-    let base_search_text = if intent.topic_query.is_empty() {
+    let search_text = if intent.topic_query.is_empty() {
         normalized
     } else {
         intent.topic_query.as_str()
@@ -1385,18 +1407,15 @@ pub fn search_fts_with_options_at(
     let screen_extra = options
         .screen_context
         .as_ref()
-        .map(|ctx| screen_context_expansion_terms(base_search_text, ctx))
+        .map(|ctx| screen_context_expansion_terms(search_text, ctx))
         .unwrap_or_default();
-    let expanded_buf = if screen_extra.is_empty() {
-        None
-    } else {
-        Some(format!("{base_search_text} {}", screen_extra.join(" ")))
-    };
-    let search_text = expanded_buf.as_deref().unwrap_or(base_search_text);
 
     let fts_fetch = if options.sensitive_guardrail { 120 } else { 60 };
     let mut candidates = collect_fts_candidates(conn, search_text, fts_fetch)?;
     merge_constraint_candidates(conn, search_text, &intent, &mut candidates);
+    if !screen_extra.is_empty() {
+        merge_soft_screen_candidates(conn, &screen_extra, &mut candidates);
+    }
     let alias_boosts = collect_alias_candidates(
         conn,
         &trimmed.to_ascii_lowercase(),
@@ -1434,6 +1453,9 @@ pub fn search_fts_with_options_at(
 
     if options.sensitive_guardrail {
         filter_sensitive_results(&mut results, &options.custom_blocked_terms);
+    }
+    if intent.has_constraints() {
+        results.retain(|r| r.matched_alias.is_some() || matches_explicit_constraints(&intent, r));
     }
     apply_context_and_frecency(conn, &mut results, options, now_unix);
     apply_recency_and_sort(&mut results, intent.prefer_recent, now_unix);
@@ -1937,7 +1959,26 @@ pub fn search_vec_with_tokens(
     query_tokens: &[&str],
     limit: usize,
 ) -> Result<Vec<SearchResult>> {
-    let fetch_k = (limit.max(1) * 5).clamp(48, 100);
+    search_vec_with_options(
+        conn,
+        query_embedding,
+        query_tokens,
+        limit,
+        &SearchOptions {
+            sensitive_guardrail: false,
+            ..Default::default()
+        },
+    )
+}
+
+fn search_vec_with_options(
+    conn: &Connection,
+    query_embedding: &[f32],
+    query_tokens: &[&str],
+    limit: usize,
+    options: &SearchOptions,
+) -> Result<Vec<SearchResult>> {
+    let fetch_k = (limit.max(1) * 5).clamp(48, 120);
     let mut vec_stmt = conn.prepare_cached(
         "SELECT chunk_id, file_id, distance
          FROM vec_chunks
@@ -1981,7 +2022,6 @@ pub fn search_vec_with_tokens(
         .map(|(fid, (best, second, cid))| (fid, cid, (best + 0.12 * second.max(0.0)).min(1.2)))
         .collect();
     ranked.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
-    ranked.truncate(limit);
 
     let mut detail_stmt = conn.prepare_cached(
         "SELECT f.source_type, f.uri, f.filename, f.extension, f.modified_at, c.content
@@ -1990,11 +2030,12 @@ pub fn search_vec_with_tokens(
          WHERE f.id = ?1",
     )?;
 
-    let mut results = Vec::with_capacity(ranked.len());
+    let mut results = Vec::with_capacity(limit.min(ranked.len()));
     for (file_id, chunk_id, score) in ranked {
         let mut details = detail_stmt.query_map(params![file_id, chunk_id], |row| {
             let st: String = row.get(0)?;
             let uri: String = row.get(1)?;
+            let filename: String = row.get(2)?;
             let content: String = row.get(5)?;
             let preview = extract_centered_snippet(&content, query_tokens, 118);
             let snippet = format!("{} · {preview}", short_parent_hint(&uri));
@@ -2002,7 +2043,7 @@ pub fn search_vec_with_tokens(
                 file_id: file_id.clone(),
                 source_type: parse_source_type(&st),
                 uri,
-                filename: row.get(2)?,
+                filename,
                 extension: row.get(3)?,
                 match_type: MatchType::Semantic,
                 snippet,
@@ -2011,8 +2052,17 @@ pub fn search_vec_with_tokens(
                 matched_alias: None,
             })
         })?;
-        if let Some(res) = details.next() {
-            results.push(res?);
+        if let Some(res_row) = details.next() {
+            let res = res_row?;
+            if options.sensitive_guardrail
+                && is_sensitive_path(&res.uri, &res.filename, &options.custom_blocked_terms)
+            {
+                continue;
+            }
+            results.push(res);
+            if results.len() >= limit {
+                break;
+            }
         }
     }
 
@@ -2101,7 +2151,7 @@ pub fn search_hybrid_with_options_at(
         return search_fts_with_options_at(conn, trimmed, max_results, now_unix, options);
     }
 
-    let base_effective_query = if intent.topic_query.is_empty() {
+    let effective_query = if intent.topic_query.is_empty() {
         normalized_query
     } else {
         intent.topic_query.as_str()
@@ -2109,14 +2159,8 @@ pub fn search_hybrid_with_options_at(
     let screen_extra = options
         .screen_context
         .as_ref()
-        .map(|ctx| screen_context_expansion_terms(base_effective_query, ctx))
+        .map(|ctx| screen_context_expansion_terms(effective_query, ctx))
         .unwrap_or_default();
-    let expanded_buf = if screen_extra.is_empty() {
-        None
-    } else {
-        Some(format!("{base_effective_query} {}", screen_extra.join(" ")))
-    };
-    let effective_query = expanded_buf.as_deref().unwrap_or(base_effective_query);
 
     struct SearchActiveGuard<'a>(Option<&'a EmbeddingEngine>);
     impl Drop for SearchActiveGuard<'_> {
@@ -2139,6 +2183,9 @@ pub fn search_hybrid_with_options_at(
     };
 
     merge_constraint_candidates(conn, effective_query, &intent, &mut merged);
+    if !screen_extra.is_empty() {
+        merge_soft_screen_candidates(conn, &screen_extra, &mut merged);
+    }
     let alias_boosts = collect_alias_candidates(
         conn,
         &trimmed.to_ascii_lowercase(),
@@ -2160,7 +2207,7 @@ pub fn search_hybrid_with_options_at(
             let vec_fetch = if options.sensitive_guardrail { 50 } else { 25 };
             if let Ok(query_vec) = engine.embed_query(effective_query) {
                 if let Ok(vec_hits) =
-                    search_vec_with_tokens(conn, &query_vec, &topic_tokens, vec_fetch)
+                    search_vec_with_options(conn, &query_vec, &topic_tokens, vec_fetch, options)
                 {
                     for (idx, hit) in vec_hits.into_iter().enumerate() {
                         let cos_score = hit.score;
@@ -2246,6 +2293,9 @@ pub fn search_hybrid_with_options_at(
 
     if options.sensitive_guardrail {
         filter_sensitive_results(&mut results, &options.custom_blocked_terms);
+    }
+    if intent.has_constraints() {
+        results.retain(|r| r.matched_alias.is_some() || matches_explicit_constraints(&intent, r));
     }
     apply_context_and_frecency(conn, &mut results, options, now_unix);
     apply_recency_and_sort(&mut results, intent.prefer_recent, now_unix);
@@ -2463,8 +2513,6 @@ fn apply_context_and_frecency(
             .unwrap_or(0.0);
         res.score += ctx_boost + screen_boost + frecency_boost;
     }
-
-    let _ = is_sensitive_path;
 }
 
 /// Returns how many sensitive-vault matches were excluded by the active guardrail for transparency.
@@ -3472,5 +3520,72 @@ mod tests {
         let recent_hits =
             search_fts_with_options_at(db.conn(), "last proposal", 5, now, &opts).unwrap();
         assert_eq!(recent_hits[0].filename, "proposal_fresh.txt");
+
+        // 6. Screen context enriches ranking softly without AND-pruning base topic matches,
+        // and explicit folder+extension filters exclude mismatched items.
+        for (uri, name, ext, chunk) in [
+            (
+                "/Users/sakar/Downloads/Horizon_Invoice.pdf",
+                "Horizon_Invoice.pdf",
+                "pdf",
+                "Monthly vendor billing statement",
+            ),
+            (
+                "/Users/sakar/Downloads/Generic_Invoice.pdf",
+                "Generic_Invoice.pdf",
+                "pdf",
+                "General consulting invoice total",
+            ),
+            (
+                "/Users/sakar/Desktop/Generic_Invoice.xlsx",
+                "Generic_Invoice.xlsx",
+                "xlsx",
+                "Desktop invoice ledger",
+            ),
+        ] {
+            db.upsert_indexed_file(
+                &FileMetadata {
+                    source_type: SourceType::Local,
+                    external_id: None,
+                    uri: uri.to_string(),
+                    filename: name.to_string(),
+                    extension: ext.to_string(),
+                    size_bytes: 512,
+                    modified_at: now - 30,
+                    content_hash: None,
+                    local_cache_path: None,
+                },
+                &ParsedDocument {
+                    chunks: vec![chunk.to_string()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        let ctx = crate::search::context::build_screen_context_snapshot(
+            Some("Mail".to_string()),
+            None,
+            Some("Re: Sarah Jenkins - Horizon Q4 Billing".to_string()),
+            None,
+            None,
+            &[],
+        );
+        let screen_opts = SearchOptions {
+            screen_context: Some(ctx),
+            ..Default::default()
+        };
+        let screen_hits =
+            search_fts_with_options_at(db.conn(), "invoice", 10, now, &screen_opts).unwrap();
+        assert_eq!(screen_hits[0].filename, "Horizon_Invoice.pdf");
+        assert!(screen_hits
+            .iter()
+            .any(|r| r.filename == "Generic_Invoice.pdf"));
+
+        let filtered =
+            search_fts_with_options_at(db.conn(), "invoice pdf in downloads", 10, now, &opts)
+                .unwrap();
+        assert!(filtered
+            .iter()
+            .all(|r| r.extension == "pdf" && r.uri.contains("/Downloads/")));
     }
 }

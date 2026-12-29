@@ -178,6 +178,28 @@ export function Preferences() {
   const [handsFreeStatus, setHandsFreeStatus] = useState<HandsFreeStatusPayload | null>(null)
   const [calibratingWake, setCalibratingWake] = useState(false)
   const [calibrationNotice, setCalibrationNotice] = useState<string | null>(null)
+  const [downloadingModels, setDownloadingModels] = useState(false)
+  const [modelProgress, setModelProgress] = useState<{
+    downloadedBytes: number
+    totalBytes: number | null
+    fileIndex: number
+    totalFiles: number
+  } | null>(null)
+  const [modelErr, setModelErr] = useState<string | null>(null)
+  const [wakePhraseDraft, setWakePhraseDraft] = useState('Hey Fi/o')
+  const [mcpPortDraft, setMcpPortDraft] = useState('3791')
+  const [runningBench, setRunningBench] = useState(false)
+  const [benchReport, setBenchReport] = useState<{
+    schemaVersion: string
+    platform: string
+    os: string
+    cpu: string
+    ramGb: number
+    timestampUtc: string
+    metrics: Array<{ area: string; measured: string; target: string; status: string }>
+  } | null>(null)
+  const [benchError, setBenchError] = useState<string | null>(null)
+  const [benchExported, setBenchExported] = useState(false)
   const pCopy = platformCopy()
 
   useEffect(() => {
@@ -369,6 +391,42 @@ export function Preferences() {
     }
   }, [])
 
+  useEffect(() => {
+    if (settings?.handsFreeWakePhrase) {
+      setWakePhraseDraft(settings.handsFreeWakePhrase)
+    }
+    if (typeof settings?.mcpLocalhostPort === 'number') {
+      setMcpPortDraft(String(settings.mcpLocalhostPort))
+    }
+  }, [settings?.handsFreeWakePhrase, settings?.mcpLocalhostPort])
+
+  useEffect(() => {
+    const unProg = listenIpc<{
+      downloadedBytes: number
+      totalBytes: number | null
+      fileIndex: number
+      totalFiles: number
+    }>('onboarding:download-progress', (e) => {
+      setDownloadingModels(true)
+      setModelProgress(e.payload)
+    })
+    const unDone = listenIpc<ModelsStatus>('onboarding:download-complete', (e) => {
+      setDownloadingModels(false)
+      setModelProgress(null)
+      setModelErr(null)
+      setModels(e.payload)
+    })
+    const unErr = listenIpc<string>('onboarding:download-error', (e) => {
+      setDownloadingModels(false)
+      setModelErr(e.payload || 'Model download paused cleanly — check connection and retry')
+    })
+    return () => {
+      void unProg.then((fn) => fn())
+      void unDone.then((fn) => fn())
+      void unErr.then((fn) => fn())
+    }
+  }, [])
+
   const saveSettings = async (patch: Partial<AppSettings>) => {
     if (!settings) return
     setSaveError(null)
@@ -502,7 +560,7 @@ export function Preferences() {
     const subject = encodeURIComponent(`Fi/o v${appVersion} Feedback — ${activeSymptomObj.title}`)
     const body = encodeURIComponent(buildPlainFeedbackText())
     void invokeIpc('open_external_link', {
-      url: `mailto:hello@filosearch.com?subject=${subject}&body=${body}`,
+      url: `mailto:duskiflake@gmail.com?subject=${subject}&body=${body}`,
     })
   }
 
@@ -1066,6 +1124,73 @@ export function Preferences() {
                     </div>
                   )}
                 </div>
+
+                <div className="p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-[13.5px] font-medium">Run Local Benchmark</div>
+                      <div className="text-[12px] text-[#8C877E]">
+                        Measure search &amp; metadata speeds on this {pCopy.deviceLabel} and export JSON
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="cc-run-benchmark"
+                        disabled={runningBench}
+                        onClick={() => {
+                          setRunningBench(true)
+                          setBenchError(null)
+                          setBenchExported(false)
+                          void invokeIpc<typeof benchReport>('run_local_benchmark_suite')
+                            .then(setBenchReport)
+                            .catch((err) => setBenchError(String(err)))
+                            .finally(() => setRunningBench(false))
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(20,20,19,0.14)] bg-white px-3.5 py-1.5 text-[12px] font-medium text-[#141413] hover:bg-[#FAF8F5] disabled:opacity-50"
+                      >
+                        <Play className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                        {runningBench ? 'Testing…' : 'Run Speed Check'}
+                      </button>
+                      {benchReport && (
+                        <button
+                          type="button"
+                          data-testid="cc-export-benchmark"
+                          onClick={() => {
+                            void saveTextExport(
+                              'filo-rig-benchmark.json',
+                              JSON.stringify(benchReport, null, 2),
+                            ).then((ok) => {
+                              if (ok) setBenchExported(true)
+                            })
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#1E40AF]"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          {benchExported ? 'Saved JSON' : 'Export Benchmark JSON'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {benchError && (
+                    <div className="mt-2.5 text-[12px] text-[#B45309]">{benchError}</div>
+                  )}
+                  {benchReport && (
+                    <div
+                      data-testid="cc-benchmark-report"
+                      className="mt-3 grid gap-2 rounded-[10px] bg-[#FAF8F5] p-3 text-[12px] sm:grid-cols-3"
+                    >
+                      {benchReport.metrics.map((m) => (
+                        <div key={m.area} className="rounded-[8px] border border-[rgba(20,20,19,0.06)] bg-white px-3 py-2">
+                          <div className="text-[11px] text-[#57534E]">{m.area}</div>
+                          <div className="mt-0.5 font-mono text-[12px] font-semibold text-[#1D4ED8]">
+                            {m.measured}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </section>
           )}
@@ -1606,7 +1731,7 @@ export function Preferences() {
                   <div>
                     <div className="flex items-center gap-2 text-[13.5px] font-medium">
                       <span>Offline Voice Search</span>
-                      <span className="font-mono text-[11px] text-[#8C877E]">~120 MB</span>
+                      <span className="font-mono text-[11px] text-[#8C877E]">~171 MB</span>
                       {models?.asrReady && (
                         <span className="rounded-full bg-[#EEF5F0] px-2 py-0.5 text-[10.5px] text-[#15803D]">
                           Ready offline
@@ -1840,6 +1965,30 @@ export function Preferences() {
                   {settings.handsFreeEnabled && (
                     <div className="space-y-2.5 pt-1 text-[12px]">
                       <div className="flex items-center justify-between gap-3">
+                        <span className="text-[#57534E]">Custom wake phrase</span>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            data-testid="cc-wake-phrase-input"
+                            value={wakePhraseDraft}
+                            onChange={(e) => setWakePhraseDraft(e.target.value)}
+                            onBlur={() => {
+                              const clean = wakePhraseDraft.trim() || 'Hey Fi/o'
+                              if (clean !== settings.handsFreeWakePhrase) {
+                                void saveSettings({ handsFreeWakePhrase: clean })
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                const clean = wakePhraseDraft.trim() || 'Hey Fi/o'
+                                void saveSettings({ handsFreeWakePhrase: clean })
+                              }
+                            }}
+                            className="w-32 rounded-[8px] border border-[rgba(20,20,19,0.14)] bg-[#FAF8F5] px-2.5 py-1 text-[12px] text-[#141413] focus:border-[#1D4ED8] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-3">
                         <span className="text-[#57534E]">Auto-pause during live calls &amp; meetings</span>
                         <SliderToggle
                           ariaLabel="Auto-pause during live calls"
@@ -1877,14 +2026,56 @@ export function Preferences() {
                 </div>
 
                 {!modelsReady && (
-                  <div className="px-4 py-3">
+                  <div className="space-y-2.5 px-4 py-3">
                     <button
                       type="button"
-                      onClick={() => void invokeIpc('download_offline_models')}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#141413] px-3.5 py-1.5 text-[12px] font-medium text-[#FAF8F5]"
+                      disabled={downloadingModels}
+                      onClick={() => {
+                        setDownloadingModels(true)
+                        setModelErr(null)
+                        void invokeIpc('download_offline_models').catch((err) => {
+                          setDownloadingModels(false)
+                          setModelErr(String(err))
+                        })
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#141413] px-3.5 py-1.5 text-[12px] font-medium text-[#FAF8F5] disabled:opacity-55"
                     >
-                      <Download className="h-3.5 w-3.5" /> Download Missing Resources
+                      <Download className="h-3.5 w-3.5" />
+                      {downloadingModels ? 'Downloading Offline Pack…' : 'Download Missing Resources'}
                     </button>
+                    {downloadingModels && modelProgress && (
+                      <div className="space-y-1">
+                        <div className="flex justify-between font-mono text-[11px] text-[#57534E]">
+                          <span>
+                            File {modelProgress.fileIndex}/{modelProgress.totalFiles}
+                          </span>
+                          <span>
+                            {(modelProgress.downloadedBytes / (1024 * 1024)).toFixed(1)} MB
+                            {modelProgress.totalBytes
+                              ? ` / ${(modelProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E5E0D8]">
+                          <div
+                            className="h-full bg-[#1D4ED8] transition-all"
+                            style={{
+                              width: `${
+                                modelProgress.totalBytes
+                                  ? Math.min(
+                                      100,
+                                      Math.round(
+                                        (modelProgress.downloadedBytes / modelProgress.totalBytes) * 100,
+                                      ),
+                                    )
+                                  : 35
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                    {modelErr && <div className="text-[11.5px] text-[#B45309]">{modelErr}</div>}
                   </div>
                 )}
               </div>
@@ -2163,8 +2354,27 @@ export function Preferences() {
                 <div className="flex items-center justify-between px-4 py-3.5 text-[13px]">
                   <div>
                     <div className="font-medium text-[#141413]">Localhost HTTP Listener</div>
-                    <div className="font-mono text-[11.5px] text-[#8C877E]">
-                      127.0.0.1:{settings.mcpLocalhostPort}
+                    <div className="mt-1 flex items-center gap-2 font-mono text-[11.5px] text-[#8C877E]">
+                      <span>127.0.0.1:</span>
+                      <input
+                        type="number"
+                        min={1024}
+                        max={65535}
+                        data-testid="cc-mcp-port-input"
+                        value={mcpPortDraft}
+                        onChange={(e) => setMcpPortDraft(e.target.value)}
+                        onBlur={() => {
+                          const parsed = Number.parseInt(mcpPortDraft, 10)
+                          const clamped = Number.isFinite(parsed)
+                            ? Math.min(65535, Math.max(1024, parsed))
+                            : 3791
+                          setMcpPortDraft(String(clamped))
+                          if (clamped !== settings.mcpLocalhostPort) {
+                            void saveSettings({ mcpLocalhostPort: clamped })
+                          }
+                        }}
+                        className="w-20 rounded-[6px] border border-[rgba(20,20,19,0.14)] bg-[#FAF8F5] px-2 py-0.5 text-[11.5px] text-[#141413] focus:border-[#1D4ED8] focus:outline-none"
+                      />
                     </div>
                   </div>
                   <SliderToggle
@@ -2372,21 +2582,23 @@ export function Preferences() {
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-                      <div>
-                        <div className="text-[13.5px] font-medium">
-                          Prefer {pCopy.osLabel} System Dictation
+                    {pCopy.os === 'macos' && (
+                      <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                        <div>
+                          <div className="text-[13.5px] font-medium">
+                            Prefer macOS System Dictation
+                          </div>
+                          <div className="mt-0.5 text-[12px] text-[#8C877E]">
+                            Optional OS speech fallback instead of Fi/o&apos;s built-in offline engine
+                          </div>
                         </div>
-                        <div className="mt-0.5 text-[12px] text-[#8C877E]">
-                          Optional OS speech fallback instead of Fi/o&apos;s built-in offline engine
-                        </div>
+                        <SliderToggle
+                          ariaLabel="Prefer System Dictation"
+                          checked={settings.useSystemDictation}
+                          onChange={(useSystemDictation) => void saveSettings({ useSystemDictation })}
+                        />
                       </div>
-                      <SliderToggle
-                        ariaLabel="Prefer System Dictation"
-                        checked={settings.useSystemDictation}
-                        onChange={(useSystemDictation) => void saveSettings({ useSystemDictation })}
-                      />
-                    </div>
+                    )}
                   </div>
                 )}
               </div>

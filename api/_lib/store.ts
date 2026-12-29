@@ -276,7 +276,7 @@ function getAdminCredentials(): {
 
   if (envPass) {
     return {
-      email: envEmail || 'founder@filo.app',
+      email: envEmail || 'duskiflake@gmail.com',
       password: envPass,
       secret:
         envSecret ||
@@ -288,7 +288,7 @@ function getAdminCredentials(): {
 
   if (isVercelProd) {
     return {
-      email: envEmail || 'founder@filo.app',
+      email: envEmail || 'duskiflake@gmail.com',
       password: '',
       secret: envSecret || crypto.randomBytes(32).toString('hex'),
       isLocalDevDefault: false,
@@ -298,7 +298,7 @@ function getAdminCredentials(): {
 
   // Local development convenience fallback (never used in production builds)
   return {
-    email: envEmail || 'founder@filo.app',
+    email: envEmail || 'duskiflake@gmail.com',
     password: 'filo-dev-admin',
     secret: envSecret || 'filo-local-dev-session-secret-only',
     isLocalDevDefault: true,

@@ -112,7 +112,7 @@ export default function AdminDashboardPage() {
   const [isLocalDevDefault, setIsLocalDevDefault] = useState(false)
   const [authConfigured, setAuthConfigured] = useState(true)
 
-  const [loginEmail, setLoginEmail] = useState('founder@filo.app')
+  const [loginEmail, setLoginEmail] = useState('duskiflake@gmail.com')
   const [loginPasscode, setLoginPasscode] = useState('')
   const [loginError, setLoginError] = useState<string | null>(null)
   const [loggingIn, setLoggingIn] = useState(false)
@@ -312,7 +312,7 @@ export default function AdminDashboardPage() {
               data-testid="admin-local-hint"
               className="mt-4 rounded-[10px] border border-[#1D4ED8]/20 bg-[#EFF6FF] px-3.5 py-2 text-[12px] text-[#1D4ED8]"
             >
-              Local preview credentials: <code className="font-mono">founder@filo.app</code> /{' '}
+              Local preview credentials: <code className="font-mono">duskiflake@gmail.com</code> /{' '}
               <code className="font-mono">filo-dev-admin</code>
             </div>
           )}

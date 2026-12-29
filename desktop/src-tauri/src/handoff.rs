@@ -514,14 +514,17 @@ mod windows_handoff {
             let is_file_dialog =
                 cls_name == "#32770" && (title.is_empty() || looks_like_file_dialog_title(&title));
 
+            let proc_app = crate::screen_context::windows_process_name(pid);
             Some(TargetAppContext {
                 pid: pid as i32,
                 window_handle: hwnd as isize,
-                app_name: if title.is_empty() {
-                    None
-                } else {
-                    Some(title.clone())
-                },
+                app_name: proc_app.or_else(|| {
+                    if title.is_empty() {
+                        None
+                    } else {
+                        Some(title.clone())
+                    }
+                }),
                 bundle_id: None,
                 is_file_dialog,
                 dialog_title: if title.is_empty() { None } else { Some(title) },
@@ -591,7 +594,7 @@ mod windows_handoff {
         paths: &[PathBuf],
         target: Option<&TargetAppContext>,
         mode: &str,
-        _staged_target: Option<&DialogInjectionTarget>,
+        staged_target: Option<&DialogInjectionTarget>,
     ) -> Result<&'static str, String> {
         restore_target_focus(target);
         thread::sleep(Duration::from_millis(75));
@@ -644,13 +647,22 @@ mod windows_handoff {
                             nested
                         };
                         if !edit.is_null() {
-                            let joined = if paths.len() == 1 {
-                                fs::canonicalize(&paths[0])
+                            let joined = match staged_target {
+                                Some(DialogInjectionTarget::StagedBatch { dir, .. }) => {
+                                    fs::canonicalize(dir)
+                                        .unwrap_or_else(|_| dir.clone())
+                                        .to_string_lossy()
+                                        .into_owned()
+                                }
+                                Some(DialogInjectionTarget::SingleFile(p)) => fs::canonicalize(p)
+                                    .unwrap_or_else(|_| p.clone())
+                                    .to_string_lossy()
+                                    .into_owned(),
+                                None if paths.len() == 1 => fs::canonicalize(&paths[0])
                                     .unwrap_or_else(|_| paths[0].clone())
                                     .to_string_lossy()
-                                    .into_owned()
-                            } else {
-                                paths
+                                    .into_owned(),
+                                None => paths
                                     .iter()
                                     .map(|p| {
                                         let s = fs::canonicalize(p)
@@ -660,7 +672,7 @@ mod windows_handoff {
                                         format!("\"{}\"", s.strip_prefix(r"\\?\").unwrap_or(&s))
                                     })
                                     .collect::<Vec<_>>()
-                                    .join(" ")
+                                    .join(" "),
                             };
                             let cleaned = joined.strip_prefix(r"\\?\").unwrap_or(&joined);
                             let wide = to_wide(cleaned);
@@ -703,18 +715,27 @@ mod linux_handoff {
     }
 
     pub fn capture_frontmost_target() -> Option<TargetAppContext> {
-        let out = Command::new("xdotool")
-            .args(["getactivewindow", "getwindowname"])
+        let wid_out = Command::new("xdotool")
+            .arg("getactivewindow")
             .output()
             .ok()?;
-        if !out.status.success() {
+        if !wid_out.status.success() {
             return None;
         }
-        let title = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let wid_str = String::from_utf8_lossy(&wid_out.stdout).trim().to_string();
+        let window_handle = wid_str.parse::<isize>().unwrap_or(0);
+        let name_out = Command::new("xdotool")
+            .args(["getwindowname", &wid_str])
+            .output()
+            .ok();
+        let title = name_out
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
         let is_file_dialog = looks_like_file_dialog_title(&title);
         Some(TargetAppContext {
             pid: 0,
-            window_handle: 0,
+            window_handle,
             app_name: if title.is_empty() {
                 None
             } else {
@@ -726,7 +747,17 @@ mod linux_handoff {
         })
     }
 
-    pub fn restore_target_focus(_ctx: Option<&TargetAppContext>) {}
+    pub fn restore_target_focus(ctx: Option<&TargetAppContext>) {
+        let Some(target) = ctx else {
+            return;
+        };
+        if target.window_handle > 0 {
+            let wid = target.window_handle.to_string();
+            let _ = Command::new("xdotool")
+                .args(["windowactivate", "--sync", &wid])
+                .output();
+        }
+    }
 
     fn copy_plain_text_linux(text: &str) -> bool {
         use std::io::Write;

@@ -609,17 +609,26 @@ fn parse_slash_command(raw: &str) -> Option<ParsedCommandIntent> {
             if px.is_some() {
                 consumed.push(slash_idx + 1);
             }
-            (
-                CommandActionHint::ResizeImage {
-                    max_dimension: px.unwrap_or(1280),
-                },
-                if px == Some(800) {
-                    "Resize 800px"
-                } else {
-                    "Resize 1280px"
-                },
-                "Resize cleanly & strip EXIF metadata",
-            )
+            let dim = px.unwrap_or(1280);
+            let remaining = tokens
+                .iter()
+                .enumerate()
+                .filter(|(idx, _)| !consumed.contains(idx))
+                .map(|(_, tok)| *tok)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let clean = if remaining.trim().is_empty() {
+                String::new()
+            } else {
+                strip_action_clauses(&remaining, &[])
+            };
+            return Some(ParsedCommandIntent {
+                raw_query: raw.to_string(),
+                clean_search_query: clean,
+                action_hint: Some(CommandActionHint::ResizeImage { max_dimension: dim }),
+                action_label: Some(format!("Resize {dim}px")),
+                action_summary: Some("Resize cleanly & strip EXIF metadata".to_string()),
+            });
         }
         "/800" => (
             CommandActionHint::ResizeImage { max_dimension: 800 },
@@ -868,14 +877,20 @@ pub fn resolve_transform_for_file(
             })
         }
         CommandActionHint::ResizeImage { max_dimension }
-            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") =>
+            if matches!(
+                ext.as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif"
+            ) =>
         {
             Some(TransformAction::ImageResize {
                 max_dimension: *max_dimension,
             })
         }
         CommandActionHint::ConvertImage { format }
-            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") =>
+            if matches!(
+                ext.as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif"
+            ) =>
         {
             Some(TransformAction::ImageConvert {
                 format: *format,
@@ -883,9 +898,12 @@ pub fn resolve_transform_for_file(
             })
         }
         CommandActionHint::StripBackground
-            if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") =>
+            if matches!(
+                ext.as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif"
+            ) =>
         {
-            Some(TransformAction::ImageStripBackground { tolerance: 36 })
+            Some(TransformAction::ImageStripBackground)
         }
         CommandActionHint::SliceSpreadsheet { filter_query }
             if matches!(ext.as_str(), "csv" | "tsv" | "xlsx" | "xls" | "ods") =>
@@ -957,6 +975,15 @@ mod tests {
             s2.action_hint,
             Some(CommandActionHint::ResizeImage { max_dimension: 800 })
         );
+        assert_eq!(s2.action_label.as_deref(), Some("Resize 800px"));
+
+        let s2_custom = parse_command_intent("/resize 512 hero banner");
+        assert_eq!(s2_custom.clean_search_query, "hero banner");
+        assert_eq!(
+            s2_custom.action_hint,
+            Some(CommandActionHint::ResizeImage { max_dimension: 512 })
+        );
+        assert_eq!(s2_custom.action_label.as_deref(), Some("Resize 512px"));
 
         let s3 = parse_command_intent("quarterly ledger /txt");
         assert_eq!(s3.clean_search_query, "quarterly ledger");

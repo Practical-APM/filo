@@ -13,7 +13,6 @@ use crate::{FiloError, Result};
 /// Subdirectory names inside `<app_support_dir>/models/`.
 pub const BGE_MODEL_DIR: &str = "bge-small-en-v1.5";
 pub const PARAKEET_MODEL_DIR: &str = "parakeet-tdt-ctc-110m";
-pub const MOONSHINE_MODEL_DIR: &str = "moonshine-small-streaming-en";
 pub const U2NETP_MODEL_DIR: &str = "u2netp";
 
 const PARAKEET_110M_ARCHIVE_URL: &str =
@@ -50,6 +49,33 @@ fn verify_file_size(path: &Path, expected_bytes: u64) -> bool {
     fs::metadata(path)
         .map(|m| m.is_file() && m.len() == expected_bytes)
         .unwrap_or(false)
+}
+
+fn verified_stamp_path(path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.verified", path.display()))
+}
+
+fn write_verified_stamp(path: &Path, expected_sha256: &str, expected_bytes: u64) {
+    let stamp = format!("{expected_bytes}:{expected_sha256}");
+    let _ = fs::write(verified_stamp_path(path), stamp);
+}
+
+fn is_artifact_verified_on_disk(path: &Path, expected_sha256: &str, expected_bytes: u64) -> bool {
+    if !verify_file_size(path, expected_bytes) {
+        return false;
+    }
+    let stamp_path = verified_stamp_path(path);
+    let expected_stamp = format!("{expected_bytes}:{expected_sha256}");
+    if let Ok(saved) = fs::read_to_string(&stamp_path) {
+        if saved.trim() == expected_stamp {
+            return true;
+        }
+    }
+    if verify_file_sha256(path, expected_sha256, expected_bytes).is_ok() {
+        write_verified_stamp(path, expected_sha256, expected_bytes);
+        return true;
+    }
+    false
 }
 
 fn verify_file_sha256(path: &Path, expected_sha256: &str, expected_bytes: u64) -> Result<()> {
@@ -142,36 +168,35 @@ const MATTING_ARTIFACT: ModelArtifact = ModelArtifact {
 /// Check whether compact Parakeet 110M INT8 CTC ONNX weights and tokens exist cleanly on disk (~132 MB).
 pub fn parakeet_ready(models_dir: &Path) -> bool {
     let dir = models_dir.join(PARAKEET_MODEL_DIR);
-    verify_file_size(&dir.join("model.int8.onnx"), PARAKEET_MODEL_BYTES)
-        && verify_file_size(&dir.join("tokens.txt"), PARAKEET_TOKENS_BYTES)
+    is_artifact_verified_on_disk(
+        &dir.join("model.int8.onnx"),
+        PARAKEET_MODEL_SHA256,
+        PARAKEET_MODEL_BYTES,
+    ) && is_artifact_verified_on_disk(
+        &dir.join("tokens.txt"),
+        PARAKEET_TOKENS_SHA256,
+        PARAKEET_TOKENS_BYTES,
+    )
 }
 
 /// Check whether U2NetP background-removal ONNX weights (~4.6 MB) exist cleanly on disk.
 pub fn matting_ready(models_dir: &Path) -> bool {
-    verify_file_size(
+    is_artifact_verified_on_disk(
         &models_dir.join(MATTING_ARTIFACT.rel_path),
-        U2NETP_MODEL_BYTES,
+        MATTING_ARTIFACT.expected_sha256,
+        MATTING_ARTIFACT.expected_bytes,
     )
 }
 
-/// Check whether legacy Moonshine weights are cached locally.
-pub fn moonshine_ready(models_dir: &Path) -> bool {
-    models_dir
-        .join("moonshine-small-streaming-en/encoder_model_quantized.onnx")
-        .exists()
-        && models_dir
-            .join("moonshine-small-streaming-en/decoder_model_merged_quantized.onnx")
-            .exists()
-        && models_dir
-            .join("moonshine-small-streaming-en/tokenizer.json")
-            .exists()
-}
-
-/// Check whether local ONNX models exist with valid byte lengths (no network access).
+/// Check whether local ONNX models exist with valid byte lengths and verified SHA-256 stamps (no network access).
 pub fn models_status(models_dir: &Path) -> ModelsStatus {
-    let embeddings_ready = EMBEDDING_ARTIFACTS
-        .iter()
-        .all(|art| verify_file_size(&models_dir.join(art.rel_path), art.expected_bytes));
+    let embeddings_ready = EMBEDDING_ARTIFACTS.iter().all(|art| {
+        is_artifact_verified_on_disk(
+            &models_dir.join(art.rel_path),
+            art.expected_sha256,
+            art.expected_bytes,
+        )
+    });
     let asr_ready = parakeet_ready(models_dir);
     let matting_ready = matting_ready(models_dir);
 
@@ -204,18 +229,32 @@ where
         fs::create_dir_all(parent)?;
     }
     let tmp_dest = PathBuf::from(format!("{}.part", dest.display()));
+    let existing_len = fs::metadata(&tmp_dest).map(|m| m.len()).unwrap_or(0);
 
-    let mut resp = client
-        .get(url)
+    let mut req = client.get(url);
+    if existing_len > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={existing_len}-"));
+    }
+    let mut resp = req
         .send()
         .and_then(|r| r.error_for_status())
         .map_err(|e| FiloError::Model(format!("download failed ({url}): {e}")))?;
 
-    let total_bytes = resp.content_length();
-    let mut out = File::create(&tmp_dest)?;
-    let mut downloaded_bytes = 0u64;
+    let is_resumed = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT && existing_len > 0;
+    let total_bytes = resp
+        .content_length()
+        .map(|len| if is_resumed { len + existing_len } else { len });
+    let mut out = if is_resumed {
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&tmp_dest)?
+    } else {
+        File::create(&tmp_dest)?
+    };
+    let mut downloaded_bytes = if is_resumed { existing_len } else { 0u64 };
     let mut buf = [0u8; 64 * 1024];
-    let mut last_reported = 0u64;
+    let mut last_reported = downloaded_bytes;
 
     loop {
         let n = resp
@@ -309,8 +348,10 @@ where
             verify_file_sha256(&dest, artifact.expected_sha256, artifact.expected_bytes)
         {
             let _ = fs::remove_file(&dest);
+            let _ = fs::remove_file(verified_stamp_path(&dest));
             return Err(err);
         }
+        write_verified_stamp(&dest, artifact.expected_sha256, artifact.expected_bytes);
     }
 
     if need_asr {
@@ -367,8 +408,10 @@ where
             let p = target_dir.join(file);
             if let Err(err) = verify_file_sha256(&p, sha, bytes) {
                 let _ = fs::remove_file(&p);
+                let _ = fs::remove_file(verified_stamp_path(&p));
                 return Err(err);
             }
+            write_verified_stamp(&p, sha, bytes);
         }
     }
 
@@ -393,8 +436,14 @@ where
             MATTING_ARTIFACT.expected_bytes,
         ) {
             let _ = fs::remove_file(&dest);
+            let _ = fs::remove_file(verified_stamp_path(&dest));
             return Err(err);
         }
+        write_verified_stamp(
+            &dest,
+            MATTING_ARTIFACT.expected_sha256,
+            MATTING_ARTIFACT.expected_bytes,
+        );
     }
 
     Ok(models_status(models_dir))
@@ -435,7 +484,13 @@ pub fn ensure_matting_model_ready(models_dir: &Path) -> Result<PathBuf> {
         MATTING_ARTIFACT.expected_bytes,
     ) {
         let _ = fs::remove_file(&dest);
+        let _ = fs::remove_file(verified_stamp_path(&dest));
         return Err(err);
     }
+    write_verified_stamp(
+        &dest,
+        MATTING_ARTIFACT.expected_sha256,
+        MATTING_ARTIFACT.expected_bytes,
+    );
     Ok(dest)
 }

@@ -42,6 +42,14 @@ export class FiloMcpClient {
     this._reqId = 1
     this._pending = new Map()
     this._buffer = ''
+    this._stderr = ''
+  }
+
+  _rejectAllPending(reason) {
+    for (const [id, pending] of this._pending.entries()) {
+      this._pending.delete(id)
+      pending.reject(reason)
+    }
   }
 
   _httpHeaders(extra = {}) {
@@ -63,6 +71,24 @@ export class FiloMcpClient {
     }
 
     this._proc = spawn(this.binaryPath, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    this._proc.on('error', (err) => {
+      this._proc = null
+      this._rejectAllPending(new Error(`Failed to spawn Filo MCP binary (${this.binaryPath}): ${err.message}`))
+    })
+    this._proc.on('exit', (code, signal) => {
+      this._proc = null
+      if (this._pending.size > 0) {
+        const tail = this._stderr.trim()
+        const detail = tail ? ` — ${tail.slice(-300)}` : ''
+        this._rejectAllPending(
+          new Error(`Filo MCP exited unexpectedly (code=${code ?? 'null'}, signal=${signal ?? 'null'})${detail}`),
+        )
+      }
+    })
+    this._proc.stderr.setEncoding('utf8')
+    this._proc.stderr.on('data', (chunk) => {
+      this._stderr = (this._stderr + chunk).slice(-2048)
+    })
     this._proc.stdout.setEncoding('utf8')
     this._proc.stdout.on('data', (chunk) => {
       this._buffer += chunk

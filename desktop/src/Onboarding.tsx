@@ -20,6 +20,7 @@ import { invokeIpc, listenIpc } from './ipcClient'
 import { formatShortcutDisplay, platformCopy } from './types/ipc'
 import type {
   AppSettings,
+  HandsFreeStatusPayload,
   IndexStatus,
   ModelsStatus,
   PermissionStatus,
@@ -65,6 +66,10 @@ export function Onboarding() {
   const [rep3Done, setRep3Done] = useState(false)
   const [liveWakeDone, setLiveWakeDone] = useState(false)
   const [repAliasDraft, setRepAliasDraft] = useState('latest drop')
+  const [handsFreeStatus, setHandsFreeStatus] = useState<HandsFreeStatusPayload | null>(null)
+  const [calibratingWake, setCalibratingWake] = useState(false)
+  const [handsFreeNotice, setHandsFreeNotice] = useState<string | null>(null)
+  const [confirmSkipNoFolders, setConfirmSkipNoFolders] = useState(false)
   const micDownAtRef = useRef<number | null>(null)
 
   useEffect(() => {
@@ -81,6 +86,9 @@ export function Onboarding() {
       void invokeIpc<IndexStatus>('get_index_status').then(setIndexStatus).catch(() => {})
       void invokeIpc<AppSettings>('get_settings').then(setSettings).catch(() => {})
       void invokeIpc<WatchedFoldersPayload>('get_watched_folders').then(setFolders).catch(() => {})
+      void invokeIpc<HandsFreeStatusPayload>('get_hands_free_status')
+        .then(setHandsFreeStatus)
+        .catch(() => {})
       void invokeIpc<SearchResult[]>('get_just_landed_files', { limit: 1 })
         .then((rows) => {
           if (Array.isArray(rows) && rows[0]) setRehearsalFile(rows[0])
@@ -134,6 +142,18 @@ export function Onboarding() {
         setRep1Done(true)
       }
     })
+    const unlistenCalUpdated = listenIpc<HandsFreeStatusPayload>(
+      'wake-calibration:updated',
+      (e) => {
+        setCalibratingWake(false)
+        setHandsFreeStatus(e.payload)
+        setHandsFreeNotice('Voice sample saved — you can enable Hands-Free Beta now.')
+      },
+    )
+    const unlistenCalErr = listenIpc<string>('wake-calibration:error', (e) => {
+      setCalibratingWake(false)
+      setHandsFreeNotice(e.payload || 'Could not capture wake sample — try again')
+    })
 
     return () => {
       window.clearInterval(timer)
@@ -145,6 +165,8 @@ export function Onboarding() {
       void unlistenFinal.then((fn) => fn())
       void unlistenVoiceErr.then((fn) => fn())
       void unlistenLiveRep.then((fn) => fn())
+      void unlistenCalUpdated.then((fn) => fn())
+      void unlistenCalErr.then((fn) => fn())
     }
   }, [])
 
@@ -521,7 +543,7 @@ export function Onboarding() {
                             <Check className="h-2.5 w-2.5" /> Ready offline
                           </span>
                         ) : (
-                          <span className="font-mono text-[10.5px] text-[#8C877E]">~125 MB</span>
+                          <span className="font-mono text-[10.5px] text-[#8C877E]">~171 MB</span>
                         )}
                       </div>
                       <p className="mt-0.5 text-[12px] text-[#8C877E]">
@@ -718,8 +740,41 @@ export function Onboarding() {
                     testId="onboarding-toggle-hands-free"
                     ariaLabel="Hands-Free Hey Filo Beta"
                     checked={Boolean(settings?.handsFreeEnabled)}
-                    onChange={(enabled) => void updateToggle({ handsFreeEnabled: enabled })}
+                    onChange={(enabled) => {
+                      if (enabled && (handsFreeStatus?.sampleCount ?? 0) < 1) {
+                        setHandsFreeNotice(
+                          'Record 1 "Hey Fi/o" voice sample below first so wake listening matches your voice.',
+                        )
+                        return
+                      }
+                      setHandsFreeNotice(null)
+                      void updateToggle({ handsFreeEnabled: enabled })
+                    }}
                   />
+                </div>
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[rgba(20,20,19,0.08)] bg-[#FAF8F5] px-3 py-2 text-[11.5px]">
+                  <span className="text-[#57534E]">
+                    {handsFreeNotice ||
+                      ((handsFreeStatus?.sampleCount ?? 0) >= 1
+                        ? `${handsFreeStatus?.sampleCount ?? 0}/3 voiceprint samples saved`
+                        : 'Calibration required before enabling: say "Hey Fi/o" once')}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="onboarding-record-wake-sample"
+                    disabled={calibratingWake}
+                    onClick={() => {
+                      setCalibratingWake(true)
+                      setHandsFreeNotice('Listening… say "Hey Fi/o" now')
+                      void invokeIpc('capture_wake_calibration_sample').catch((err) => {
+                        setCalibratingWake(false)
+                        setHandsFreeNotice(String(err))
+                      })
+                    }}
+                    className="rounded-full bg-[#1D4ED8] px-3 py-1 text-[11px] font-medium text-white hover:bg-[#1E40AF] disabled:opacity-55"
+                  >
+                    {calibratingWake ? 'Listening…' : 'Record Sample'}
+                  </button>
                 </div>
                 {settings?.handsFreeEnabled && (
                   <div
@@ -966,10 +1021,27 @@ export function Onboarding() {
           )}
           <button
             type="button"
-            onClick={() => void invokeIpc('complete_onboarding')}
-            className="text-[12px] text-[#8C877E] hover:text-[#57534E]"
+            data-testid="onboarding-skip"
+            onClick={() => {
+              const hasFolders =
+                (folders?.customRoots?.length ?? 0) > 0 ||
+                Boolean(settings?.foldersAuthorized) ||
+                settings?.folderAccessMode === 'full_system'
+              if (!hasFolders && !confirmSkipNoFolders) {
+                setConfirmSkipNoFolders(true)
+                return
+              }
+              void invokeIpc('complete_onboarding')
+            }}
+            className={`text-[12px] ${
+              confirmSkipNoFolders
+                ? 'font-medium text-[#B45309] underline'
+                : 'text-[#8C877E] hover:text-[#57534E]'
+            }`}
           >
-            Skip setup for now
+            {confirmSkipNoFolders
+              ? 'No folders picked yet — click again to skip anyway'
+              : 'Skip setup for now'}
           </button>
         </div>
 

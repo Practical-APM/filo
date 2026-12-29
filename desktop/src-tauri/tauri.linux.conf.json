@@ -8,7 +8,8 @@
           "libgtk-3-0",
           "libasound2t64 | libasound2",
           "xdotool",
-          "xclip"
+          "xclip",
+          "tesseract-ocr"
         ]
       }
     }

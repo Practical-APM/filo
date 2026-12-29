@@ -489,6 +489,7 @@ pub fn open_privacy_settings(pane: &str) -> Result<(), String> {
     let uri = match pane {
         "microphone" => "ms-settings:privacy-microphone",
         "speech" => "ms-settings:privacy-speech",
+        "accessibility" => "ms-settings:easeofaccess",
         _ => "ms-settings:privacy-broadfilesystemaccess",
     };
     std::process::Command::new("cmd")

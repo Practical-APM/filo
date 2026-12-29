@@ -12,5 +12,14 @@
     }
   },
   "keywords": ["filo", "mcp", "agents", "local-first", "rag", "excel"],
+  "files": ["index.mjs", "index.d.ts", "README.md"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Practical-APM/filo.git",
+    "directory": "packages/filo-mcp-ts"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "license": "MIT"
 }

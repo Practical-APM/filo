@@ -103,7 +103,7 @@ impl MlWorkerClient {
             models_dir: models_dir.as_ref().to_path_buf(),
             ttl: Duration::from_secs(idle_ttl_secs.max(5)),
             call_timeout: Duration::from_secs(15),
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             test_args: None,
             state: Mutex::new(None),
             warming: AtomicBool::new(false),

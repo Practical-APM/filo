@@ -38,6 +38,9 @@ def resolve_filo_binary(explicit_path: Optional[str] = None) -> str:
             Path("/usr/bin/filo"),
             Path("/usr/local/bin/filo"),
             home / ".local/bin/filo",
+            home / ".local/bin/Filo.AppImage",
+            home / "Applications/Filo.AppImage",
+            Path("/opt/filo/filo"),
         ]
 
     for c in candidates:
@@ -115,6 +118,15 @@ class FiloMcpClient:
             self._proc.stdin.write(json.dumps(payload) + "\n")
             self._proc.stdin.flush()
             line = self._proc.stdout.readline()
+            if not line:
+                err_tail = ""
+                if self._proc.stderr:
+                    try:
+                        err_tail = self._proc.stderr.read().strip()
+                    except Exception:
+                        err_tail = ""
+                rc = self._proc.poll()
+                raise RuntimeError(f"Filo MCP closed stdout unexpectedly (code={rc}): {err_tail}".strip())
             data = json.loads(line)
         if "error" in data and data["error"]:
             raise RuntimeError(data["error"].get("message", "Filo MCP error"))
@@ -201,5 +213,16 @@ class FiloMcpClient:
 
     def close(self) -> None:
         if self._proc:
-            self._proc.terminate()
+            proc = self._proc
             self._proc = None
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1)
+                except Exception:
+                    pass

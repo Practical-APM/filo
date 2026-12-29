@@ -4,6 +4,11 @@ const DESKTOP_URL = 'http://localhost:1420'
 
 async function installFiloBridge(page: Page) {
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
+    Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/537.36 Chrome/131.0.0.0',
+      configurable: true,
+    })
     const listeners = new Map<string, Array<(ev: { payload: unknown }) => void>>()
     const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = []
     const drags: Array<{ item: string[]; icon: string }> = []
@@ -135,6 +140,15 @@ async function installFiloBridge(page: Page) {
             return null
           case 'stop_voice_capture':
             return null
+          case 'start_drag_out': {
+            const fid = String(args?.fileId ?? 'file-0')
+            const uris = Array.isArray(args?.stagedFileIds) && args.stagedFileIds.length > 0
+              ? (args.stagedFileIds as string[]).map((id) => `/Users/sakar/Filo/${id}.pdf`)
+              : [`/Users/sakar/Filo/${fid}.md`]
+            return { uri: uris[0], uris, iconPath: '/tmp/drag-icon-32.png' }
+          }
+          case 'finish_drag_out':
+            return null
           case 'set_dragging':
           case 'dismiss_overlay':
           case 'complete_onboarding':
@@ -142,6 +156,23 @@ async function installFiloBridge(page: Page) {
           case 'trigger_reindex':
           case 'open_privacy_settings':
             return null
+          case 'run_local_benchmark_suite':
+            return {
+              schemaVersion: '1.0',
+              platform: 'macos',
+              os: 'macOS (aarch64)',
+              cpu: '8-core aarch64',
+              ramGb: 0,
+              timestampUtc: '2026-12-29T16:00:00Z',
+              metrics: [
+                {
+                  area: 'Keyword & spreadsheet search (4k sample)',
+                  measured: '0.28 ms p50 · 0.42 ms p95',
+                  target: 'Under 5 ms',
+                  status: 'Beats Goal',
+                },
+              ],
+            }
           case 'request_microphone_permission':
             state.perms.microphoneStatus = 'granted'
             return state.perms
@@ -747,9 +778,12 @@ async function installFiloBridge(page: Page) {
           )
         }
       },
-      async startDrag(opts: { item: string[]; icon: string }, onDone?: () => void) {
+      async startDrag(
+        opts: { item: string[]; icon: string },
+        onDone?: (payload: { result: string }) => void,
+      ) {
         drags.push(opts)
-        if (onDone) setTimeout(onDone, 50)
+        if (onDone) setTimeout(() => onDone({ result: 'Dropped' }), 50)
       },
     }
   })
@@ -814,6 +848,22 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     )
     expect(drags.length).toBe(1)
     expect(drags[0].icon).toContain('drag-icon-32.png')
+    await expect
+      .poll(async () => {
+        const calls = await page.evaluate(() =>
+          (
+            window as unknown as {
+              __FILO_TEST_STATE__: { calls: Array<{ cmd: string; args?: Record<string, unknown> }> }
+            }
+          ).__FILO_TEST_STATE__.calls,
+        )
+        const hasStart = calls.some((c) => c.cmd === 'start_drag_out')
+        const hasFinish = calls.some(
+          (c) => c.cmd === 'finish_drag_out' && c.args?.dismiss === true,
+        )
+        return hasStart && hasFinish
+      })
+      .toBe(true)
 
     // v0.3.6 quick in-place actions: Reveal in Finder button & Cmd+Shift+C copy snippet
     await expect(page.getByTestId('overlay-reveal-selected')).toBeVisible()
@@ -926,11 +976,14 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await page.getByTestId('toggle-semantic-enabled').uncheck()
     await page.getByTestId('onboarding-next').click()
 
-    // Step 3: Trigger & Paste (Single-Key default + Auto-Paste + Opt-in Hands-Free disclosure)
+    // Step 3: Trigger & Paste (Single-Key default + Auto-Paste + Opt-in Hands-Free calibration guard)
     await expect(page.getByTestId('onboarding-step-3')).toBeVisible()
     await page.getByTestId('onboarding-toggle-direct-handoff').check()
     await expect(page.getByTestId('onboarding-autopaste-ready')).toBeVisible()
     await expect(page.getByTestId('onboarding-toggle-hands-free')).not.toBeChecked()
+    await page.getByTestId('onboarding-toggle-hands-free').click()
+    await expect(page.getByTestId('onboarding-toggle-hands-free')).not.toBeChecked()
+    await page.getByTestId('onboarding-record-wake-sample').click()
     await page.getByTestId('onboarding-toggle-hands-free').check()
     await expect(page.getByTestId('onboarding-hands-free-disclosure')).toBeVisible()
     await page.getByTestId('onboarding-toggle-hands-free').uncheck()
@@ -975,6 +1028,9 @@ test.describe('Fi/o Desktop UI Regression Suite', () => {
     await expect(page.getByTestId('cc-reflex-stats-panel')).toContainText('12 / 9')
     await page.getByTestId('cc-check-updates').click()
     await expect(page.getByTestId('cc-update-status')).toContainText('v0.5.0 is up to date')
+    await page.getByTestId('cc-run-benchmark').click()
+    await expect(page.getByTestId('cc-benchmark-report')).toContainText('0.28 ms p50')
+    await expect(page.getByTestId('cc-export-benchmark')).toBeVisible()
 
     // Files & Actions tab: add folder + voice alias CRUD
     await page.getByTestId('cc-tab-files').click()

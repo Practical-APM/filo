@@ -288,7 +288,7 @@ mod imp {
         WM_GETTEXT, WM_GETTEXTLENGTH,
     };
 
-    unsafe fn read_process_stem(pid: u32) -> Option<String> {
+    pub(super) unsafe fn read_process_stem(pid: u32) -> Option<String> {
         if pid == 0 {
             return None;
         }
@@ -340,7 +340,7 @@ mod imp {
         None
     }
 
-    fn normalize_windows_app_name(stem: &str) -> String {
+    pub(super) fn normalize_windows_app_name(stem: &str) -> String {
         match stem.trim().to_ascii_lowercase().as_str() {
             "code" => "Visual Studio Code".to_string(),
             "cursor" => "Cursor".to_string(),
@@ -489,6 +489,11 @@ mod imp {
             blocked_apps,
         )
     }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn windows_process_name(pid: u32) -> Option<String> {
+    unsafe { imp::read_process_stem(pid) }.map(|s| imp::normalize_windows_app_name(&s))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]

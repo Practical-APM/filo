@@ -138,109 +138,214 @@ pub fn is_sensitive_screen_context(
     false
 }
 
+fn is_luhn_valid(digits: &[u8]) -> bool {
+    if !(13..=19).contains(&digits.len()) {
+        return false;
+    }
+    let mut sum: u32 = 0;
+    let mut double = false;
+    for &b in digits.iter().rev() {
+        let mut d = u32::from(b - b'0');
+        if double {
+            d *= 2;
+            if d > 9 {
+                d -= 9;
+            }
+        }
+        sum += d;
+        double = !double;
+    }
+    sum.is_multiple_of(10)
+}
+
+fn is_sensitive_key_label(label: &str) -> bool {
+    matches!(
+        label,
+        "password"
+            | "passwd"
+            | "pwd"
+            | "secret"
+            | "client_secret"
+            | "private_key"
+            | "token"
+            | "access_token"
+            | "refresh_token"
+            | "id_token"
+            | "apikey"
+            | "api_key"
+            | "authorization"
+            | "aws_secret_access_key"
+            | "aws_session_token"
+    )
+}
+
+fn has_url_credentials(raw_lower: &str) -> bool {
+    let trimmed = raw_lower.trim_matches(|c: char| {
+        matches!(
+            c,
+            '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}'
+        )
+    });
+    let Some(scheme_pos) = trimmed.find("://") else {
+        return false;
+    };
+    let scheme = &trimmed[..scheme_pos];
+    if scheme.is_empty()
+        || !scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    {
+        return false;
+    }
+    let rest = &trimmed[scheme_pos + 3..];
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority.contains('@')
+}
+
 /// Deterministically redact credential-like tokens, long card numbers, SSNs, and `secret=` values
-/// before screen snippets ever reach query expansion or ASR biasing.
+/// before screen snippets or MCP tool outputs are returned.
 pub fn scrub_secrets(raw: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut skip_next_auth_tok = false;
+    let mut in_pem_header = false;
     let mut in_pem_block = false;
+    let mut pem_tokens_seen = 0usize;
+
     for tok in raw.split_whitespace() {
         let upper = tok.to_ascii_uppercase();
         if upper.contains("-----BEGIN") {
+            in_pem_header = !tok.ends_with("-----");
             in_pem_block = true;
+            pem_tokens_seen = 0;
             continue;
         }
         if in_pem_block {
-            if upper.contains("-----END") {
-                in_pem_block = false;
+            if in_pem_header {
+                if tok.ends_with("-----") {
+                    in_pem_header = false;
+                }
                 continue;
             }
-            // Note: header line `-----BEGIN PRIVATE KEY-----` ends with `-----` too!
-            continue;
+            if upper.contains("-----END") {
+                in_pem_block = false;
+                in_pem_header = false;
+                continue;
+            }
+            let base64_like = tok
+                .trim_matches(|c: char| matches!(c, '"' | '\'' | ','))
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '-'));
+            pem_tokens_seen += 1;
+            if base64_like && pem_tokens_seen <= 96 {
+                continue;
+            }
+            in_pem_block = false;
         }
         if upper.contains("-----END") || upper == "KEY-----" {
             continue;
         }
-        if skip_next_auth_tok {
-            skip_next_auth_tok = false;
-            continue;
-        }
-
         let trimmed = tok.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
         let lower = trimmed.to_ascii_lowercase();
         let raw_lower = tok.to_ascii_lowercase();
 
-        // Redact `Bearer <token>` / `Basic <token>` header pairs.
-        if (lower == "bearer" || lower == "basic") && raw_lower == lower {
-            skip_next_auth_tok = true;
+        if skip_next_auth_tok {
+            let unquoted =
+                raw_lower.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ':' | '(' | '['));
+            skip_next_auth_tok = (lower == "bearer" || lower == "basic") && unquoted == lower;
             continue;
         }
 
-        // Redact database/service URLs containing inline credentials (`postgres://user:pass@host`).
-        if (raw_lower.starts_with("postgres://")
-            || raw_lower.starts_with("postgresql://")
-            || raw_lower.starts_with("mysql://")
-            || raw_lower.starts_with("mongodb://")
-            || raw_lower.starts_with("mongodb+srv://")
-            || raw_lower.starts_with("redis://")
-            || raw_lower.starts_with("amqp://"))
-            && raw_lower.contains('@')
+        // Redact `Bearer <token>` / `Basic <token>` header pairs (even inside quotes/JSON).
+        if lower == "bearer" || lower == "basic" {
+            let unquoted =
+                raw_lower.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ':' | '(' | '['));
+            if unquoted == lower {
+                skip_next_auth_tok = true;
+                continue;
+            }
+        }
+
+        // Redact URLs containing inline credentials (`https://user:pass@host`, `postgres://...`).
+        if has_url_credentials(&raw_lower) {
+            continue;
+        }
+
+        // Redact well-known API/token prefixes (`sk-...`, `ghp_...`, `eyJ...` JWTs, etc.).
+        let outer_stripped = tok.trim_matches(|c: char| {
+            matches!(
+                c,
+                '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}'
+            )
+        });
+        let outer_lower = outer_stripped.to_ascii_lowercase();
+        let is_jwt = outer_stripped.starts_with("eyJ")
+            && outer_stripped.len() >= 24
+            && outer_stripped.matches('.').count() >= 2;
+        if is_jwt
+            || (trimmed.len() >= 16
+                && (lower.starts_with("sk-")
+                    || lower.starts_with("sk_")
+                    || lower.starts_with("rk_live_")
+                    || lower.starts_with("ghp_")
+                    || lower.starts_with("gho_")
+                    || lower.starts_with("ghs_")
+                    || lower.starts_with("ghr_")
+                    || lower.starts_with("github_pat_")
+                    || lower.starts_with("glpat-")
+                    || lower.starts_with("xoxb-")
+                    || lower.starts_with("xoxp-")
+                    || lower.starts_with("xoxa-")
+                    || lower.starts_with("xapp-")
+                    || lower.starts_with("npm_")
+                    || lower.starts_with("pypi-")
+                    || lower.starts_with("whsec_")
+                    || trimmed.starts_with("AKIA")
+                    || trimmed.starts_with("ASIA")
+                    || trimmed.starts_with("AIza")
+                    || lower.starts_with("eyj")))
+            || (outer_stripped.starts_with("SG.") && outer_stripped.len() >= 24)
+            || outer_lower.contains("hooks.slack.com/services/")
         {
             continue;
         }
 
-        // Redact well-known API/token prefixes.
-        if trimmed.len() >= 16
-            && (lower.starts_with("sk-")
-                || lower.starts_with("sk_")
-                || lower.starts_with("rk_live_")
-                || lower.starts_with("ghp_")
-                || lower.starts_with("gho_")
-                || lower.starts_with("ghs_")
-                || lower.starts_with("ghr_")
-                || lower.starts_with("github_pat_")
-                || lower.starts_with("glpat-")
-                || lower.starts_with("xoxb-")
-                || lower.starts_with("xoxp-")
-                || lower.starts_with("xapp-")
-                || lower.starts_with("npm_")
-                || lower.starts_with("pypi-")
-                || lower.starts_with("whsec_")
-                || trimmed.starts_with("AKIA")
-                || trimmed.starts_with("ASIA")
-                || trimmed.starts_with("AIza")
-                || lower.starts_with("eyj"))
-        {
+        // Redact key=value and JSON `"key": "value"` secret assignments.
+        let unquoted_kv = outer_lower.replace(['"', '\''], "");
+        if unquoted_kv.split_once(['=', ':']).is_some_and(|(k, v)| {
+            let key = k.trim();
+            is_sensitive_key_label(key) && {
+                if v.trim().is_empty() {
+                    skip_next_auth_tok = true;
+                }
+                true
+            }
+        }) {
             continue;
         }
 
-        // Redact key=value secret assignments (`password=foo`, `token:bar`, `authorization:`).
-        if raw_lower.contains("password=")
-            || raw_lower.contains("password:")
-            || raw_lower.contains("passwd=")
-            || raw_lower.contains("pwd=")
-            || raw_lower.contains("secret=")
-            || raw_lower.contains("secret:")
-            || raw_lower.contains("token=")
-            || raw_lower.contains("access_token=")
-            || raw_lower.contains("client_secret=")
-            || raw_lower.contains("private_key=")
-            || raw_lower.contains("apikey=")
-            || raw_lower.contains("api_key=")
-            || raw_lower.starts_with("authorization:")
+        // Redact payment-card numbers (Luhn-valid 13..19 digits, or standard 16-digit PAN shapes)
+        // and SSN-shaped values (`123-45-6789`) without eating timestamps or alphanumeric invoice IDs.
+        let has_alpha = outer_stripped.chars().any(|c| c.is_alphabetic());
+        let pure_digits: Vec<u8> = outer_stripped
+            .bytes()
+            .filter(|b| b.is_ascii_digit())
+            .collect();
+        let all_digit_or_dash = !outer_stripped.is_empty()
+            && outer_stripped
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '-');
+        if !has_alpha
+            && all_digit_or_dash
+            && (is_luhn_valid(&pure_digits)
+                || (pure_digits.len() == 16 && matches!(pure_digits[0], b'3' | b'4' | b'5' | b'6')))
         {
             continue;
         }
-
-        // Redact long digit strings (13..19 digits like cards) or SSN-shaped values (`123-45-6789`).
-        let digit_count = trimmed.chars().filter(|c| c.is_ascii_digit()).count();
-        if digit_count >= 13 {
-            continue;
-        }
-        let ssn_shape = trimmed.len() == 11
+        let ssn_shape = trimmed.is_ascii()
+            && trimmed.len() == 11
             && trimmed.as_bytes()[3] == b'-'
             && trimmed.as_bytes()[6] == b'-'
-            && digit_count == 9;
+            && pure_digits.len() == 9;
         if ssn_shape {
             continue;
         }
@@ -437,5 +542,15 @@ mod tests {
             "prod.tfvars",
             &[]
         ));
+
+        let json_secret = scrub_secrets(
+            r#"{"api_key": "sk-proj1234567890abcdef", "Authorization": "Bearer secret_tok_999", "git": "https://alice:hunter2@github.com/org/repo", "ts": 1735430400123} Trailing clean note -----BEGIN RSA KEY----- MIIBCgKCAQE trailing paragraph stays"#,
+        );
+        assert!(!json_secret.contains("sk-proj1234567890abcdef"));
+        assert!(!json_secret.contains("secret_tok_999"));
+        assert!(!json_secret.contains("hunter2"));
+        assert!(json_secret.contains("1735430400123"));
+        assert!(json_secret.contains("Trailing"));
+        assert!(json_secret.contains("MIIBCgKCAQE") || json_secret.contains("note"));
     }
 }

@@ -1313,7 +1313,7 @@ fn phase4_pipelines_guardrails_and_context_benchmark() {
             let t_cold = Instant::now();
             let out_cold = filo_core::transforms::execute_transform_in_dir_with_models(
                 &src_img,
-                &TransformAction::ImageStripBackground { tolerance: 36 },
+                &TransformAction::ImageStripBackground,
                 &stage_dir,
                 None,
                 Some(models_dir.as_path()),
@@ -1325,7 +1325,7 @@ fn phase4_pipelines_guardrails_and_context_benchmark() {
             let t_warm = Instant::now();
             let out_warm = filo_core::transforms::execute_transform_in_dir_with_models(
                 &src_img,
-                &TransformAction::ImageStripBackground { tolerance: 36 },
+                &TransformAction::ImageStripBackground,
                 &stage_dir,
                 None,
                 Some(models_dir.as_path()),
@@ -1338,7 +1338,7 @@ fn phase4_pipelines_guardrails_and_context_benchmark() {
             assert!(
             execute_transform_in_dir(
                 &src_img,
-                &TransformAction::ImageStripBackground { tolerance: 36 },
+                &TransformAction::ImageStripBackground,
                 &stage_dir,
                 None,
             )

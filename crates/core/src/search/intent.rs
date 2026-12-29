@@ -297,8 +297,46 @@ pub fn now_unix_secs() -> i64 {
 #[derive(Debug, Clone, Copy)]
 struct LocalCalendar {
     today_start: i64,
-    wday: i64, // 0 = Sun, 1 = Mon, ..., 6 = Sat
-    mday: i64, // 1..=31
+    wday: i64,  // 0 = Sun, 1 = Mon, ..., 6 = Sat
+    mday: i64,  // 1..=31
+    month: i64, // 1..=12
+    year: i64,  // e.g. 2026
+}
+
+fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let yr = y + if m <= 2 { 1 } else { 0 };
+    (yr, m, d)
+}
+
+fn days_from_civil(year: i64, month: i64, mday: i64) -> i64 {
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + mday - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    let next_m = if month == 12 { 1 } else { month + 1 };
+    let next_y = if month == 12 { year + 1 } else { year };
+    days_from_civil(next_y, next_m, 1) - days_from_civil(year, month, 1)
+}
+
+fn local_day_range(cal: LocalCalendar, year: i64, month: i64, mday: i64, days: i64) -> (i64, i64) {
+    let cal_days = days_from_civil(cal.year, cal.month, cal.mday);
+    let target_days = days_from_civil(year, month, mday);
+    let start = cal.today_start + (target_days - cal_days) * 86_400;
+    (start, start + days * 86_400 - 1)
 }
 
 #[cfg(unix)]
@@ -346,6 +384,8 @@ fn local_calendar(now_unix: i64) -> LocalCalendar {
             today_start: now_unix - secs_into_day,
             wday: i64::from(tm.tm_wday).rem_euclid(7),
             mday: i64::from(tm.tm_mday).max(1),
+            month: (i64::from(tm.tm_mon) + 1).clamp(1, 12),
+            year: i64::from(tm.tm_year) + 1900,
         }
     } else {
         utc_fallback_calendar(now_unix)
@@ -391,6 +431,8 @@ fn local_calendar(now_unix: i64) -> LocalCalendar {
             today_start: now_unix - secs_into_day,
             wday: i64::from(tm.tm_wday).rem_euclid(7),
             mday: i64::from(tm.tm_mday).max(1),
+            month: (i64::from(tm.tm_mon) + 1).clamp(1, 12),
+            year: i64::from(tm.tm_year) + 1900,
         }
     } else {
         utc_fallback_calendar(now_unix)
@@ -402,25 +444,56 @@ fn local_calendar(now_unix: i64) -> LocalCalendar {
     utc_fallback_calendar(now_unix)
 }
 
-fn civil_mday_from_days(days_since_epoch: i64) -> i64 {
-    let z = days_since_epoch + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    doy - (153 * mp + 2) / 5 + 1
-}
-
 fn utc_fallback_calendar(now_unix: i64) -> LocalCalendar {
     let secs_into_day = now_unix.rem_euclid(86_400);
     let days_since_epoch = now_unix.div_euclid(86_400);
     // 1970-01-01 was Thursday (wday = 4).
     let wday = (days_since_epoch + 4).rem_euclid(7);
+    let (year, month, mday) = civil_from_days(days_since_epoch);
     LocalCalendar {
         today_start: now_unix - secs_into_day,
         wday,
-        mday: civil_mday_from_days(days_since_epoch).clamp(1, 31),
+        mday: mday.clamp(1, 31),
+        month: month.clamp(1, 12),
+        year,
+    }
+}
+
+fn month_number(word: &str) -> Option<i64> {
+    match word {
+        "january" | "jan" => Some(1),
+        "february" | "feb" => Some(2),
+        "march" | "mar" => Some(3),
+        "april" | "apr" => Some(4),
+        "may" => Some(5),
+        "june" | "jun" => Some(6),
+        "july" | "jul" => Some(7),
+        "august" | "aug" => Some(8),
+        "september" | "sep" | "sept" => Some(9),
+        "october" | "oct" => Some(10),
+        "november" | "nov" => Some(11),
+        "december" | "dec" => Some(12),
+        _ => None,
+    }
+}
+
+fn quarter_number(word: &str) -> Option<i64> {
+    match word {
+        "q1" => Some(1),
+        "q2" => Some(2),
+        "q3" => Some(3),
+        "q4" => Some(4),
+        _ => None,
+    }
+}
+
+fn parse_recent_year(word: &str) -> Option<i64> {
+    if word.len() == 4 && word.chars().all(|c| c.is_ascii_digit()) {
+        word.parse::<i64>()
+            .ok()
+            .filter(|y| (2015..=2035).contains(y))
+    } else {
+        None
     }
 }
 
@@ -817,7 +890,15 @@ pub fn parse_query_intent(normalized_query: &str, now_unix: i64) -> QueryIntent 
             if matches!(w, "this" | "last") && next == Some("month") {
                 let this_month_start = cal.today_start - (cal.mday - 1) * 86_400;
                 if w == "last" {
-                    modified_range = Some((this_month_start - 31 * 86_400, this_month_start - 1));
+                    let prev_m = if cal.month == 1 { 12 } else { cal.month - 1 };
+                    let prev_y = if cal.month == 1 {
+                        cal.year - 1
+                    } else {
+                        cal.year
+                    };
+                    let prev_days = days_in_month(prev_y, prev_m);
+                    modified_range =
+                        Some((this_month_start - prev_days * 86_400, this_month_start - 1));
                 } else {
                     modified_range = Some((this_month_start, now_unix + 120));
                 }
@@ -826,12 +907,138 @@ pub fn parse_query_intent(normalized_query: &str, now_unix: i64) -> QueryIntent 
                 i += 2;
                 continue;
             }
+            if matches!(w, "this" | "last") && next == Some("quarter") {
+                let cur_q = (cal.month - 1) / 3 + 1;
+                let (qy, qm) = if w == "last" {
+                    if cur_q == 1 {
+                        (cal.year - 1, 10)
+                    } else {
+                        (cal.year, (cur_q - 2) * 3 + 1)
+                    }
+                } else {
+                    (cal.year, (cur_q - 1) * 3 + 1)
+                };
+                let q_days =
+                    days_in_month(qy, qm) + days_in_month(qy, qm + 1) + days_in_month(qy, qm + 2);
+                let (qs, qe) = local_day_range(cal, qy, qm, 1, q_days);
+                modified_range = Some((qs, if w == "this" { now_unix + 120 } else { qe }));
+                consumed[i] = true;
+                consumed[i + 1] = true;
+                i += 2;
+                continue;
+            }
+            if matches!(w, "this" | "last") && next == Some("year") {
+                let target_y = if w == "last" { cal.year - 1 } else { cal.year };
+                let y_days = days_from_civil(target_y + 1, 1, 1) - days_from_civil(target_y, 1, 1);
+                let (ys, ye) = local_day_range(cal, target_y, 1, 1, y_days);
+                modified_range = Some((ys, if w == "this" { now_unix + 120 } else { ye }));
+                consumed[i] = true;
+                consumed[i + 1] = true;
+                i += 2;
+                continue;
+            }
+            if let Some(m) = month_number(w) {
+                if let Some(yr) = next.and_then(parse_recent_year) {
+                    let mdays = days_in_month(yr, m);
+                    modified_range = Some(local_day_range(cal, yr, m, 1, mdays));
+                    consumed[i] = true;
+                    consumed[i + 1] = true;
+                    i += 2;
+                    continue;
+                }
+            }
+            if matches!(w, "from" | "in" | "during" | "since" | "for") {
+                if let Some(m) = next.and_then(month_number) {
+                    let explicit_yr = third.and_then(parse_recent_year);
+                    let target_y = explicit_yr.unwrap_or(if m > cal.month {
+                        cal.year - 1
+                    } else {
+                        cal.year
+                    });
+                    let mdays = days_in_month(target_y, m);
+                    modified_range = Some(local_day_range(cal, target_y, m, 1, mdays));
+                    consumed[i] = true;
+                    consumed[i + 1] = true;
+                    if explicit_yr.is_some() {
+                        consumed[i + 2] = true;
+                        i += 3;
+                    } else {
+                        i += 2;
+                    }
+                    continue;
+                }
+                if let Some(q) = next.and_then(quarter_number) {
+                    let explicit_yr = third.and_then(parse_recent_year);
+                    let cur_q = (cal.month - 1) / 3 + 1;
+                    let target_y =
+                        explicit_yr.unwrap_or(if q > cur_q { cal.year - 1 } else { cal.year });
+                    let qm = (q - 1) * 3 + 1;
+                    let q_days = days_in_month(target_y, qm)
+                        + days_in_month(target_y, qm + 1)
+                        + days_in_month(target_y, qm + 2);
+                    modified_range = Some(local_day_range(cal, target_y, qm, 1, q_days));
+                    consumed[i] = true;
+                    consumed[i + 1] = true;
+                    if explicit_yr.is_some() {
+                        consumed[i + 2] = true;
+                        i += 3;
+                    } else {
+                        i += 2;
+                    }
+                    continue;
+                }
+                if let Some(yr) = next.and_then(parse_recent_year) {
+                    let y_days = days_from_civil(yr + 1, 1, 1) - days_from_civil(yr, 1, 1);
+                    modified_range = Some(local_day_range(cal, yr, 1, 1, y_days));
+                    consumed[i] = true;
+                    consumed[i + 1] = true;
+                    i += 2;
+                    continue;
+                }
+            }
+            if let (Ok(n), Some(unit), Some("ago")) = (w.parse::<i64>(), next, third) {
+                if (1..=90).contains(&n) && matches!(unit, "day" | "days") {
+                    let day_start = cal.today_start - n * 86_400;
+                    modified_range = Some((day_start, now_unix + 120));
+                    consumed[i] = true;
+                    consumed[i + 1] = true;
+                    consumed[i + 2] = true;
+                    i += 3;
+                    continue;
+                }
+                if (1..=52).contains(&n) && matches!(unit, "week" | "weeks") {
+                    let wk_start = cal.today_start - n * 7 * 86_400;
+                    modified_range = Some((wk_start, now_unix + 120));
+                    consumed[i] = true;
+                    consumed[i + 1] = true;
+                    consumed[i + 2] = true;
+                    i += 3;
+                    continue;
+                }
+                if (1..=12).contains(&n) && matches!(unit, "month" | "months") {
+                    let mo_start = cal.today_start - n * 30 * 86_400;
+                    modified_range = Some((mo_start, now_unix + 120));
+                    consumed[i] = true;
+                    consumed[i + 1] = true;
+                    consumed[i + 2] = true;
+                    i += 3;
+                    continue;
+                }
+            }
             if matches!(w, "last" | "past") {
                 if let (Some(n_str), Some(unit)) = (next, third) {
-                    if let Ok(days) = n_str.parse::<i64>() {
-                        if (1..=90).contains(&days) && matches!(unit, "day" | "days") {
+                    if let Ok(cnt) = n_str.parse::<i64>() {
+                        if (1..=90).contains(&cnt) && matches!(unit, "day" | "days") {
+                            modified_range = Some((cal.today_start - cnt * 86_400, now_unix + 120));
+                            consumed[i] = true;
+                            consumed[i + 1] = true;
+                            consumed[i + 2] = true;
+                            i += 3;
+                            continue;
+                        }
+                        if (1..=52).contains(&cnt) && matches!(unit, "week" | "weeks") {
                             modified_range =
-                                Some((cal.today_start - days * 86_400, now_unix + 120));
+                                Some((cal.today_start - cnt * 7 * 86_400, now_unix + 120));
                             consumed[i] = true;
                             consumed[i + 1] = true;
                             consumed[i + 2] = true;
@@ -1095,8 +1302,26 @@ mod tests {
                 .2
         );
 
-        // Verify civil_mday_from_days computes Dec 18 for 2026-12-18 (days = 20805)
+        // Verify civil date calculation computes Dec 18, 2026 for 1_797_595_200
         let utc = utc_fallback_calendar(1_797_595_200);
-        assert_eq!(utc.mday, 18);
+        assert_eq!((utc.year, utc.month, utc.mday), (2026, 12, 18));
+
+        let nov = parse_query_intent("hotel invoice from November", now);
+        assert_eq!(nov.topic_query, "hotel invoice");
+        assert!(nov.modified_range.is_some());
+
+        let q4 = parse_query_intent("slides in Q4", now);
+        assert_eq!(q4.topic_query, "slides");
+        assert!(q4.modified_range.is_some());
+
+        let two_wks = parse_query_intent("receipts 2 weeks ago", now);
+        assert_eq!(two_wks.topic_query, "receipts");
+        assert!(two_wks.modified_range.is_some());
+
+        // Exact calendar "last month" from March 15 spans 28 days of Feb 2026 (no -31d Jan leak)
+        let mar_15_2026 = (days_from_civil(2026, 3, 15) * 86_400) + 43_200;
+        let last_mo = parse_query_intent("report last month", mar_15_2026);
+        let (lm_start, lm_end) = last_mo.modified_range.expect("last month range");
+        assert_eq!(lm_end - lm_start + 1, 28 * 86_400);
     }
 }

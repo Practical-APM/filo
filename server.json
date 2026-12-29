@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.practical-apm/filo",
+  "title": "Fi/o — Local-First File Search & Read-Only Context Engine",
+  "description": "Zero-cloud local MCP server giving AI coding tools and agent pipelines sub-millisecond read-only search across spreadsheets, PDFs, OCR scans, notes, and local documents.",
+  "version": "0.5.0",
+  "repository": {
+    "url": "https://github.com/Practical-APM/filo",
+    "source": "github"
+  },
+  "websiteUrl": "https://filosearch.com",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@filo/mcp-client",
+      "version": "0.5.0",
+      "transport": {
+        "type": "stdio"
+      }
+    },
+    {
+      "registryType": "pypi",
+      "identifier": "filo-mcp",
+      "version": "0.5.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

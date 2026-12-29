@@ -23,7 +23,7 @@ use filo_core::mcp::{
     read_mcp_audit_logs, McpHttpHandle, McpPolicy, StagedBrowserFile, StagedHandoffBatch,
 };
 use filo_core::models::{download_missing_models, models_status, ModelsStatus};
-use filo_core::parsers::ParsedDocument;
+use filo_core::parsers::{ParsedDocument, TabularCell};
 use filo_core::search::context::context_app_profile_label;
 use filo_core::search::{
     count_hidden_sensitive_matches, parse_overlay_voice_command, search_fts_with_options,
@@ -103,8 +103,14 @@ pub struct DesktopState {
     pub search_tx: mpsc::Sender<SearchRequest>,
     pub search_shortcut: Mutex<Shortcut>,
     pub voice_shortcut: Mutex<Shortcut>,
+    pub hotkeys_suspended: AtomicBool,
     pub voice_hotkey_down_at: Mutex<Option<Instant>>,
+    pub voice_started_at: Mutex<Option<Instant>>,
+    pub voice_target_window: Mutex<String>,
     pub last_wake_us: AtomicU64,
+    pub last_search_us: AtomicU64,
+    pub last_results_count: AtomicU64,
+    pub overlay_had_drop: AtomicBool,
     pub wake_started: Mutex<Option<Instant>>,
     pub target_context: Mutex<Option<TargetAppContext>>,
     pub screen_context: Mutex<Option<ScreenContextSnapshot>>,
@@ -311,6 +317,18 @@ pub fn wake_overlay(app: &AppHandle, mode: &str, toggle_if_visible: bool) {
     if toggle_if_visible && macos_native::is_overlay_visible(app, &window) {
         macos_native::hide_overlay(app, &window);
         return;
+    }
+
+    if let Some(st) = app.try_state::<DesktopState>() {
+        st.overlay_had_drop.store(false, Ordering::Relaxed);
+        st.last_search_us.store(0, Ordering::Relaxed);
+        st.last_results_count.store(0, Ordering::Relaxed);
+        if let Ok(mut target) = st.voice_target_window.lock() {
+            *target = "overlay".to_string();
+        }
+        if let Ok(mut aq) = st.active_query.lock() {
+            aq.clear();
+        }
     }
 
     let started = Instant::now();
@@ -629,6 +647,66 @@ fn build_search_options(state: &DesktopState) -> SearchOptions {
     }
 }
 
+fn emit_to_voice_target<S: Serialize + Clone>(app: &AppHandle, event: &str, payload: S) {
+    let target = app
+        .try_state::<DesktopState>()
+        .and_then(|st| st.voice_target_window.lock().ok().map(|g| g.clone()))
+        .unwrap_or_else(|| "overlay".to_string());
+    let _ = app.emit_to(&target, event, payload);
+}
+
+fn record_voice_telemetry(app: &AppHandle, voice_ms: u64, outcome: &str) {
+    let Some(state) = app.try_state::<DesktopState>() else {
+        return;
+    };
+    let (telemetry_on, mic_pref, noise_mode) = state
+        .settings
+        .lock()
+        .map(|s| {
+            (
+                s.telemetry_opt_in,
+                s.preferred_mic.clone(),
+                s.noise_cancellation_mode.clone(),
+            )
+        })
+        .unwrap_or((false, "auto".to_string(), "auto".to_string()));
+    if !telemetry_on {
+        return;
+    }
+    let elapsed_ms = state
+        .voice_started_at
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+        .map_or(voice_ms, |t| t.elapsed().as_millis() as u64);
+    let wake_us = state.last_wake_us.load(Ordering::Relaxed);
+    let search_us = state.last_search_us.load(Ordering::Relaxed);
+    let result_count = state.last_results_count.load(Ordering::Relaxed) as usize;
+    telemetry::enqueue_event(
+        true,
+        telemetry::SafeTelemetryEvent {
+            ts_hour: telemetry::current_ts_hour_utc(),
+            kind: "voice_session".to_string(),
+            trigger: "tab_voice".to_string(),
+            mic_kind: telemetry::classify_mic_kind(&mic_pref).to_string(),
+            noise_mode,
+            wake_bucket: telemetry::bucket_wake_us(wake_us).to_string(),
+            search_bucket: telemetry::bucket_search_us(search_us).to_string(),
+            voice_bucket: telemetry::bucket_voice_ms(voice_ms).to_string(),
+            duration_bucket: telemetry::bucket_duration_ms(elapsed_ms).to_string(),
+            result_bucket: telemetry::bucket_results(result_count).to_string(),
+            selected_rank: 0,
+            exit_action: "na".to_string(),
+            staged_count: 0,
+            had_ocr_hit: false,
+            had_cell_hit: false,
+            voice_outcome: outcome.to_string(),
+            mcp_connected_count: 0,
+            mcp_calls_count: 0,
+        },
+    );
+}
+
 fn record_drop_metric_with_action(state: &DesktopState, exit_action: &str, staged_count: usize) {
     record_drop_metric_detailed(state, exit_action, staged_count, None);
 }
@@ -639,6 +717,7 @@ fn record_drop_metric_detailed(
     staged_count: usize,
     direct_paste_succeeded: Option<bool>,
 ) {
+    state.overlay_had_drop.store(true, Ordering::Relaxed);
     let (telemetry_on, mic_pref, noise_mode) = state
         .settings
         .lock()
@@ -658,6 +737,10 @@ fn record_drop_metric_detailed(
         .and_then(|mut g| g.take())
         .map_or(0, |t| t.elapsed().as_millis() as u64);
     let wake_us = state.last_wake_us.load(Ordering::Relaxed);
+    let search_us = state.last_search_us.load(Ordering::Relaxed);
+    let result_count =
+        (state.last_results_count.load(Ordering::Relaxed) as usize).max(staged_count.max(1));
+    let from_voice = state.active_query_is_voice.load(Ordering::Relaxed);
 
     let first_picked_id = state
         .last_picked_file_ids
@@ -734,14 +817,18 @@ fn record_drop_metric_detailed(
         telemetry::SafeTelemetryEvent {
             ts_hour: telemetry::current_ts_hour_utc(),
             kind: "search_session".to_string(),
-            trigger: "hotkey_search".to_string(),
+            trigger: if from_voice {
+                "tab_voice".to_string()
+            } else {
+                "hotkey_search".to_string()
+            },
             mic_kind: telemetry::classify_mic_kind(&mic_pref).to_string(),
             noise_mode,
             wake_bucket: telemetry::bucket_wake_us(wake_us).to_string(),
-            search_bucket: "lt_2ms".to_string(),
+            search_bucket: telemetry::bucket_search_us(search_us).to_string(),
             voice_bucket: "na".to_string(),
             duration_bucket: telemetry::bucket_duration_ms(elapsed_ms).to_string(),
-            result_bucket: telemetry::bucket_results(staged_count.max(1)).to_string(),
+            result_bucket: telemetry::bucket_results(result_count).to_string(),
             selected_rank: selected_rank.min(255) as u8,
             exit_action: exit_action.to_string(),
             staged_count,
@@ -786,6 +873,7 @@ fn search_files(
     limit: Option<usize>,
     from_voice: Option<bool>,
 ) -> Vec<SearchResult> {
+    let search_started = Instant::now();
     state
         .active_query_is_voice
         .store(from_voice.unwrap_or(false), Ordering::Relaxed);
@@ -809,6 +897,13 @@ fn search_files(
         search_fts_with_options(db.conn(), &effective_query, max_results, &options)
             .unwrap_or_default()
     };
+    state.last_search_us.store(
+        search_started.elapsed().as_micros() as u64,
+        Ordering::Relaxed,
+    );
+    state
+        .last_results_count
+        .store(fts_hits.len() as u64, Ordering::Relaxed);
 
     if let Ok(mut aq) = state.active_query.lock() {
         *aq = effective_query.clone();
@@ -1298,16 +1393,24 @@ fn set_dragging(app: AppHandle, state: State<'_, DesktopState>, dragging: bool, 
 #[tauri::command]
 fn start_voice_capture(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, DesktopState>,
     auto_stop: Option<bool>,
 ) -> Result<(), String> {
     detach_hands_free_listener(&state);
+    let origin_label = window.label().to_string();
     let mut guard = state
         .voice_session
         .lock()
         .map_err(|_| "voice mutex poisoned".to_string())?;
     if guard.is_some() {
         return Ok(());
+    }
+    if let Ok(mut target) = state.voice_target_window.lock() {
+        *target = origin_label;
+    }
+    if let Ok(mut started) = state.voice_started_at.lock() {
+        *started = Some(Instant::now());
     }
 
     let (voice_enabled, use_auto_stop, use_system_dictation, folders_ok, preferred_mic, noise_mode) =
@@ -1362,7 +1465,7 @@ fn start_voice_capture(
             if let Ok(mut last) = level_gate.lock() {
                 if last.elapsed() >= Duration::from_millis(33) {
                     *last = Instant::now();
-                    let _ = level_app.emit("voice:level", lvl);
+                    emit_to_voice_target(&level_app, "voice:level", lvl);
                 }
             }
         }
@@ -1385,7 +1488,8 @@ fn start_voice_capture(
             contextual_hints,
             make_level_emitter(),
             move |partial| {
-                let _ = partial_app.emit(
+                emit_to_voice_target(
+                    &partial_app,
                     "voice:partial",
                     VoiceFinalPayload {
                         transcript: partial,
@@ -1393,7 +1497,7 @@ fn start_voice_capture(
                 );
             },
             move || {
-                let _ = proc_app.emit("voice:processing", ());
+                emit_to_voice_target(&proc_app, "voice:processing", ());
             },
             move |transcript| {
                 if let Some(st) = final_app.try_state::<DesktopState>() {
@@ -1402,14 +1506,21 @@ fn start_voice_capture(
                     }
                 }
                 if transcript.trim().is_empty() {
-                    let _ = final_app.emit(
+                    record_voice_telemetry(&final_app, 0, "empty_silence");
+                    emit_to_voice_target(
+                        &final_app,
                         "voice:error",
                         VoiceErrorPayload {
                             message: "Didn't catch any words — try again or hold Tab".to_string(),
                         },
                     );
                 } else {
-                    let _ = final_app.emit("voice:final", VoiceFinalPayload { transcript });
+                    record_voice_telemetry(&final_app, 0, "success");
+                    emit_to_voice_target(
+                        &final_app,
+                        "voice:final",
+                        VoiceFinalPayload { transcript },
+                    );
                 }
             },
             move |err_msg| {
@@ -1418,7 +1529,12 @@ fn start_voice_capture(
                         *vs = None;
                     }
                 }
-                let _ = err_app.emit("voice:error", VoiceErrorPayload { message: err_msg });
+                record_voice_telemetry(&err_app, 0, "error");
+                emit_to_voice_target(
+                    &err_app,
+                    "voice:error",
+                    VoiceErrorPayload { message: err_msg },
+                );
             },
         ) {
             Ok(apple) => {
@@ -1474,18 +1590,28 @@ fn start_voice_capture(
         preroll_16k.as_deref(),
         make_level_emitter(),
         move |audio| {
-            let _ = auto_app.emit("voice:processing", ());
+            emit_to_voice_target(&auto_app, "voice:processing", ());
             if let Some(st) = auto_app.try_state::<DesktopState>() {
                 if let Ok(mut vs) = st.voice_session.lock() {
                     *vs = None;
                 }
             }
-            match asr.transcribe_with_hints_and_mode(&audio, &auto_hints, &auto_noise_mode) {
+            let t0 = Instant::now();
+            let res = asr.transcribe_with_hints_and_mode(&audio, &auto_hints, &auto_noise_mode);
+            let voice_ms = t0.elapsed().as_millis() as u64;
+            match res {
                 Ok(t) if !t.trim().is_empty() => {
-                    let _ = auto_app.emit("voice:final", VoiceFinalPayload { transcript: t });
+                    record_voice_telemetry(&auto_app, voice_ms, "success");
+                    emit_to_voice_target(
+                        &auto_app,
+                        "voice:final",
+                        VoiceFinalPayload { transcript: t },
+                    );
                 }
                 Ok(_) => {
-                    let _ = auto_app.emit(
+                    record_voice_telemetry(&auto_app, voice_ms, "empty_silence");
+                    emit_to_voice_target(
+                        &auto_app,
                         "voice:error",
                         VoiceErrorPayload {
                             message: "No speech heard — speak closer or click Retry".to_string(),
@@ -1493,7 +1619,9 @@ fn start_voice_capture(
                     );
                 }
                 Err(e) => {
-                    let _ = auto_app.emit(
+                    record_voice_telemetry(&auto_app, voice_ms, "error");
+                    emit_to_voice_target(
+                        &auto_app,
                         "voice:error",
                         VoiceErrorPayload {
                             message: e.to_string(),
@@ -1530,7 +1658,7 @@ fn finish_active_voice(app: &AppHandle) {
         }
         ActiveVoiceSession::Moonshine(fallback) => {
             let audio = fallback.stop();
-            let _ = app.emit("voice:processing", ());
+            emit_to_voice_target(app, "voice:processing", ());
             let asr = Arc::clone(&state.asr);
             let screen_entities: Vec<String> = state
                 .screen_context
@@ -1557,15 +1685,24 @@ fn finish_active_voice(app: &AppHandle) {
             let emit_app = app.clone();
             tauri::async_runtime::spawn(async move {
                 let res = tauri::async_runtime::spawn_blocking(move || {
-                    asr.transcribe_with_hints_and_mode(&audio, &voice_hints, &noise_mode)
+                    let t0 = Instant::now();
+                    let out = asr.transcribe_with_hints_and_mode(&audio, &voice_hints, &noise_mode);
+                    (out, t0.elapsed().as_millis() as u64)
                 })
                 .await;
                 match res {
-                    Ok(Ok(t)) if !t.trim().is_empty() => {
-                        let _ = emit_app.emit("voice:final", VoiceFinalPayload { transcript: t });
+                    Ok((Ok(t), voice_ms)) if !t.trim().is_empty() => {
+                        record_voice_telemetry(&emit_app, voice_ms, "success");
+                        emit_to_voice_target(
+                            &emit_app,
+                            "voice:final",
+                            VoiceFinalPayload { transcript: t },
+                        );
                     }
-                    Ok(Ok(_)) => {
-                        let _ = emit_app.emit(
+                    Ok((Ok(_), voice_ms)) => {
+                        record_voice_telemetry(&emit_app, voice_ms, "empty_silence");
+                        emit_to_voice_target(
+                            &emit_app,
                             "voice:error",
                             VoiceErrorPayload {
                                 message: "No speech heard — hold key while speaking or retry"
@@ -1573,8 +1710,10 @@ fn finish_active_voice(app: &AppHandle) {
                             },
                         );
                     }
-                    Ok(Err(e)) => {
-                        let _ = emit_app.emit(
+                    Ok((Err(e), voice_ms)) => {
+                        record_voice_telemetry(&emit_app, voice_ms, "error");
+                        emit_to_voice_target(
+                            &emit_app,
                             "voice:error",
                             VoiceErrorPayload {
                                 message: e.to_string(),
@@ -1582,7 +1721,9 @@ fn finish_active_voice(app: &AppHandle) {
                         );
                     }
                     Err(e) => {
-                        let _ = emit_app.emit(
+                        record_voice_telemetry(&emit_app, 0, "error");
+                        emit_to_voice_target(
+                            &emit_app,
                             "voice:error",
                             VoiceErrorPayload {
                                 message: e.to_string(),
@@ -1603,9 +1744,10 @@ pub(crate) fn is_voice_active(app: &AppHandle) -> bool {
 
 pub(crate) fn abort_active_voice(app: &AppHandle) {
     let mut should_resync_hf = false;
+    let mut had_active = false;
     if let Some(state) = app.try_state::<DesktopState>() {
         if let Ok(mut guard) = state.voice_session.lock() {
-            drop(guard.take());
+            had_active = guard.take().is_some();
         }
         if let Ok(mut sc) = state.screen_context.lock() {
             *sc = None;
@@ -1616,7 +1758,10 @@ pub(crate) fn abort_active_voice(app: &AppHandle) {
             .map(|s| s.hands_free_enabled)
             .unwrap_or(false);
     }
-    let _ = app.emit("voice:cancelled", ());
+    if had_active {
+        record_voice_telemetry(app, 0, "cancelled");
+    }
+    emit_to_voice_target(app, "voice:cancelled", ());
     if should_resync_hf {
         let resume_app = app.clone();
         std::thread::spawn(move || {
@@ -2258,13 +2403,7 @@ async fn request_speech_permission(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn suspend_hotkeys(app: AppHandle) {
-    let _ = app.global_shortcut().unregister_all();
-}
-
-#[tauri::command]
-fn resume_hotkeys(app: AppHandle, state: State<'_, DesktopState>) {
+fn register_hotkeys_for_settings(app: &AppHandle, state: &DesktopState) {
     let (search_accel, voice_accel, same) = state
         .settings
         .lock()
@@ -2286,6 +2425,18 @@ fn resume_hotkeys(app: AppHandle, state: State<'_, DesktopState>) {
     if !same {
         let _ = gs.register(voice_accel.as_str());
     }
+    state.hotkeys_suspended.store(false, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn suspend_hotkeys(app: AppHandle, state: State<'_, DesktopState>) {
+    state.hotkeys_suspended.store(true, Ordering::SeqCst);
+    let _ = app.global_shortcut().unregister_all();
+}
+
+#[tauri::command]
+fn resume_hotkeys(app: AppHandle, state: State<'_, DesktopState>) {
+    register_hotkeys_for_settings(&app, &state);
 }
 
 #[tauri::command]
@@ -2918,6 +3069,14 @@ fn mcp_client_targets() -> Vec<(&'static str, &'static str, &'static str, PathBu
             "Register Fi/o MCP server globally inside Antigravity",
             home.join(".gemini/antigravity/mcp_config.json"),
         ),
+        (
+            "vscode",
+            "VS Code",
+            "Configure Fi/o read-only MCP tools inside Visual Studio Code",
+            dirs::config_dir()
+                .unwrap_or_else(|| home.join(".config"))
+                .join("Code/User/mcp.json"),
+        ),
     ]
 }
 
@@ -2937,10 +3096,15 @@ fn inspect_mcp_clients() -> Vec<McpClientStatus> {
         .into_iter()
         .map(|(id, name, desc, path)| {
             let detected = path.parent().is_some_and(|p| p.exists());
+            let section_key = if id == "vscode" {
+                "servers"
+            } else {
+                "mcpServers"
+            };
             let installed = std::fs::read_to_string(&path)
                 .ok()
                 .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-                .and_then(|v| v.get("mcpServers")?.get("filo").cloned())
+                .and_then(|v| v.get(section_key)?.get("filo").cloned())
                 .is_some();
             McpClientStatus {
                 id: id.to_string(),
@@ -2982,22 +3146,33 @@ fn install_mcp_client(client_id: String) -> Result<Vec<McpClientStatus>, String>
         serde_json::json!({})
     };
 
+    let section_key = if client_id == "vscode" {
+        "servers"
+    } else {
+        "mcpServers"
+    };
     let obj = root
         .as_object_mut()
         .ok_or_else(|| "MCP config root must be a JSON object".to_string())?;
     let servers = obj
-        .entry("mcpServers")
+        .entry(section_key)
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
-        .ok_or_else(|| "mcpServers must be a JSON object".to_string())?;
+        .ok_or_else(|| format!("{section_key} must be a JSON object"))?;
 
-    servers.insert(
-        "filo".to_string(),
+    let entry = if client_id == "vscode" {
+        serde_json::json!({
+            "type": "stdio",
+            "command": filo_mcp_executable(),
+            "args": ["--mcp"]
+        })
+    } else {
         serde_json::json!({
             "command": filo_mcp_executable(),
             "args": ["--mcp"]
-        }),
-    );
+        })
+    };
+    servers.insert("filo".to_string(), entry);
 
     let formatted = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
     std::fs::write(&path, format!("{formatted}\n")).map_err(|e| e.to_string())?;
@@ -3902,8 +4077,261 @@ async fn save_text_file(
     Ok(false)
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalBenchmarkMetric {
+    pub area: String,
+    pub measured: String,
+    pub target: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalBenchmarkReport {
+    pub schema_version: String,
+    pub platform: String,
+    pub os: String,
+    pub cpu: String,
+    pub ram_gb: u64,
+    pub timestamp_utc: String,
+    pub metrics: Vec<LocalBenchmarkMetric>,
+}
+
+fn percentile_sorted_ms(samples_ns: &[u128], pct: f64) -> f64 {
+    if samples_ns.is_empty() {
+        return 0.0;
+    }
+    let mut sorted = samples_ns.to_vec();
+    sorted.sort_unstable();
+    let idx = (((sorted.len() - 1) as f64) * pct).round() as usize;
+    sorted[idx.min(sorted.len() - 1)] as f64 / 1_000_000.0
+}
+
+#[tauri::command]
+async fn run_local_benchmark_suite() -> Result<LocalBenchmarkReport, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let bench_dir = std::env::temp_dir().join(format!(
+            "filo-local-bench-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
+        ));
+        std::fs::create_dir_all(&bench_dir).map_err(|e| e.to_string())?;
+        let db_path = bench_dir.join("bench.db");
+        let mut db = Database::open(&db_path).map_err(|e| e.to_string())?;
+
+        // Populate 200 synthetic docs + 4,000 spreadsheet cells cleanly inside temp DB.
+        for i in 0..200usize {
+            let name = match i {
+                0 => "Q4_Vendor_Ledger.xlsx".to_string(),
+                1 => "acme_design_review_v2.md".to_string(),
+                _ => format!("project_note_{i:03}.md"),
+            };
+            let ext = if i == 0 { "xlsx" } else { "md" };
+            let uri = bench_dir.join(&name).to_string_lossy().to_string();
+            let tabular_cells = if i == 0 {
+                (1..=4_000usize)
+                    .map(|r| TabularCell {
+                        sheet_name: "Ledger".to_string(),
+                        row_index: r,
+                        col_header: "Reference".to_string(),
+                        cell_value: format!("INV-{} | Vendor Alpha | ${}.00", 10_000 + r, r * 12),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let parsed = ParsedDocument {
+                chunks: vec![format!("Document summary and notes for {name}")],
+                tabular_cells,
+                warnings: Vec::new(),
+            };
+            db.upsert_indexed_file(
+                &FileMetadata {
+                    source_type: SourceType::Local,
+                    external_id: None,
+                    uri,
+                    filename: name.clone(),
+                    extension: ext.to_string(),
+                    size_bytes: 2048,
+                    modified_at: 1_797_700_000 + i as i64,
+                    content_hash: None,
+                    local_cache_path: None,
+                },
+                &parsed,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        let opts = SearchOptions::default();
+        let mut fts_ns = Vec::with_capacity(30);
+        for k in 0..30usize {
+            let q = if k % 2 == 0 {
+                "INV-11250"
+            } else {
+                "design review"
+            };
+            let t0 = Instant::now();
+            let _ = search_fts_with_options(db.conn(), q, 6, &opts);
+            fts_ns.push(t0.elapsed().as_nanos());
+        }
+
+        let mut fuzzy_ns = Vec::with_capacity(20);
+        for _ in 0..20usize {
+            let t0 = Instant::now();
+            let _ = search_fts_with_options(db.conn(), "proejct note", 6, &opts);
+            fuzzy_ns.push(t0.elapsed().as_nanos());
+        }
+
+        let mut meta_ns = Vec::with_capacity(20);
+        for _ in 0..20usize {
+            let t0 = Instant::now();
+            let _ = search_fts_with_options(db.conn(), "spreadsheet from today", 6, &opts);
+            meta_ns.push(t0.elapsed().as_nanos());
+        }
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&bench_dir);
+
+        let fts_p50 = percentile_sorted_ms(&fts_ns, 0.50);
+        let fts_p95 = percentile_sorted_ms(&fts_ns, 0.95);
+        let fuzzy_p50 = percentile_sorted_ms(&fuzzy_ns, 0.50);
+        let fuzzy_p95 = percentile_sorted_ms(&fuzzy_ns, 0.95);
+        let meta_p50 = percentile_sorted_ms(&meta_ns, 0.50);
+        let meta_p95 = percentile_sorted_ms(&meta_ns, 0.95);
+
+        let cores = std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(4);
+        let platform = match std::env::consts::OS {
+            "macos" => "macos",
+            "windows" => "windows",
+            _ => "linux",
+        }
+        .to_string();
+        let os_label = match std::env::consts::OS {
+            "macos" => format!("macOS ({})", std::env::consts::ARCH),
+            "windows" => format!("Windows ({})", std::env::consts::ARCH),
+            other => format!("{other} ({})", std::env::consts::ARCH),
+        };
+
+        Ok(LocalBenchmarkReport {
+            schema_version: "1.0".to_string(),
+            platform,
+            os: os_label,
+            cpu: format!("{cores}-core {}", std::env::consts::ARCH),
+            ram_gb: 0,
+            timestamp_utc: telemetry::current_ts_utc(),
+            metrics: vec![
+                LocalBenchmarkMetric {
+                    area: "Keyword & spreadsheet search (4k sample)".to_string(),
+                    measured: format!("{fts_p50:.2} ms p50 · {fts_p95:.2} ms p95"),
+                    target: "Under 5 ms".to_string(),
+                    status: if fts_p95 < 5.0 {
+                        "Beats Goal"
+                    } else {
+                        "Measured"
+                    }
+                    .to_string(),
+                },
+                LocalBenchmarkMetric {
+                    area: "Typo forgiveness (local SQLite)".to_string(),
+                    measured: format!("{fuzzy_p50:.2} ms p50 · {fuzzy_p95:.2} ms p95"),
+                    target: "Under 8 ms".to_string(),
+                    status: if fuzzy_p95 < 8.0 {
+                        "Beats Goal"
+                    } else {
+                        "Measured"
+                    }
+                    .to_string(),
+                },
+                LocalBenchmarkMetric {
+                    area: "Natural date & type queries".to_string(),
+                    measured: format!("{meta_p50:.2} ms p50 · {meta_p95:.2} ms p95"),
+                    target: "Under 5 ms".to_string(),
+                    status: if meta_p95 < 5.0 {
+                        "Beats Goal"
+                    } else {
+                        "Measured"
+                    }
+                    .to_string(),
+                },
+            ],
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn dismiss_overlay(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    if let Some(st) = app.try_state::<DesktopState>() {
+        if !st.overlay_had_drop.swap(false, Ordering::Relaxed) {
+            let has_query = st
+                .active_query
+                .lock()
+                .ok()
+                .is_some_and(|q| !q.trim().is_empty());
+            let search_us = st.last_search_us.load(Ordering::Relaxed);
+            if has_query || search_us > 0 {
+                let (telemetry_on, mic_pref, noise_mode) = st
+                    .settings
+                    .lock()
+                    .map(|s| {
+                        (
+                            s.telemetry_opt_in,
+                            s.preferred_mic.clone(),
+                            s.noise_cancellation_mode.clone(),
+                        )
+                    })
+                    .unwrap_or((false, "auto".to_string(), "auto".to_string()));
+                if telemetry_on {
+                    let count = st.last_results_count.load(Ordering::Relaxed) as usize;
+                    let elapsed_ms = st
+                        .wake_started
+                        .lock()
+                        .ok()
+                        .and_then(|mut g| g.take())
+                        .map_or(0, |t| t.elapsed().as_millis() as u64);
+                    let wake_us = st.last_wake_us.load(Ordering::Relaxed);
+                    let from_voice = st.active_query_is_voice.load(Ordering::Relaxed);
+                    telemetry::enqueue_event(
+                        true,
+                        telemetry::SafeTelemetryEvent {
+                            ts_hour: telemetry::current_ts_hour_utc(),
+                            kind: "search_session".to_string(),
+                            trigger: if from_voice {
+                                "tab_voice".to_string()
+                            } else {
+                                "hotkey_search".to_string()
+                            },
+                            mic_kind: telemetry::classify_mic_kind(&mic_pref).to_string(),
+                            noise_mode,
+                            wake_bucket: telemetry::bucket_wake_us(wake_us).to_string(),
+                            search_bucket: telemetry::bucket_search_us(search_us).to_string(),
+                            voice_bucket: "na".to_string(),
+                            duration_bucket: telemetry::bucket_duration_ms(elapsed_ms).to_string(),
+                            result_bucket: telemetry::bucket_results(count).to_string(),
+                            selected_rank: 0,
+                            exit_action: if count == 0 {
+                                "no_results".to_string()
+                            } else {
+                                "esc_abandon".to_string()
+                            },
+                            staged_count: 0,
+                            had_ocr_hit: false,
+                            had_cell_hit: false,
+                            voice_outcome: "na".to_string(),
+                            mcp_connected_count: 0,
+                            mcp_calls_count: 0,
+                        },
+                    );
+                }
+            }
+        }
+    }
     macos_native::hide_overlay(&app, &window);
     Ok(())
 }
@@ -4803,8 +5231,14 @@ pub fn run() {
                 search_tx,
                 search_shortcut: Mutex::new(initial_search_sc),
                 voice_shortcut: Mutex::new(initial_voice_sc),
+                hotkeys_suspended: AtomicBool::new(false),
                 voice_hotkey_down_at: Mutex::new(None),
+                voice_started_at: Mutex::new(None),
+                voice_target_window: Mutex::new("overlay".to_string()),
                 last_wake_us: AtomicU64::new(0),
+                last_search_us: AtomicU64::new(0),
+                last_results_count: AtomicU64::new(0),
+                overlay_had_drop: AtomicBool::new(false),
                 wake_started: Mutex::new(None),
                 target_context: Mutex::new(None),
                 screen_context: Mutex::new(None),
@@ -4888,23 +5322,26 @@ pub fn run() {
             let sync_app = app.handle().clone();
             std::thread::Builder::new()
                 .name("filo-telemetry-sync".to_string())
-                .spawn(move || loop {
-                    std::thread::sleep(Duration::from_secs(6 * 3600));
-                    if let Some(st) = sync_app.try_state::<DesktopState>() {
-                        let (on, id) = st
-                            .settings
-                            .lock()
-                            .map(|mut s| {
-                                if s.telemetry_opt_in && s.ensure_or_rotate_telemetry_id() {
-                                    let _ = s.save();
-                                }
-                                (s.telemetry_opt_in, s.telemetry_install_id.clone())
-                            })
-                            .unwrap_or((false, String::new()));
-                        if on && !id.is_empty() {
-                            let ver = sync_app.package_info().version.to_string();
-                            let _ = telemetry::flush_queue_if_ready(on, &id, &ver);
+                .spawn(move || {
+                    std::thread::sleep(Duration::from_secs(30));
+                    loop {
+                        if let Some(st) = sync_app.try_state::<DesktopState>() {
+                            let (on, id) = st
+                                .settings
+                                .lock()
+                                .map(|mut s| {
+                                    if s.telemetry_opt_in && s.ensure_or_rotate_telemetry_id() {
+                                        let _ = s.save();
+                                    }
+                                    (s.telemetry_opt_in, s.telemetry_install_id.clone())
+                                })
+                                .unwrap_or((false, String::new()));
+                            if on && !id.is_empty() {
+                                let ver = sync_app.package_info().version.to_string();
+                                let _ = telemetry::flush_queue_if_ready(on, &id, &ver);
+                            }
                         }
+                        std::thread::sleep(Duration::from_secs(6 * 3600));
                     }
                 })?;
 
@@ -4957,6 +5394,11 @@ pub fn run() {
             }
             ("onboarding" | "preferences", WindowEvent::CloseRequested { api, .. }) => {
                 api.prevent_close();
+                if let Some(st) = window.app_handle().try_state::<DesktopState>() {
+                    if st.hotkeys_suspended.load(Ordering::Acquire) {
+                        register_hotkeys_for_settings(window.app_handle(), &st);
+                    }
+                }
                 let _ = window.hide();
                 restore_accessory_if_idle(window.app_handle());
             }
@@ -5053,6 +5495,7 @@ pub fn run() {
             import_team_alias_pack_json,
             get_impact_summary,
             save_text_file,
+            run_local_benchmark_suite,
             dismiss_overlay,
         ])
         .build(tauri::generate_context!())

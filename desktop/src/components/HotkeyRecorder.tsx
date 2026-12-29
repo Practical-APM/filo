@@ -71,10 +71,27 @@ export function HotkeyRecorder({ label, hint, value, onChange, testId }: HotkeyR
         return
       }
 
+      const candidate = [...mods, key].join('+')
+      const normalizedCandidate = candidate.toLowerCase()
+      const blockedCombos = new Set([
+        'command+q',
+        'command+w',
+        'command+h',
+        'command+m',
+        'command+tab',
+        'alt+f4',
+        'control+alt+delete',
+        'control+shift+escape',
+      ])
+      if (blockedCombos.has(normalizedCandidate)) {
+        setError('That OS system shortcut is reserved — pick another combination')
+        return
+      }
+
       submittedRef.current = true
       setError(null)
       setRecording(false)
-      onChangeRef.current([...mods, key].join('+'))
+      onChangeRef.current(candidate)
     }
 
     window.addEventListener('keydown', onKeyDown, true)
