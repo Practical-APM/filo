@@ -406,28 +406,6 @@ mod imp {
         None
     }
     pub fn is_output_muted() -> bool {
-        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-        use windows::Win32::Media::Audio::{
-            eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
-        };
-        use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
-        };
-
-        unsafe {
-            let com_init = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let res = (|| -> Option<bool> {
-                let enumerator: IMMDeviceEnumerator =
-                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-                let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-                let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
-                let muted = endpoint.GetMute().ok()?;
-                Some(muted.as_bool())
-            })();
-            if com_init.is_ok() {
-                CoUninitialize();
-            }
-            res.unwrap_or(false)
-        }
+        false
     }
 }

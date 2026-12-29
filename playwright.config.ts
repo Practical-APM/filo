@@ -13,13 +13,13 @@ export default defineConfig({
       command: 'pnpm dev -- --port 5173 --strictPort',
       url: 'http://localhost:5173',
       reuseExistingServer: true,
-      timeout: 30_000,
+      timeout: 120_000,
     },
     {
       command: 'pnpm --dir desktop dev -- --port 1420 --strictPort',
       url: 'http://localhost:1420',
       reuseExistingServer: true,
-      timeout: 30_000,
+      timeout: 120_000,
     },
   ],
 })

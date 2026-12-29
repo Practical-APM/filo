@@ -337,7 +337,7 @@ pub fn scrub_secrets(raw: &str) -> String {
         if !has_alpha
             && all_digit_or_dash
             && (is_luhn_valid(&pure_digits)
-                || (pure_digits.len() == 16 && matches!(pure_digits[0], b'3' | b'4' | b'5' | b'6')))
+                || (pure_digits.len() == 16 && matches!(pure_digits[0], b'3'..=b'6')))
         {
             continue;
         }

@@ -23,11 +23,19 @@ test.describe('Fi/o Landing Page', () => {
     await expect(page.getByText(/Right-click Filo in Applications/i)).toHaveCount(0)
     await expect(page.getByText(/\$12\/mo|₹320\/mo|FILO-PRO/i)).toHaveCount(0)
 
-    // Simple primary Download CTA linking real .dmg
+    // Simple primary Download CTA adapts to visitor OS cleanly and links real v0.5.0 artifacts
     const downloadBtn = page.getByTestId('landing-download-btn')
     await expect(downloadBtn).toBeVisible()
     await expect(downloadBtn).toHaveText(/Download/)
-    await expect(downloadBtn).toHaveAttribute('href', '/downloads/Filo_0.5.0_aarch64.dmg')
+    const visitorSig = await page.evaluate(
+      () => `${navigator.platform ?? ''} ${navigator.userAgent ?? ''}`.toLowerCase(),
+    )
+    const expectedPrimaryHref = visitorSig.includes('win')
+      ? 'https://github.com/Practical-APM/filo/releases/download/v0.5.0/Filo_0.5.0_x64-setup.exe'
+      : visitorSig.includes('linux') && !visitorSig.includes('android')
+        ? 'https://github.com/Practical-APM/filo/releases/download/v0.5.0/Filo_0.5.0_amd64.AppImage'
+        : '/downloads/Filo_0.5.0_aarch64.dmg'
+    await expect(downloadBtn).toHaveAttribute('href', expectedPrimaryHref)
 
     const dmgResp = await request.head(`${BASE}/downloads/Filo_0.5.0_aarch64.dmg`)
     expect(dmgResp.status()).toBe(200)
