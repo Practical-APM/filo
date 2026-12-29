@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import {
   Activity,
   ArrowDownToLine,
-  ArrowRight,
   Check,
   Copy,
   Cpu,
@@ -12,11 +11,14 @@ import {
   Mic,
   Terminal,
   Trash2,
-  TrendingDown,
-  TrendingUp,
 } from 'lucide-react'
+import {
+  CobaltVersionComparison,
+  type ComparisonMetricRow,
+  type ComparisonVersionId,
+} from '../components/CobaltVersionComparison'
 
-type VersionId = 'v0.5.0' | 'v0.4.4' | 'v0.4.3' | 'v0.4.1' | 'v0.4' | 'v0.3.6' | 'v0.3' | 'v0.2'
+type VersionId = ComparisonVersionId
 type PlatformId = 'macos' | 'windows' | 'linux'
 
 interface CommunityRunRecord {
@@ -1069,18 +1071,7 @@ const LOG_MATRIX: Record<
   },
 }
 
-interface CompareRow {
-  id: string
-  metric: string
-  unitHint: 'Higher is better' | 'Lower is better'
-  higherIsBetter: boolean
-  axisMin?: number
-  numeric: Record<VersionId, number>
-  values: Record<VersionId, string>
-  deltaLabel: (from: VersionId, to: VersionId) => { text: string; tone: 'better' | 'regressed' | 'steady' }
-}
-
-const COMPARE_METRICS: CompareRow[] = [
+const COMPARE_METRICS: ComparisonMetricRow[] = [
   {
     id: 'voice-acc',
     metric: 'Voice Word Accuracy',
@@ -1615,180 +1606,14 @@ export default function PerformancePage() {
         </div>
       </section>
 
-      {/* Visual Version Comparison */}
-      <section
-        data-testid="perf-compare-section"
-        className="mt-12 rounded-[22px] border border-[rgba(20,20,19,0.09)] bg-white p-6 shadow-[0_18px_48px_rgba(20,20,19,0.04)] sm:p-8"
-      >
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[rgba(20,20,19,0.08)] pb-5">
-          <div>
-            <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-[#1D4ED8]">
-              Visual Release Comparison · macOS
-            </p>
-            <h2 className="font-editorial mt-1 text-[28px] leading-[1.12] font-normal text-[#141413]">
-              Compare any two versions
-            </h2>
-            <p className="mt-1 text-[13.5px] text-[#57534E]">
-              See clearly where Fi/o got faster, lighter, or slightly heavier.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-[13px]">
-            <label className="flex items-center gap-1.5">
-              <span className="text-[#8C877E]">From:</span>
-              <select
-                data-testid="perf-compare-from"
-                value={compareFrom}
-                onChange={(e) => setCompareFrom(e.target.value as VersionId)}
-                className="rounded-full border border-[rgba(20,20,19,0.14)] bg-[#FAF8F5] px-3 py-1 font-medium text-[#141413]"
-              >
-                {(['v0.2', 'v0.3', 'v0.3.6', 'v0.4', 'v0.4.1', 'v0.4.3', 'v0.4.4', 'v0.5.0'] as VersionId[]).map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <ArrowRight className="h-3.5 w-3.5 text-[#8C877E]" />
-            <label className="flex items-center gap-1.5">
-              <span className="text-[#8C877E]">To:</span>
-              <select
-                data-testid="perf-compare-to"
-                value={compareTo}
-                onChange={(e) => setCompareTo(e.target.value as VersionId)}
-                className="rounded-full border border-[rgba(20,20,19,0.14)] bg-[#FAF8F5] px-3 py-1 font-medium text-[#1D4ED8]"
-              >
-                {(['v0.5.0', 'v0.4.4', 'v0.4.3', 'v0.4.1', 'v0.4', 'v0.3.6', 'v0.3', 'v0.2'] as VersionId[]).map((v) => (
-                  <option key={v} value={v}>
-                    {v === 'v0.5.0' ? 'v0.5.0 (Current)' : v}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </div>
-
-        {/* Visual Headline Shift Summary Strip */}
-        <div className="mt-5 grid gap-3 sm:grid-cols-3">
-          {['peak-ram', 'pdf-ocr', 'voice-acc'].map((metricId) => {
-            const m = COMPARE_METRICS.find((item) => item.id === metricId)
-            if (!m) return null
-            const delta = m.deltaLabel(compareFrom, compareTo)
-            return (
-              <div
-                key={m.id}
-                className="rounded-[14px] border border-[rgba(20,20,19,0.08)] bg-[#FAF8F5] px-4 py-3.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12px] font-medium text-[#57534E]">{m.metric}</span>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      delta.tone === 'better'
-                        ? 'bg-[#EEF5F0] text-[#15803D]'
-                        : delta.tone === 'regressed'
-                          ? 'bg-[#FEF6E8] text-[#B45309]'
-                          : 'bg-white text-[#57534E]'
-                    }`}
-                  >
-                    {delta.tone === 'better' && (
-                      m.higherIsBetter ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />
-                    )}
-                    {delta.text}
-                  </span>
-                </div>
-                <div className="mt-2 flex items-baseline gap-2">
-                  <span className="font-mono text-[20px] font-semibold tracking-[-0.02em] text-[#141413]">
-                    {m.values[compareTo]}
-                  </span>
-                  <span className="font-mono text-[12px] text-[#8C877E]">
-                    vs {m.values[compareFrom]}
-                  </span>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-
-        {/* Visual Dual Proportional Bar Grid */}
-        <div className="mt-5 grid gap-4 md:grid-cols-2">
-          {COMPARE_METRICS.map((row) => {
-            const delta = row.deltaLabel(compareFrom, compareTo)
-            const fromVal = row.numeric[compareFrom]
-            const toVal = row.numeric[compareTo]
-            const floor = row.axisMin ?? 0
-            const maxSpan = Math.max(
-              0.01,
-              ...Object.values(row.numeric).map((n) => n - floor),
-            )
-            const fromPct = Math.max(14, Math.min(100, ((fromVal - floor) / maxSpan) * 100))
-            const toPct = Math.max(14, Math.min(100, ((toVal - floor) / maxSpan) * 100))
-            const barColor =
-              delta.tone === 'better'
-                ? 'bg-[#15803D]'
-                : delta.tone === 'regressed'
-                  ? 'bg-[#D97706]'
-                  : 'bg-[#1D4ED8]'
-
-            return (
-              <div
-                key={row.id}
-                data-testid={`perf-compare-card-${row.id}`}
-                className="rounded-[16px] border border-[rgba(20,20,19,0.08)] bg-[#FCFBF8] p-4"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-[14px] font-semibold text-[#141413]">{row.metric}</div>
-                    <div className="text-[11px] text-[#8C877E]">{row.unitHint}</div>
-                  </div>
-                  <span
-                    className={`inline-block shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
-                      delta.tone === 'better'
-                        ? 'bg-[#EEF5F0] text-[#15803D]'
-                        : delta.tone === 'regressed'
-                          ? 'bg-[#FEF6E8] text-[#B45309]'
-                          : 'bg-[#F2EFE9] text-[#57534E]'
-                    }`}
-                  >
-                    {delta.text}
-                  </span>
-                </div>
-
-                <div className="mt-3.5 space-y-2.5">
-                  <div className="flex items-center gap-3">
-                    <span className="w-12 shrink-0 font-mono text-[11.5px] text-[#8C877E]">
-                      {compareFrom}
-                    </span>
-                    <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-[#EFECE5]">
-                      <div
-                        className="h-full rounded-full bg-[#C7C2B8] transition-all duration-500 ease-out"
-                        style={{ width: `${fromPct}%` }}
-                      />
-                    </div>
-                    <span className="w-20 shrink-0 text-right font-mono text-[12px] text-[#57534E]">
-                      {row.values[compareFrom]}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <span className="w-12 shrink-0 font-mono text-[11.5px] font-semibold text-[#141413]">
-                      {compareTo}
-                    </span>
-                    <div className="h-3 flex-1 overflow-hidden rounded-full bg-[#EFECE5]">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ease-out ${barColor}`}
-                        style={{ width: `${toPct}%` }}
-                      />
-                    </div>
-                    <span className="w-20 shrink-0 text-right font-mono text-[12.5px] font-semibold text-[#141413]">
-                      {row.values[compareTo]}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      </section>
+      {/* Minimalistic 3D Cobalt Comparison Stage */}
+      <CobaltVersionComparison
+        metrics={COMPARE_METRICS}
+        compareFrom={compareFrom}
+        compareTo={compareTo}
+        onChangeFrom={setCompareFrom}
+        onChangeTo={setCompareTo}
+      />
 
       {/* Open Community Test & Rig Verification Suite */}
       <section

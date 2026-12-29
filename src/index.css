@@ -141,6 +141,12 @@
   animation: filo-node-pulse 2.6s ease-in-out infinite;
 }
 
+.filo-draft-halo {
+  text-shadow:
+    0 0 12px rgba(244, 242, 236, 0.96),
+    0 0 4px rgba(244, 242, 236, 0.98);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .filo-flow-line,
   .filo-phase-enter,
