@@ -598,10 +598,10 @@ export default function ReleaseNotesPage({
         <div className="max-w-[640px]">
           <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.1em] text-[#1D4ED8]">
             <CheckCircle2 className="h-4 w-4" />
-            <span>Up next in v0.5</span>
+            <span>What’s next in v0.6</span>
           </div>
           <h3 className="font-editorial mt-1.5 text-[24px] leading-[1.15] font-normal text-[#141413] sm:text-[28px]">
-            Visual file previews, one-key voice on Windows &amp; Linux, and clearer quiet speech
+            Optional cloud team backups, deeper folder connectors, and multilingual voice search
           </h3>
           <p className="mt-1.5 text-[14px] leading-[1.6] text-[#57534E]">
             Curious what is coming next, or want to test Fi/o’s speed on your own computer?

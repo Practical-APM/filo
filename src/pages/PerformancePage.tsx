@@ -1914,10 +1914,10 @@ export default function PerformancePage() {
           <div data-testid="perf-community-runs" className="mt-6 space-y-3">
             <div className="flex items-center justify-between">
               <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#57534E]">
-                Recent Community Verified Runs ({communityRuns.length})
+                Community Submitted Runs ({communityRuns.length})
               </div>
               <span className="text-[11.5px] text-[#8C877E]">
-                Submitted by users · Shown separately from release hardware checks
+                User-submitted hardware logs · Shown separately from release hardware checks
               </span>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

@@ -470,7 +470,7 @@ function FlowNode({
                   : 'bg-[#F2EFE9] text-[#57534E]'
           }`}
         >
-          {phase.id === 3 && (
+          {phase.id === 4 && (
             <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
           )}
           {isShipped ? 'Complete' : isNext ? 'Up Next' : 'Planned'}
@@ -483,7 +483,7 @@ function FlowNode({
         }`}
       >
         {phase.shortName}
-        {phase.id === 3 ? ' · You are here' : ''}
+        {phase.id === 4 ? ' · You are here' : ''}
       </div>
       <div className="mt-1 text-[17px] leading-[1.25] font-semibold">{phase.title}</div>
       <p

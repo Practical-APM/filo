@@ -710,6 +710,11 @@ export function App() {
       setVoiceNotice(event.payload.message || 'Voice capture did not hear speech')
     })
 
+    const unlistenCancelled = listenIpc('voice:cancelled', () => {
+      setVoiceState('idle')
+      setVoiceLevel(0.2)
+    })
+
     const unlistenHidden = listenIpc('overlay:hidden', () => {
       setVoiceState('idle')
       setVoiceLevel(0.2)
@@ -736,6 +741,7 @@ export function App() {
       void unlistenProcessing.then((fn) => fn())
       void unlistenFinal.then((fn) => fn())
       void unlistenVoiceErr.then((fn) => fn())
+      void unlistenCancelled.then((fn) => fn())
       void unlistenHidden.then((fn) => fn())
       void unlistenFolderAccess.then((fn) => fn())
     }
@@ -970,7 +976,7 @@ export function App() {
           filename:
             out.allStagedPaths.length === 1
               ? out.filename
-              : sp.split('/').pop() ?? `${out.filename}_${i + 1}`,
+              : sp.split(/[\\/]/).pop() ?? `${out.filename}_${i + 1}`,
           extension: out.extension === 'batch' ? 'file' : out.extension,
           uri: sp,
           sourceType: 'local',
@@ -1342,24 +1348,36 @@ export function App() {
   const launchNativeDragSync = useCallback(
     (file: SearchResult) => {
       const isFileStaged = stagedFiles.some((f) => f.fileId === file.fileId)
-      const items = isFileStaged && stagedFiles.length > 0 ? stagedFiles.map((f) => f.uri) : [file.uri]
+      const activeStaged = isFileStaged && stagedFiles.length > 0 ? stagedFiles : [file]
+      const items = activeStaged.map((f) => f.uri)
       setDraggingId(file.fileId)
-      void invokeIpc('set_dragging', { dragging: true, dismiss: false })
+      void invokeIpc('start_drag_out', {
+        fileId: file.fileId,
+        stagedFileIds: activeStaged.map((f) => f.fileId),
+      }).catch(() => {})
       void startNativeDrag(
         {
           item: items,
           icon: dragIconPath,
         },
-        () => {
-          setFadingOut(true)
-          setStagedFiles([])
-          window.setTimeout(() => {
-            void invokeIpc('set_dragging', { dragging: false, dismiss: true })
-          }, 100)
+        (ev) => {
+          const dropped = !ev || ev.result === 'Dropped'
+          if (dropped) {
+            setFadingOut(true)
+            setStagedFiles([])
+            window.setTimeout(() => {
+              void invokeIpc('finish_drag_out', { dismiss: true }).catch(() => {})
+            }, 100)
+          } else {
+            setDraggingId(null)
+            setFadingOut(false)
+            void invokeIpc('finish_drag_out', { dismiss: false }).catch(() => {})
+          }
         },
       ).catch(() => {
         setDraggingId(null)
-        void invokeIpc('set_dragging', { dragging: false, dismiss: false })
+        setFadingOut(false)
+        void invokeIpc('finish_drag_out', { dismiss: false }).catch(() => {})
       })
     },
     [dragIconPath, stagedFiles],
@@ -1382,8 +1400,15 @@ export function App() {
       dragDispatchedRef.current = false
     }
 
+    const isEditableTarget = (target: EventTarget | null) =>
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      Boolean((target as HTMLElement | null)?.isContentEditable)
+
     const onWindowKeyDown = (e: KeyboardEvent) => {
       if (e.target === inputRef.current) return
+      if (isEditableTarget(e.target) && e.key !== 'Escape') return
       if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault()
         if (e.repeat) return
@@ -1471,7 +1496,7 @@ export function App() {
     }
 
     const onWindowKeyUp = (e: KeyboardEvent) => {
-      if (e.target === inputRef.current) return
+      if (e.target === inputRef.current || isEditableTarget(e.target)) return
       if (e.key === 'Tab' && tabDownAtRef.current !== null) {
         const heldMs = performance.now() - tabDownAtRef.current
         tabDownAtRef.current = null

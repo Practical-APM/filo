@@ -41,7 +41,16 @@ export interface TelemetryEventRecord {
   durationBucket: 'lt_1s' | '1_to_3s' | 'gt_3s' | 'na'
   resultBucket: '0' | '1' | '2_3' | '4_plus' | 'na'
   selectedRank: number
-  exitAction: 'drag' | 'copy' | 'auto_paste' | 'dialog_inject' | 'esc_abandon' | 'no_results' | 'na'
+  exitAction:
+    | 'drag'
+    | 'copy'
+    | 'copy_text'
+    | 'ide_at_path'
+    | 'auto_paste'
+    | 'dialog_inject'
+    | 'esc_abandon'
+    | 'no_results'
+    | 'na'
   stagedCount: number
   hadOcrHit: boolean
   hadCellHit: boolean
@@ -231,6 +240,28 @@ function getHeader(req: NodeReq, name: string): string {
   return val ?? ''
 }
 
+// Ephemeral in-memory rate limiter keyed by one-way SHA-256 digest (never persisted or logged).
+const rateLimitBuckets = new Map<string, { count: number; resetAtMs: number }>()
+
+function isRateLimited(bucket: string, req: NodeReq, maxPerWindow: number, windowMs = 60_000): boolean {
+  const rawForwarded = getHeader(req, 'x-forwarded-for').split(',')[0]?.trim() || getHeader(req, 'x-real-ip').trim() || 'anon'
+  const digest = crypto.createHash('sha256').update(`${bucket}:${rawForwarded}`).digest('hex').slice(0, 16)
+  const key = `${bucket}:${digest}`
+  const now = Date.now()
+  if (rateLimitBuckets.size > 2000) {
+    for (const [k, v] of rateLimitBuckets.entries()) {
+      if (v.resetAtMs <= now) rateLimitBuckets.delete(k)
+    }
+  }
+  const existing = rateLimitBuckets.get(key)
+  if (!existing || existing.resetAtMs <= now) {
+    rateLimitBuckets.set(key, { count: 1, resetAtMs: now + windowMs })
+    return false
+  }
+  existing.count += 1
+  return existing.count > maxPerWindow
+}
+
 function getAdminCredentials(): {
   email: string
   password: string
@@ -364,6 +395,10 @@ function findForbiddenKey(obj: unknown): string | null {
 }
 
 export async function handleTelemetryPost(req: NodeReq, res: NodeRes): Promise<void> {
+  if (isRateLimited('telemetry', req, 120)) {
+    sendJson(res, 429, { ok: false, error: 'Too many telemetry batches. Slow down.' })
+    return
+  }
   try {
     const body = await readJsonBody<Record<string, unknown>>(req)
     const forbidden = findForbiddenKey(body)
@@ -463,7 +498,17 @@ export async function handleTelemetryPost(req: NodeReq, res: NodeRes): Promise<v
         selectedRank: Math.max(0, Math.min(3, Number(ev.selectedRank ?? 0) || 0)),
         exitAction: safeStr(
           ev.exitAction,
-          ['drag', 'copy', 'auto_paste', 'dialog_inject', 'esc_abandon', 'no_results', 'na'],
+          [
+            'drag',
+            'copy',
+            'copy_text',
+            'ide_at_path',
+            'auto_paste',
+            'dialog_inject',
+            'esc_abandon',
+            'no_results',
+            'na',
+          ],
           'na',
         ) as TelemetryEventRecord['exitAction'],
         stagedCount: Math.max(0, Math.min(20, Number(ev.stagedCount ?? 0) || 0)),
@@ -499,6 +544,10 @@ export async function handleTelemetryPost(req: NodeReq, res: NodeRes): Promise<v
 }
 
 export async function handleFeedbackPost(req: NodeReq, res: NodeRes): Promise<void> {
+  if (isRateLimited('feedback', req, 15)) {
+    sendJson(res, 429, { ok: false, error: 'Too many feedback submissions. Please wait a minute.' })
+    return
+  }
   try {
     const body = await readJsonBody<Record<string, unknown>>(req)
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1200) : ''
@@ -573,6 +622,10 @@ export async function handleFeedbackPost(req: NodeReq, res: NodeRes): Promise<vo
 }
 
 export async function handleBenchmarksPost(req: NodeReq, res: NodeRes): Promise<void> {
+  if (isRateLimited('benchmarks', req, 20)) {
+    sendJson(res, 429, { ok: false, error: 'Too many benchmark uploads. Please wait a minute.' })
+    return
+  }
   try {
     const body = await readJsonBody<Record<string, unknown>>(req)
     const rawMetrics = Array.isArray(body.metrics) ? body.metrics.slice(0, 25) : []
@@ -629,6 +682,10 @@ export async function handleBenchmarksGet(_req: NodeReq, res: NodeRes): Promise<
 }
 
 export async function handleAdminLogin(req: NodeReq, res: NodeRes): Promise<void> {
+  if (isRateLimited('admin_login', req, 12)) {
+    sendJson(res, 429, { ok: false, error: 'Too many sign-in attempts. Please wait a minute.' })
+    return
+  }
   try {
     const creds = getAdminCredentials()
     if (!creds.configured) {
@@ -860,7 +917,9 @@ export async function handleAdminOverviewGet(req: NodeReq, res: NodeRes): Promis
     (e) => e.kind === 'search_session' || e.kind === 'voice_session',
   )
   const drops = searchOrVoice.filter((e) =>
-    ['drag', 'copy', 'auto_paste', 'dialog_inject'].includes(e.exitAction),
+    ['drag', 'copy', 'copy_text', 'ide_at_path', 'auto_paste', 'dialog_inject'].includes(
+      e.exitAction,
+    ),
   )
   const abandons = searchOrVoice.filter(
     (e) => e.exitAction === 'esc_abandon' || e.exitAction === 'no_results',
@@ -928,6 +987,8 @@ export async function handleAdminOverviewGet(req: NodeReq, res: NodeRes): Promis
   const exitCounts = {
     drag: drops.filter((e) => e.exitAction === 'drag').length,
     copy: drops.filter((e) => e.exitAction === 'copy').length,
+    copy_text: drops.filter((e) => e.exitAction === 'copy_text').length,
+    ide_at_path: drops.filter((e) => e.exitAction === 'ide_at_path').length,
     auto_paste: drops.filter((e) => e.exitAction === 'auto_paste').length,
     dialog_inject: drops.filter((e) => e.exitAction === 'dialog_inject').length,
     esc_abandon: searchOrVoice.filter((e) => e.exitAction === 'esc_abandon').length,
@@ -1024,7 +1085,13 @@ export async function handleAdminOverviewAction(req: NodeReq, res: NodeRes): Pro
     sendJson(res, 401, { ok: false, error: 'Unauthorized' })
     return
   }
-  const body = await readJsonBody<{ action?: string }>(req)
+  let body: { action?: string }
+  try {
+    body = await readJsonBody<{ action?: string }>(req)
+  } catch (err) {
+    sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Bad request' })
+    return
+  }
   const store = readStore()
   const useSupabase = Boolean(getSupabaseConfig())
 

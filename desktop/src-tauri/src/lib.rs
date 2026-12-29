@@ -194,6 +194,7 @@ pub struct RefinedSearchPayload {
 #[serde(rename_all = "camelCase")]
 pub struct DragPayload {
     pub uri: String,
+    pub uris: Vec<String>,
     pub icon_path: String,
 }
 
@@ -1615,7 +1616,7 @@ pub(crate) fn abort_active_voice(app: &AppHandle) {
             .map(|s| s.hands_free_enabled)
             .unwrap_or(false);
     }
-    let _ = app.emit("overlay:hidden", ());
+    let _ = app.emit("voice:cancelled", ());
     if should_resync_hf {
         let resume_app = app.clone();
         std::thread::spawn(move || {
@@ -1643,16 +1644,33 @@ fn list_audio_input_devices() -> Vec<AudioInputDeviceInfo> {
 }
 
 #[tauri::command]
-fn start_drag_out(state: State<'_, DesktopState>, file_id: String) -> Result<DragPayload, String> {
-    let path =
-        resolve_file_path(&state, &file_id).ok_or_else(|| format!("unknown file id: {file_id}"))?;
-    if !filo_core::platform::verify_readable(&path) {
-        return Err(format!("file is no longer readable: {}", path.display()));
+fn start_drag_out(
+    state: State<'_, DesktopState>,
+    file_id: String,
+    staged_file_ids: Option<Vec<String>>,
+) -> Result<DragPayload, String> {
+    let target_ids: Vec<String> = match staged_file_ids {
+        Some(ids) if !ids.is_empty() => ids,
+        _ => vec![file_id],
+    };
+    let mut uris = Vec::with_capacity(target_ids.len());
+    for fid in &target_ids {
+        let path =
+            resolve_file_path(&state, fid).ok_or_else(|| format!("unknown file id: {fid}"))?;
+        if !filo_core::platform::verify_readable(&path) {
+            return Err(format!("file is no longer readable: {}", path.display()));
+        }
+        uris.push(path.to_string_lossy().to_string());
     }
-    spawn_record_selection_and_learn(&state, vec![file_id]);
+    let primary_uri = uris
+        .first()
+        .cloned()
+        .ok_or_else(|| "no draggable files supplied".to_string())?;
+    spawn_record_selection_and_learn(&state, target_ids);
     state.is_dragging.store(true, Ordering::Relaxed);
     Ok(DragPayload {
-        uri: path.to_string_lossy().to_string(),
+        uri: primary_uri,
+        uris,
         icon_path: state.drag_icon_path.to_string_lossy().to_string(),
     })
 }
@@ -1666,6 +1684,7 @@ fn finish_drag_out(
     state.is_dragging.store(false, Ordering::Relaxed);
     if dismiss {
         record_drop_metric(&state);
+        emit_onboarding_drop_if_testing(&app, &state, "drag");
         if let Some(window) = app.get_webview_window("overlay") {
             macos_native::hide_overlay(&app, &window);
         }

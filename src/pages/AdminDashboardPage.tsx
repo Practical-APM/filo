@@ -70,6 +70,8 @@ interface AdminOverviewData {
     exitCounts: {
       drag: number
       copy: number
+      copy_text?: number
+      ide_at_path?: number
       auto_paste: number
       dialog_inject: number
       esc_abandon: number
@@ -391,6 +393,16 @@ export default function AdminDashboardPage() {
           good: true,
         },
         { label: 'Copied with Enter', count: overview.qualityHealth.exitCounts.copy, good: true },
+        {
+          label: 'Copied IDE @filepath',
+          count: overview.qualityHealth.exitCounts.ide_at_path ?? 0,
+          good: true,
+        },
+        {
+          label: 'Copied extracted text',
+          count: overview.qualityHealth.exitCounts.copy_text ?? 0,
+          good: true,
+        },
         {
           label: 'Closed without picking (Esc)',
           count: overview.qualityHealth.exitCounts.esc_abandon,

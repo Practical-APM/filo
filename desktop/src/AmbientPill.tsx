@@ -56,8 +56,10 @@ export function AmbientPill() {
     }
   }
 
+  const itemExt = (item?.extension ?? '').toLowerCase()
+  const isPdf = itemExt === 'pdf'
   const isPdfOrDoc = item
-    ? ['pdf', 'doc', 'docx', 'txt', 'md'].includes((item.extension ?? '').toLowerCase())
+    ? ['pdf', 'doc', 'docx', 'txt', 'md'].includes(itemExt)
     : false
 
   const handleQuickAction = async () => {
@@ -72,7 +74,7 @@ export function AmbientPill() {
       await invokeIpc('copy_file_to_clipboard', {
         fileId: `staged:${out.stagedPath}`,
       })
-      setTransformedLabel(isPdfOrDoc ? 'Shrunk' : 'PDF Ready')
+      setTransformedLabel(isPdf ? 'Shrunk' : 'PDF Ready')
       window.setTimeout(() => {
         void invokeIpc('dismiss_ambient_pill').catch(() => {})
       }, 650)
@@ -89,12 +91,19 @@ export function AmbientPill() {
       const payload = await invokeIpc<{ uri: string; iconPath: string }>('start_drag_out', {
         fileId: item.fileId,
       })
-      await startNativeDrag({
-        item: [payload.uri],
-        icon: payload.iconPath || dragIconPath,
-      })
-      await invokeIpc('finish_drag_out', { dismiss: true })
-      await invokeIpc('dismiss_ambient_pill')
+      await startNativeDrag(
+        {
+          item: [payload.uri],
+          icon: payload.iconPath || dragIconPath,
+        },
+        (ev) => {
+          const dropped = !ev || ev.result === 'Dropped'
+          void invokeIpc('finish_drag_out', { dismiss: dropped }).catch(() => {})
+          if (dropped) {
+            void invokeIpc('dismiss_ambient_pill').catch(() => {})
+          }
+        },
+      )
     } catch {
       void invokeIpc('finish_drag_out', { dismiss: false }).catch(() => {})
     }
@@ -144,12 +153,12 @@ export function AmbientPill() {
           <button
             type="button"
             disabled={transformBusy}
-            title={isPdfOrDoc ? 'Make a smaller copy' : 'Stage clean PDF copy'}
+            title={isPdf ? 'Make a smaller copy' : 'Stage clean PDF copy'}
             onClick={() => void handleQuickAction()}
             className="inline-flex h-5 items-center gap-0.5 rounded-full border border-[#D9D5CE] bg-white px-2 text-[10px] font-medium text-[#1D4ED8] transition hover:bg-[#EFF6FF] disabled:opacity-50"
           >
             <Sparkles className="h-2.5 w-2.5" strokeWidth={1.8} />
-            {transformedLabel ?? (isPdfOrDoc ? 'Shrink' : 'PDF')}
+            {transformedLabel ?? (isPdf ? 'Shrink' : 'PDF')}
           </button>
           <button
             type="button"

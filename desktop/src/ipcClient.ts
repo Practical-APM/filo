@@ -1,13 +1,16 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core'
 import { listen as tauriListen, type UnlistenFn } from '@tauri-apps/api/event'
-import { startDrag as tauriStartDrag } from '@crabnebula/tauri-plugin-drag'
+import {
+  startDrag as tauriStartDrag,
+  type CallbackPayload,
+} from '@crabnebula/tauri-plugin-drag'
 
 interface FiloTestBridge {
   invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
   listen: (event: string, cb: (ev: { payload: unknown }) => void) => () => void
   startDrag: (
     opts: { item: string[]; icon: string },
-    onDone?: () => void,
+    onDone?: (payload?: CallbackPayload) => void,
   ) => Promise<void>
 }
 
@@ -52,7 +55,7 @@ export async function listenIpc<T>(
 
 export async function startNativeDrag(
   opts: { item: string[]; icon: string },
-  onDone?: () => void,
+  onDone?: (payload?: CallbackPayload) => void,
 ): Promise<void> {
   if (typeof window !== 'undefined' && window.__FILO_TEST_BRIDGE__) {
     return await window.__FILO_TEST_BRIDGE__.startDrag(opts, onDone)

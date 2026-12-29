@@ -90,7 +90,7 @@ pub struct MlWorkerClient {
     models_dir: PathBuf,
     ttl: Duration,
     call_timeout: Duration,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     test_args: Option<Vec<String>>,
     state: Mutex<Option<LiveWorkerChild>>,
     warming: AtomicBool,
@@ -110,13 +110,13 @@ impl MlWorkerClient {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn with_call_timeout(mut self, timeout: Duration) -> Self {
         self.call_timeout = timeout;
         self
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn with_test_args(mut self, args: Vec<String>) -> Self {
         self.test_args = Some(args);
         self
@@ -248,7 +248,7 @@ impl MlWorkerClient {
 
     fn spawn_child(&self) -> Result<LiveWorkerChild> {
         let mut cmd = Command::new(&self.exe);
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         if let Some(ref custom) = self.test_args {
             cmd.args(custom);
         } else {
@@ -256,7 +256,7 @@ impl MlWorkerClient {
                 .arg(&self.models_dir)
                 .arg(self.ttl.as_secs().to_string());
         }
-        #[cfg(not(test))]
+        #[cfg(not(all(test, unix)))]
         cmd.arg("--ml-worker")
             .arg(&self.models_dir)
             .arg(self.ttl.as_secs().to_string());

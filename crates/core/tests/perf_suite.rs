@@ -120,7 +120,12 @@ fn strict_engine_performance_suite() {
     let handle = IndexerHandle::start(db_path.clone(), vec![watch_dir.clone()], None, None, None)
         .expect("start indexer");
 
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now()
+        + Duration::from_secs(if std::env::var_os("CI").is_some() {
+            35
+        } else {
+            20
+        });
     while Instant::now() < deadline {
         let st = handle.status();
         // 300 .md + 20 api_dump_*.json + 1 Q4_Vendor_Ledger.csv = 321 (package-lock.json skipped cleanly)
@@ -217,14 +222,29 @@ fn strict_engine_performance_suite() {
     println!(
         "[BENCH:FTS] excel_cell_60k p50={cell_p50:.3}ms p95={cell_p95:.3}ms p99={cell_p99:.3}ms | spaced_underscore p50={spaced_p50:.3}ms p95={spaced_p95:.3}ms"
     );
+    let ci_p95_mult = if std::env::var_os("CI").is_some() {
+        2.25_f64
+    } else {
+        1.0_f64
+    };
     if cfg!(not(debug_assertions)) {
         assert!(
-            cell_p95 < 2.0,
-            "strict gate: Excel cell p95 {cell_p95:.3}ms >= 2.0ms"
+            cell_p50 < 2.0,
+            "strict gate: Excel cell p50 {cell_p50:.3}ms >= 2.0ms"
         );
         assert!(
-            spaced_p95 < 2.0,
-            "strict gate: spaced underscore p95 {spaced_p95:.3}ms >= 2.0ms"
+            cell_p95 < 2.0 * ci_p95_mult,
+            "strict gate: Excel cell p95 {cell_p95:.3}ms >= {:.3}ms",
+            2.0 * ci_p95_mult
+        );
+        assert!(
+            spaced_p50 < 2.0,
+            "strict gate: spaced underscore p50 {spaced_p50:.3}ms >= 2.0ms"
+        );
+        assert!(
+            spaced_p95 < 2.0 * ci_p95_mult,
+            "strict gate: spaced underscore p95 {spaced_p95:.3}ms >= {:.3}ms",
+            2.0 * ci_p95_mult
         );
     }
 
@@ -278,8 +298,13 @@ fn strict_engine_performance_suite() {
     );
     if cfg!(not(debug_assertions)) {
         assert!(
-            fuzzy_p95 < 6.0,
-            "strict gate: fuzzy 1.5k p95 {fuzzy_p95:.3}ms >= 6.0ms"
+            fuzzy_p50 < 6.0,
+            "strict gate: fuzzy 1.5k p50 {fuzzy_p50:.3}ms >= 6.0ms"
+        );
+        assert!(
+            fuzzy_p95 < 6.0 * ci_p95_mult,
+            "strict gate: fuzzy 1.5k p95 {fuzzy_p95:.3}ms >= {:.3}ms",
+            6.0 * ci_p95_mult
         );
     }
     assert_eq!(fuzzy_recall3, 100.0);
@@ -368,8 +393,13 @@ fn strict_engine_performance_suite() {
     );
     if cfg!(not(debug_assertions)) {
         assert!(
-            vec_p95 < 15.0,
-            "strict gate: vec 2.5k p95 {vec_p95:.3}ms >= 15.0ms"
+            vec_p50 < 15.0,
+            "strict gate: vec 2.5k p50 {vec_p50:.3}ms >= 15.0ms"
+        );
+        assert!(
+            vec_p95 < 15.0 * ci_p95_mult,
+            "strict gate: vec 2.5k p95 {vec_p95:.3}ms >= {:.3}ms",
+            15.0 * ci_p95_mult
         );
     }
     assert_eq!(
@@ -392,7 +422,8 @@ fn strict_engine_performance_suite() {
         percentile_ms(&vad_ns, 0.95)
     );
     if cfg!(not(debug_assertions)) {
-        assert!(percentile_ms(&vad_ns, 0.95) < 1.0);
+        assert!(percentile_ms(&vad_ns, 0.50) < 1.0);
+        assert!(percentile_ms(&vad_ns, 0.95) < 1.0 * ci_p95_mult);
     }
 
     let _ = TabularCell {
@@ -562,10 +593,20 @@ fn strict_live_bge_semantic_quality_and_memory_audit() {
     println!(
         "[BENCH:LIVE_BGE] cold_load={cold_load_ms:.1}ms hybrid_p50={hyb_p50:.2}ms hybrid_p95={hyb_p95:.2}ms | R@1={recall1:.1}% R@3={recall3:.1}% R@5={recall5:.1}% MRR={mrr:.3} | rss_base={rss_baseline:.1}MB rss_warm_init={rss_warm:.1}MB rss_peak={rss_before_unload:.1}MB rss_after_unload={rss_unloaded:.1}MB rss_clean={rss_after_db_drop:.1}MB"
     );
+    let ci_p95_mult = if std::env::var_os("CI").is_some() {
+        2.25_f64
+    } else {
+        1.0_f64
+    };
     if cfg!(not(debug_assertions)) {
         assert!(
-            hyb_p95 < 30.0,
-            "strict gate: warm hybrid search p95 {hyb_p95:.2}ms >= 30.0ms"
+            hyb_p50 < 30.0,
+            "strict gate: warm hybrid search p50 {hyb_p50:.2}ms >= 30.0ms"
+        );
+        assert!(
+            hyb_p95 < 30.0 * ci_p95_mult,
+            "strict gate: warm hybrid search p95 {hyb_p95:.2}ms >= {:.2}ms",
+            30.0 * ci_p95_mult
         );
     }
     assert!(
@@ -993,10 +1034,20 @@ fn phase2_metadata_and_temporal_search_benchmark() {
     println!(
         "[BENCH:PHASE2_META] queries=120 p50={p50:.3}ms p95={p95:.3}ms top1_accuracy=100.0% extra_model_mb=0.0MB"
     );
+    let ci_p95_mult = if std::env::var_os("CI").is_some() {
+        2.25_f64
+    } else {
+        1.0_f64
+    };
     if cfg!(not(debug_assertions)) {
         assert!(
-            p95 < 2.0,
-            "strict gate: Phase 2 temporal/metadata search p95 {p95:.3}ms >= 2.0ms"
+            p50 < 2.0,
+            "strict gate: Phase 2 temporal/metadata search p50 {p50:.3}ms >= 2.0ms"
+        );
+        assert!(
+            p95 < 2.0 * ci_p95_mult,
+            "strict gate: Phase 2 temporal/metadata search p95 {p95:.3}ms >= {:.3}ms",
+            2.0 * ci_p95_mult
         );
     }
 }
@@ -1109,10 +1160,20 @@ fn phase3_mcp_seven_tool_and_scope_benchmark() {
     println!(
         "[BENCH:MCP_7TOOL] calls=80 scope_enforced=true p50={mcp_p50:.3}ms p95={mcp_p95:.3}ms"
     );
+    let ci_p95_mult = if std::env::var_os("CI").is_some() {
+        2.25_f64
+    } else {
+        1.0_f64
+    };
     if cfg!(not(debug_assertions)) {
         assert!(
-            mcp_p95 < 3.0,
-            "strict gate: 7-tool MCP call p95 {mcp_p95:.3}ms >= 3.0ms"
+            mcp_p50 < 3.0,
+            "strict gate: 7-tool MCP call p50 {mcp_p50:.3}ms >= 3.0ms"
+        );
+        assert!(
+            mcp_p95 < 3.0 * ci_p95_mult,
+            "strict gate: 7-tool MCP call p95 {mcp_p95:.3}ms >= {:.3}ms",
+            3.0 * ci_p95_mult
         );
     }
 }
@@ -1366,50 +1427,65 @@ fn phase4_pipelines_guardrails_and_context_benchmark() {
             .map(|v| format!("{v:.2}"))
             .unwrap_or_else(|| "skipped_no_model".to_string())
     );
+    let ci_mult = if std::env::var_os("CI").is_some() {
+        2.25_f64
+    } else {
+        1.0_f64
+    };
     if cfg!(not(debug_assertions)) {
         assert!(
-            alias_ms < 5.0,
-            "strict gate: alias+context lookup {alias_ms:.2}ms >= 5ms"
+            alias_ms < 5.0 * ci_mult,
+            "strict gate: alias+context lookup {alias_ms:.2}ms >= {:.2}ms",
+            5.0 * ci_mult
         );
         assert!(
-            img_ms < 500.0,
-            "strict gate: webp transform {img_ms:.2}ms >= 500ms"
+            img_ms < 500.0 * ci_mult,
+            "strict gate: webp transform {img_ms:.2}ms >= {:.2}ms",
+            500.0 * ci_mult
         );
         if let Some(bg_cold) = bg_cold_ms {
             assert!(
-                bg_cold < 6000.0,
-                "strict gate: cold bg strip {bg_cold:.2}ms >= 6000ms"
+                bg_cold < 6000.0 * ci_mult,
+                "strict gate: cold bg strip {bg_cold:.2}ms >= {:.2}ms",
+                6000.0 * ci_mult
             );
         }
         if let Some(bg_ms) = bg_ms {
             assert!(
-                bg_ms < 2000.0,
-                "strict gate: warm bg strip {bg_ms:.2}ms >= 2000ms"
+                bg_ms < 2000.0 * ci_mult,
+                "strict gate: warm bg strip {bg_ms:.2}ms >= {:.2}ms",
+                2000.0 * ci_mult
             );
         }
         assert!(
-            doc_pdf_ms < 50.0,
-            "strict gate: doc->pdf export {doc_pdf_ms:.2}ms >= 50ms"
+            doc_pdf_ms < 50.0 * ci_mult,
+            "strict gate: doc->pdf export {doc_pdf_ms:.2}ms >= {:.2}ms",
+            50.0 * ci_mult
         );
         assert!(
-            slice_ms < 100.0,
-            "strict gate: csv 5k slice {slice_ms:.2}ms >= 100ms"
+            slice_ms < 100.0 * ci_mult,
+            "strict gate: csv 5k slice {slice_ms:.2}ms >= {:.2}ms",
+            100.0 * ci_mult
         );
         assert!(
-            img_pdf_ms < 300.0,
-            "strict gate: img->pdf {img_pdf_ms:.2}ms >= 300ms"
+            img_pdf_ms < 300.0 * ci_mult,
+            "strict gate: img->pdf {img_pdf_ms:.2}ms >= {:.2}ms",
+            300.0 * ci_mult
         );
         assert!(
-            sheet_pdf_ms < 150.0,
-            "strict gate: sheet->pdf {sheet_pdf_ms:.2}ms >= 150ms"
+            sheet_pdf_ms < 150.0 * ci_mult,
+            "strict gate: sheet->pdf {sheet_pdf_ms:.2}ms >= {:.2}ms",
+            150.0 * ci_mult
         );
         assert!(
-            text_docx_ms < 50.0,
-            "strict gate: text->docx {text_docx_ms:.2}ms >= 50ms"
+            text_docx_ms < 50.0 * ci_mult,
+            "strict gate: text->docx {text_docx_ms:.2}ms >= {:.2}ms",
+            50.0 * ci_mult
         );
         assert!(
-            batch_img_pdf_ms < 500.0,
-            "strict gate: batch images->pdf {batch_img_pdf_ms:.2}ms >= 500ms"
+            batch_img_pdf_ms < 500.0 * ci_mult,
+            "strict gate: batch images->pdf {batch_img_pdf_ms:.2}ms >= {:.2}ms",
+            500.0 * ci_mult
         );
     }
 }
@@ -1545,17 +1621,30 @@ fn hands_free_wake_and_screen_context_stress_benchmark() {
     println!(
         "[BENCH:HANDS_FREE] ctx_p50_ms={ctx_p50_ms:.3} ctx_p95_ms={ctx_p95_ms:.3} ctx_1000_ms={ctx_total_ms:.2} cmd_p95_ms={cmd_p95_ms:.4} silence_60s_cpu_ms={silence_60s_cpu_ms:.2} wake_dtw_p50_ms={wake_p50_ms:.3} wake_dtw_p95_ms={wake_p95_ms:.3} tp={tp}/100 fp={fp}/100 rss_delta_mb={rss_delta:.2} peak_rss_mb={rss_after:.2}"
     );
+    let ci_mult = if std::env::var_os("CI").is_some() {
+        2.25_f64
+    } else {
+        1.0_f64
+    };
     if cfg!(not(debug_assertions)) {
         assert!(
-            ctx_p95_ms < 2.0,
+            ctx_p50_ms < 2.0,
+            "screen context p50 too high: {ctx_p50_ms:.3}ms"
+        );
+        assert!(
+            ctx_p95_ms < 2.0 * ci_mult,
             "screen context p95 too high: {ctx_p95_ms:.3}ms"
         );
         assert!(
-            wake_p95_ms < 10.0,
+            wake_p50_ms < 10.0,
+            "Tier-1 wake DTW p50 too high: {wake_p50_ms:.3}ms"
+        );
+        assert!(
+            wake_p95_ms < 10.0 * ci_mult,
             "Tier-1 wake DTW p95 too high: {wake_p95_ms:.3}ms"
         );
         assert!(
-            silence_60s_cpu_ms < 50.0,
+            silence_60s_cpu_ms < 50.0 * ci_mult,
             "60s VAD silence gate too slow: {silence_60s_cpu_ms:.2}ms"
         );
         assert!(

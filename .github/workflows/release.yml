@@ -32,7 +32,6 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          FILO_PRO_ED25519_PUBKEY_HEX: ${{ secrets.FILO_PRO_ED25519_PUBKEY_HEX }}
         run: |
           for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
             [ -n "${!v:-}" ] || unset "$v"
@@ -105,7 +104,6 @@ jobs:
       - env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          FILO_PRO_ED25519_PUBKEY_HEX: ${{ secrets.FILO_PRO_ED25519_PUBKEY_HEX }}
         shell: pwsh
         run: |
           $updaterFlags = @()
@@ -149,7 +147,6 @@ jobs:
           NO_STRIP: "true"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          FILO_PRO_ED25519_PUBKEY_HEX: ${{ secrets.FILO_PRO_ED25519_PUBKEY_HEX }}
         run: |
           UPDATER_FLAGS=""
           if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
@@ -175,7 +172,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           mkdir -p release-assets
-          gh release download "$TAG_NAME" --dir release-assets --pattern "*" || true
+          gh release download "$TAG_NAME" -R "$REPO" --dir release-assets --pattern "*" || true
           python3 - << 'PYEOF'
           import datetime
           import hashlib
@@ -194,7 +191,9 @@ jobs:
               if p.is_file() and not p.name.endswith((".sig", ".txt", ".json")):
                   digest = hashlib.sha256(p.read_bytes()).hexdigest()
                   sums.append(f"{digest}  {p.name}")
-          Path("SHA256SUMS.txt").write_text("\n".join(sums) + ("\n" if sums else ""), encoding="utf-8")
+          if not sums:
+              raise SystemExit(f"No release artifacts downloaded for {tag}")
+          Path("SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
 
           platforms = {}
 
@@ -213,6 +212,8 @@ jobs:
 
           add_platform("darwin-aarch64", lambda n: n.endswith(".app.tar.gz"))
           add_platform("windows-x86_64", lambda n: n.endswith("-setup.exe") or n.endswith(".msi"))
+          add_platform("windows-x86_64-nsis", lambda n: n.endswith("-setup.exe"))
+          add_platform("windows-x86_64-msi", lambda n: n.endswith(".msi"))
           add_platform("linux-x86_64", lambda n: n.endswith(".AppImage"))
 
           manifest = {
@@ -223,4 +224,4 @@ jobs:
           }
           Path("latest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
           PYEOF
-          gh release upload "$TAG_NAME" --clobber latest.json SHA256SUMS.txt
+          gh release upload "$TAG_NAME" -R "$REPO" --clobber latest.json SHA256SUMS.txt
