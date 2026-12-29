@@ -130,19 +130,16 @@ pub fn configure_overlay_window(
     window: &tauri::WebviewWindow,
     _is_dragging: Arc<AtomicBool>,
 ) {
-    use tauri::window::RawWindowHandle;
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
     };
 
-    if let Ok(wh) = window.window_handle() {
-        if let RawWindowHandle::Win32(h) = wh.as_raw() {
-            let hwnd = h.hwnd.get() as HWND;
-            unsafe {
-                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | (WS_EX_TOOLWINDOW as isize));
-            }
+    if let Ok(hwnd) = window.hwnd() {
+        let hwnd: HWND = hwnd.0;
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | (WS_EX_TOOLWINDOW as isize));
         }
     }
 }
@@ -1160,8 +1157,10 @@ pub fn reveal_in_file_manager(path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 static SINGLE_KEY_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn encode_single_key_mode(mode: &str) -> u8 {
     match mode.trim().to_ascii_lowercase().as_str() {
         "right_option" => 1,
@@ -1171,12 +1170,16 @@ fn encode_single_key_mode(mode: &str) -> u8 {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn set_single_key_trigger_mode(mode: &str) {
     let encoded = encode_single_key_mode(mode);
     SINGLE_KEY_MODE.store(encoded, std::sync::atomic::Ordering::Relaxed);
     #[cfg(target_os = "windows")]
     win_single_key::sync_hook_lifecycle(encoded);
 }
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn set_single_key_trigger_mode(_mode: &str) {}
 
 #[cfg(target_os = "macos")]
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -1551,7 +1554,7 @@ mod win_single_key {
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, VK_CONTROL, VK_LMENU, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RWIN,
+        GetAsyncKeyState, VK_LCONTROL, VK_LMENU, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RWIN,
         VK_SHIFT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -1592,8 +1595,7 @@ mod win_single_key {
                         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
                         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
                         if kb.vkCode == VK_LCONTROL as u32 && is_down {
-                            LAST_LCTRL_DOWN_MS
-                                .store(super::super::now_epoch_ms(), Ordering::Relaxed);
+                            LAST_LCTRL_DOWN_MS.store(super::now_epoch_ms(), Ordering::Relaxed);
                         }
                         if kb.vkCode != target_vk {
                             let is_altgr_lctrl =
@@ -1609,7 +1611,7 @@ mod win_single_key {
                             let lctrl_is_altgr_prefix = target_vk == VK_RMENU as u32
                                 && lctrl_down
                                 && !rctrl_down
-                                && super::super::now_epoch_ms()
+                                && super::now_epoch_ms()
                                     .saturating_sub(LAST_LCTRL_DOWN_MS.load(Ordering::Relaxed))
                                     <= 15;
                             let ctrl_other = (rctrl_down && target_vk != VK_RCONTROL as u32)
@@ -1815,23 +1817,20 @@ pub fn configure_pill_window(win: &tauri::WebviewWindow) {
 
 #[cfg(target_os = "windows")]
 pub fn configure_pill_window(win: &tauri::WebviewWindow) {
-    use tauri::window::RawWindowHandle;
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
-    if let Ok(wh) = win.window_handle() {
-        if let RawWindowHandle::Win32(h) = wh.as_raw() {
-            let hwnd = h.hwnd.get() as HWND;
-            unsafe {
-                let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let _ = SetWindowLongPtrW(
-                    hwnd,
-                    GWL_EXSTYLE,
-                    style | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize),
-                );
-            }
+    if let Ok(hwnd) = win.hwnd() {
+        let hwnd: HWND = hwnd.0;
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let _ = SetWindowLongPtrW(
+                hwnd,
+                GWL_EXSTYLE,
+                style | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize),
+            );
         }
     }
 }

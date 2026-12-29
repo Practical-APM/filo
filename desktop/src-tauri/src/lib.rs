@@ -4220,7 +4220,7 @@ mod win_single_instance {
                 let wake_app = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     let onboarding_pending = wake_app
-                        .try_state::<DesktopState>()
+                        .try_state::<crate::DesktopState>()
                         .and_then(|st| st.settings.lock().ok().map(|s| s.needs_onboarding()))
                         .unwrap_or(false);
                     if onboarding_pending {
@@ -4270,7 +4270,7 @@ mod linux_single_instance {
                     let wake_app = app.clone();
                     let _ = app.run_on_main_thread(move || {
                         let onboarding_pending = wake_app
-                            .try_state::<DesktopState>()
+                            .try_state::<crate::DesktopState>()
                             .and_then(|st| st.settings.lock().ok().map(|s| s.needs_onboarding()))
                             .unwrap_or(false);
                         if onboarding_pending {
